@@ -486,18 +486,58 @@ function renderLearnPage() {
   const DRM_DEBUG = new URLSearchParams(location.search).get("drmdebug") === "1";
   let widevineLevel = "checking…";
   let lastDebugInfo = { mode: "none", title: "", vdoId: "", drm: true, mounted: false };
+  /** Instagram / Facebook / other in-app WebViews often lack a Widevine CDM. */
+  function isRestrictedInAppBrowser() {
+    const ua = navigator.userAgent || "";
+    if (/Instagram|FBAN|FBAV|FB_IAB|Line\/|Twitter|LinkedInApp|Snapchat|Pinterest|MicroMessenger|BytedanceWebview|musical_ly|TikTok/i.test(ua)) {
+      return true;
+    }
+    // Android Chrome Custom Tabs / WebView marker without a full Chrome mobile build.
+    if (/Android/i.test(ua) && /;\s*wv\)/i.test(ua)) return true;
+    return false;
+  }
+  function openLessonInSystemBrowser() {
+    const url = location.href;
+    const ua = navigator.userAgent || "";
+    if (/Android/i.test(ua)) {
+      const path = location.host + location.pathname + location.search + location.hash;
+      location.href = "intent://" + path
+        + "#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url="
+        + encodeURIComponent(url) + ";end";
+      return;
+    }
+    if (/iPhone|iPad|iPod/i.test(ua)) {
+      location.href = "x-safari-https://" + location.host + location.pathname + location.search + location.hash;
+      return;
+    }
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
   async function probeWidevine() {
     if (!navigator.requestMediaKeySystemAccess) return "EME missing";
-    const levels = ["HW_SECURE_ALL", "HW_SECURE_DECODE", "HW_SECURE_CRYPTO", "SW_SECURE_DECODE", "SW_SECURE_CRYPTO"];
+    // Mobile Chrome often only accepts empty robustness (L3). Try that first so we do not
+    // false-negative and hard-block real phones. Then probe named levels for debug/HW.
+    const levels = ["", "SW_SECURE_CRYPTO", "SW_SECURE_DECODE", "HW_SECURE_CRYPTO", "HW_SECURE_DECODE", "HW_SECURE_ALL"];
     for (const robustness of levels) {
       try {
+        const videoCapabilities = robustness === ""
+          ? [{ contentType: 'video/mp4;codecs="avc1.42E01E"' }]
+          : [{ contentType: 'video/mp4;codecs="avc1.42E01E"', robustness }];
         await navigator.requestMediaKeySystemAccess("com.widevine.alpha", [{
           initDataTypes: ["cenc"],
-          videoCapabilities: [{ contentType: 'video/mp4;codecs="avc1.42E01E"', robustness }]
+          videoCapabilities
         }]);
-        return robustness;
-      } catch { /* try a weaker level */ }
+        return robustness === "" ? "SW_SECURE_CRYPTO (default)" : robustness;
+      } catch { /* try a weaker / alternate level */ }
     }
+    // Last resort: audio+video config some Android WebViews accept.
+    try {
+      await navigator.requestMediaKeySystemAccess("com.widevine.alpha", [{
+        initDataTypes: ["cenc"],
+        audioCapabilities: [{ contentType: 'audio/mp4;codecs="mp4a.40.2"' }],
+        videoCapabilities: [{ contentType: 'video/mp4;codecs="avc1.42E01E"' }]
+      }]);
+      return "SW_SECURE_CRYPTO (av)";
+    } catch { /* unavailable */ }
     return "Widevine unavailable";
   }
   function paintDrmDebug(info) {
@@ -510,14 +550,15 @@ function renderLearnPage() {
       document.body.appendChild(box);
     }
     const hw = /^HW_/.test(widevineLevel);
+    const ok = hasWidevine(widevineLevel);
     box.innerHTML = `<b>DRM check</b>
 lesson: ${escapeHtml(info.title || "")}
 source: <span class="${info.mode === "vdocipher" ? "good" : "bad"}">${escapeHtml(info.mode)}</span>
 vdoId: ${escapeHtml(info.vdoId || "—")}
 drm flag: ${info.drm === false ? '<span class="bad">off</span>' : "on"}
 iframe mounted: ${info.mounted ? '<span class="good">yes</span>' : '<span class="bad">no</span>'}
-widevine: <span class="${hw ? "good" : "bad"}">${escapeHtml(widevineLevel)}</span>
-${hw ? "L1 hardware — capture should go black." : "L3 software — Chrome blackout is best-effort only."}`;
+widevine: <span class="${ok ? "good" : "bad"}">${escapeHtml(widevineLevel)}</span>
+${hw ? "L1 hardware — capture should go black." : (ok ? "L3 software — Chrome blackout is best-effort only." : "No CDM — open Chrome/Safari.")}`;
   }
   function reportDrmMode(info) {
     lastDebugInfo = { ...lastDebugInfo, ...info };
@@ -556,10 +597,32 @@ ${hw ? "L1 hardware — capture should go black." : "L3 software — Chrome blac
     drmError.hidden = false;
     drmError.textContent = msg;
   }
+  /** Friendly path when EME/Widevine is missing (esp. Instagram in-app browser). */
+  function showWidevineFallback() {
+    if (!drmError) return;
+    const inApp = isRestrictedInAppBrowser();
+    const btnLabel = /iPhone|iPad|iPod/i.test(navigator.userAgent || "")
+      ? "Open in Safari"
+      : "Open in Chrome";
+    drmError.hidden = false;
+    drmError.innerHTML = `<div class="drm-fallback">
+      <p class="drm-fallback-title">Open in ${/iPhone|iPad|iPod/i.test(navigator.userAgent || "") ? "Safari" : "Chrome"} to watch</p>
+      <p class="drm-fallback-msg">${inApp
+        ? "This in-app browser cannot play protected lessons. Continue in your phone browser — your login stays the same."
+        : "Protected lessons need Chrome or Safari with Widevine. This browser cannot decrypt the classroom video."}</p>
+      <button type="button" class="btn btn-orange drm-open-browser" id="drmOpenBrowser">${btnLabel}</button>
+      ${inApp ? `<p class="drm-fallback-hint">Or tap ⋯ menu → Open in browser / Open in Chrome</p>` : ""}
+    </div>`;
+    drmError.querySelector("#drmOpenBrowser")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      openLessonInSystemBrowser();
+    });
+  }
   function hideDrmError() {
     if (drmError) {
       drmError.hidden = true;
       drmError.textContent = "";
+      drmError.innerHTML = "";
     }
   }
   function hideEndCard() {
@@ -672,10 +735,13 @@ ${hw ? "L1 hardware — capture should go black." : "L3 software — Chrome blac
     video.pause();
     video.removeAttribute("src");
     video.load();
-    // Without a Widevine CDM the player silently drops to a non-DRM stream, which has no
-    // capture protection at all. Refuse to play instead of handing out an unprotected copy.
+    // Without a Widevine CDM the player can drop to a non-DRM stream. Keep DRM locked,
+    // but surface a mobile-friendly "open in Chrome/Safari" path instead of a desktop-only
+    // chrome://components message (Instagram / in-app WebViews hit this often).
     if (!hasWidevine(await widevineSupport())) {
-      throw new Error("This browser cannot play protected lessons because Widevine DRM is missing. Open this lesson in Microsoft Edge, or in Chrome go to chrome://components and update \"Widevine Content Decryption Module\", then reload.");
+      const err = new Error("WIDEVINE_UNAVAILABLE");
+      err.code = "WIDEVINE_UNAVAILABLE";
+      throw err;
     }
     stage.classList.add("is-vdo");
     sizeVdoShell();
@@ -790,7 +856,18 @@ ${hw ? "L1 hardware — capture should go black." : "L3 software — Chrome blac
       clearTimeout(waitTimer);
       loadEl.classList.remove("show");
       if (wantDrm || vdoId) {
-        reportDrmMode({ mode: "DRM failed: " + (err.message || "unknown"), mounted: false });
+        const noWv = err?.code === "WIDEVINE_UNAVAILABLE" || /Widevine|EME missing/i.test(String(err?.message || ""));
+        reportDrmMode({
+          mode: noWv ? "widevine missing → open system browser" : ("DRM failed: " + (err.message || "unknown")),
+          mounted: false
+        });
+        if (noWv) {
+          showWidevineFallback();
+          toast(isRestrictedInAppBrowser()
+            ? "Open in Chrome to play this lesson"
+            : "Use Chrome or Safari for protected lessons");
+          return;
+        }
         showDrmError(err.message || "This DRM lesson could not start.");
         toast("Protected lesson could not start");
         return;

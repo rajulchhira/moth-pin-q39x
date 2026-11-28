@@ -10627,3 +10627,4 @@ else setTimeout(startPublicBoot, 0);
 /* cache-bust desk241: grant bizgarh@gmail.com enroll/unlock all public+Control courses */
 /* cache-bust desk242: Slingshot/classroom videos via R2 /api/media (fix IndexedDB-only fileKey) */
 /* cache-bust desk244: classroom videos = VdoCipher DRM only (no R2/IndexedDB fallback) */
+/* cache-bust desk246: mobile DRM — empty Widevine robustness + in-app Open in Chrome/Safari */
