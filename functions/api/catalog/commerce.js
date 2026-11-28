@@ -6,6 +6,8 @@
  *   Staff: merge write (same as PUT).
  *   Trusted origin + body.sale: append one PAID sale (public purchase beacon;
  *   any sub-admin/creator course — same trust model as /api/welcome).
+ *   Trusted origin + body.action=my_enrolls + email: learner's enrolls/courseIds
+ *   only (cross-device My Courses hydrate — no full ledger).
  */
 
 import { pagesHandler } from "../../_shared/adapt.js";
@@ -50,16 +52,45 @@ const TRUSTED_ORIGINS = new Set([
   "http://localhost:5500"
 ]);
 
-function isTrustedBrowserOrigin(event) {
-  const origin = header(event, "origin");
-  if (origin && TRUSTED_ORIGINS.has(origin)) return true;
-  const referer = header(event, "referer");
-  if (!referer) return false;
+function isTrustedOriginValue(origin) {
+  if (!origin) return false;
+  if (TRUSTED_ORIGINS.has(origin)) return true;
+  // Cloudflare Pages branch previews (PR testing).
   try {
-    return TRUSTED_ORIGINS.has(new URL(referer).origin);
+    const host = new URL(origin).hostname;
+    return host === "bizgarh.pages.dev" || host.endsWith(".bizgarh.pages.dev");
   } catch {
     return false;
   }
+}
+
+function isTrustedBrowserOrigin(event) {
+  const origin = header(event, "origin");
+  if (isTrustedOriginValue(origin)) return true;
+  const referer = header(event, "referer");
+  if (!referer) return false;
+  try {
+    return isTrustedOriginValue(new URL(referer).origin);
+  } catch {
+    return false;
+  }
+}
+
+function normEmail(email) {
+  return String(email || "").trim().toLowerCase();
+}
+
+/** Learner-safe slice: enroll rows + PAID (non-refunded) course ids for one email. */
+function learnerAccessFromDoc(doc, email) {
+  const mail = normEmail(email);
+  const enrolls = (doc?.enrolls || []).filter((e) => e && normEmail(e.email) === mail && e.courseId);
+  const courseIds = new Set(enrolls.map((e) => String(e.courseId)));
+  (doc?.orders || []).forEach((o) => {
+    if (!o || normEmail(o.email) !== mail || !o.courseId) return;
+    if (String(o.status || "").toUpperCase() === "REFUNDED") return;
+    courseIds.add(String(o.courseId));
+  });
+  return { enrolls, courseIds: Array.from(courseIds) };
 }
 
 async function handler(event) {
@@ -105,6 +136,37 @@ async function handler(event) {
     if (event.httpMethod === "PUT" || event.httpMethod === "POST" || event.httpMethod === "PATCH") {
       const body = parseJsonBody(event);
       const actor = resolveSocialActor(event, body);
+
+      // Learner My Courses hydrate — only that email's enrolls / PAID course ids.
+      if (event.httpMethod === "POST" && body && (body.action === "my_enrolls" || body.myEnrolls === true)) {
+        if (!isTrustedBrowserOrigin(event) && !actor?.email) {
+          return socialJson(event, { ok: false, error: "Forbidden", code: "forbidden" }, 403);
+        }
+        const email = normEmail(body.email || actor?.email || "");
+        if (!email || !email.includes("@")) {
+          return socialJson(event, { ok: false, error: "Email required", code: "bad_email" }, 400);
+        }
+        const { ok, missing, doc, error } = await readCommerceDoc(event.env);
+        if (!ok && missing === "kv") {
+          return socialJson(event, {
+            ok: false,
+            error: "SALES KV binding missing",
+            code: "kv_missing",
+            email,
+            enrolls: [],
+            courseIds: []
+          }, 503);
+        }
+        const access = learnerAccessFromDoc(doc || emptyCommerceDoc(), email);
+        return socialJson(event, {
+          ok: true,
+          email,
+          source: missing === "empty" ? "empty" : "kv",
+          parseError: error || null,
+          enrolls: access.enrolls,
+          courseIds: access.courseIds
+        });
+      }
 
       // Public purchase beacon: one PAID sale for any course owner / sub-admin.
       if (event.httpMethod === "POST" && body && body.sale && typeof body.sale === "object") {
