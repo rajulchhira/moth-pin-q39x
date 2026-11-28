@@ -5279,6 +5279,29 @@ a.cd-room:hover {
   z-index: 12;
 }
 .drm-error[hidden] { display: none !important; }
+.drm-fallback {
+  max-width: 22rem;
+  margin: 0 auto;
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+}
+.drm-fallback-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: #fff;
+}
+.drm-fallback-msg,
+.drm-fallback-hint {
+  margin: 0;
+  color: #94a3b8;
+  font-size: 0.92rem;
+}
+.drm-open-browser {
+  min-width: 11rem;
+  margin-top: 4px;
+}
 
 /* VdoCipher iframe lives on body so no ancestor filter/radius/transform can break HW capture path. */
 .vdo-portal {
