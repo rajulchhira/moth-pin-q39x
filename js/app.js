@@ -2391,7 +2391,78 @@ async function hydrateCommerceFromRemote() {
   }
 }
 
+/**
+ * Public learner: pull this account's enrolls / PAID course ids from shared KV
+ * so My Courses works on a second phone (not device-local storage only).
+ */
+async function hydrateMyEnrollsFromRemote() {
+  const u = typeof getUser === "function" ? getUser() : null;
+  if (!u?.email) return { ok: false, skipped: "no_user" };
+  const mail = normEmail(u.email);
+  try {
+    const res = await fetch(COMMERCE_API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      cache: "no-store",
+      body: JSON.stringify({ action: "my_enrolls", email: mail }),
+      signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok) {
+      return { ok: false, error: data?.error || String(res.status) };
+    }
+    const enrollKey = typeof ALL_ENROLL_KEY !== "undefined" ? ALL_ENROLL_KEY : "tradeshalaAllEnrolls";
+    const remoteEnrolls = Array.isArray(data.enrolls) ? data.enrolls : [];
+    const courseIds = Array.isArray(data.courseIds) ? data.courseIds.map(String) : [];
+    // Ensure every PAID course id has an enroll row for ownedCourses / rebuild.
+    const byCourse = new Map();
+    remoteEnrolls.forEach((row) => {
+      if (!row?.courseId) return;
+      byCourse.set(String(row.courseId), {
+        name: row.name || u.name || "",
+        email: mail,
+        courseId: String(row.courseId),
+        at: row.at || new Date().toISOString(),
+        source: row.source || "remote"
+      });
+    });
+    courseIds.forEach((courseId) => {
+      if (!courseId || byCourse.has(courseId)) return;
+      byCourse.set(courseId, {
+        name: u.name || "",
+        email: mail,
+        courseId,
+        at: new Date().toISOString(),
+        source: "remote_order"
+      });
+    });
+    const mergedRemote = Array.from(byCourse.values());
+    if (!mergedRemote.length) {
+      // Still rebuild (grant-all / local) and refresh UI.
+      try {
+        if (typeof ensureCourseAccessGrants === "function") ensureCourseAccessGrants();
+        else if (typeof rebuildEnrolledForCurrentUser === "function") rebuildEnrolledForCurrentUser();
+      } catch { /* ignore */ }
+      return { ok: true, count: 0, empty: true };
+    }
+    const prev = readList(enrollKey);
+    const next = mergeCommerceEnrolls(prev, mergedRemote);
+    writeList(enrollKey, next);
+    try {
+      if (typeof ensureCourseAccessGrants === "function") ensureCourseAccessGrants();
+      else if (typeof rebuildEnrolledForCurrentUser === "function") rebuildEnrolledForCurrentUser();
+    } catch { /* ignore */ }
+    try { if (typeof renderDashboard === "function") renderDashboard(); } catch { /* ignore */ }
+    try { if (typeof renderMyLearning === "function") renderMyLearning(); } catch { /* ignore */ }
+    return { ok: true, count: mergedRemote.length };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+}
+
 window.hydrateCommerceFromRemote = hydrateCommerceFromRemote;
+window.hydrateMyEnrollsFromRemote = hydrateMyEnrollsFromRemote;
 window.pushCommerceRemote = pushCommerceRemote;
 window.scheduleCommercePush = scheduleCommercePush;
 window.getRemoteCommerce = getRemoteCommerce;
@@ -3121,6 +3192,14 @@ function completeStudentSession(user, message) {
   closeModals();
   toast(message || "Logged in");
   afterAuthArrive();
+  // Second device: pull purchases/enrolls from shared KV after login.
+  try {
+    if (typeof hydrateMyEnrollsFromRemote === "function") {
+      hydrateMyEnrollsFromRemote().then(() => {
+        try { if (typeof afterAuthArrive === "function") afterAuthArrive(); } catch { /* ignore */ }
+      }).catch(() => {});
+    }
+  } catch { /* ignore */ }
 }
 
 function pagePath() {
@@ -8338,6 +8417,14 @@ function ownedCourses(email) {
       .filter((e) => normEmail(e.email) === mail && e.courseId)
       .map((e) => String(e.courseId));
     ids = Array.from(new Set(ids.concat(fromLedger)));
+    // PAID orders (local mirror after Control / sale beacon) also count as owned.
+    try {
+      readList("tradeshalaOrders")
+        .filter((o) => normEmail(o.email) === mail && o.courseId
+          && String(o.status || "").toUpperCase() !== "REFUNDED")
+        .forEach((o) => ids.push(String(o.courseId)));
+      ids = Array.from(new Set(ids));
+    } catch { /* ignore */ }
     if (typeof isCourseAccessGrantAllEmail === "function" && isCourseAccessGrantAllEmail(mail)) {
       ids = Array.from(new Set(ids.concat(allCatalogCourseIdsForGrant())));
     }
@@ -10142,6 +10229,8 @@ async function startPublicBoot() {
   try { await hydrateWebinarsFromRemote(); } catch { /* local prune fallback */ }
   // Grant-all enrolls (bizgarh@gmail.com → every public + Control catalog course).
   try { if (typeof ensureCourseAccessGrants === "function") ensureCourseAccessGrants(); } catch { /* ignore */ }
+  // Cross-device My Courses: hydrate this login's enrolls from commerce KV.
+  try { await hydrateMyEnrollsFromRemote(); } catch { /* local enrolls fallback */ }
 
   const mountH = document.getElementById("site-header");
   const mountF = document.getElementById("site-footer");
@@ -10628,3 +10717,4 @@ else setTimeout(startPublicBoot, 0);
 /* cache-bust desk242: Slingshot/classroom videos via R2 /api/media (fix IndexedDB-only fileKey) */
 /* cache-bust desk244: classroom videos = VdoCipher DRM only (no R2/IndexedDB fallback) */
 /* cache-bust desk246: mobile DRM — empty Widevine robustness + in-app Open in Chrome/Safari */
+/* cache-bust desk247: My Courses cross-device hydrate via commerce my_enrolls */
