@@ -34,6 +34,41 @@ function validEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normEmail(email));
 }
 
+/**
+ * Public learner counts from the commerce ledger.
+ * Unique emails per courseId from PAID (non-refunded) orders + enrolls.
+ */
+export function learnerCountsFromDoc(doc) {
+  const byCourse = new Map();
+  const allEmails = new Set();
+  const add = (email, courseId) => {
+    const mail = normEmail(email);
+    const cid = String(courseId || "").trim();
+    if (!mail || !mail.includes("@") || !cid) return;
+    if (!byCourse.has(cid)) byCourse.set(cid, new Set());
+    byCourse.get(cid).add(mail);
+    allEmails.add(mail);
+  };
+  asArray(doc?.orders).forEach((o) => {
+    if (!o) return;
+    if (String(o.status || "").toUpperCase() === "REFUNDED") return;
+    add(o.email, o.courseId);
+  });
+  asArray(doc?.enrolls).forEach((e) => {
+    if (!e) return;
+    add(e.email, e.courseId);
+  });
+  const counts = {};
+  byCourse.forEach((set, cid) => {
+    counts[cid] = set.size;
+  });
+  return {
+    counts,
+    totalLearners: allEmails.size,
+    courseCount: byCourse.size
+  };
+}
+
 export function emptyCommerceDoc() {
   return {
     version: 1,

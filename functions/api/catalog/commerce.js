@@ -8,6 +8,8 @@
  *   any sub-admin/creator course — same trust model as /api/welcome).
  *   Trusted origin + body.action=my_enrolls + email: learner's enrolls/courseIds
  *   only (cross-device My Courses hydrate — no full ledger).
+ *   Trusted origin + body.action=learner_counts: per-course unique PAID/enroll
+ *   counts for public course cards (no PII).
  */
 
 import { pagesHandler } from "../../_shared/adapt.js";
@@ -21,6 +23,7 @@ import {
   appendCommerceSale,
   emptyCommerceDoc,
   importDigestsIntoCommerce,
+  learnerCountsFromDoc,
   mergeWriteCommerceDoc,
   readCommerceDoc
 } from "../../_shared/commerce.js";
@@ -136,6 +139,34 @@ async function handler(event) {
     if (event.httpMethod === "PUT" || event.httpMethod === "POST" || event.httpMethod === "PATCH") {
       const body = parseJsonBody(event);
       const actor = resolveSocialActor(event, body);
+
+      // Public per-course learner counts (unique PAID + enroll emails) — no PII.
+      if (event.httpMethod === "POST" && body && (body.action === "learner_counts" || body.learnerCounts === true)) {
+        if (!isTrustedBrowserOrigin(event) && !actor?.email) {
+          return socialJson(event, { ok: false, error: "Forbidden", code: "forbidden" }, 403);
+        }
+        const { ok, missing, doc, error } = await readCommerceDoc(event.env);
+        if (!ok && missing === "kv") {
+          return socialJson(event, {
+            ok: false,
+            error: "SALES KV binding missing",
+            code: "kv_missing",
+            counts: {},
+            totalLearners: 0,
+            courseCount: 0
+          }, 503);
+        }
+        const stats = learnerCountsFromDoc(doc || emptyCommerceDoc());
+        return socialJson(event, {
+          ok: true,
+          source: missing === "empty" ? "empty" : "kv",
+          parseError: error || null,
+          updatedAt: doc?.updatedAt || null,
+          counts: stats.counts,
+          totalLearners: stats.totalLearners,
+          courseCount: stats.courseCount
+        });
+      }
 
       // Learner My Courses hydrate — only that email's enrolls / PAID course ids.
       if (event.httpMethod === "POST" && body && (body.action === "my_enrolls" || body.myEnrolls === true)) {

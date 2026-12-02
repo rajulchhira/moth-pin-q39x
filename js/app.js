@@ -2087,9 +2087,108 @@ async function hydrateWebinarsFromRemote() {
 /** Shared Control commerce ledger (orders / payments / enrolls) via KV. */
 const COMMERCE_API = "/api/catalog/commerce";
 const COMMERCE_CACHE_KEY = "tradeshalaCommerceRemoteCache";
+const LEARNER_COUNTS_KEY = "tradeshalaLearnerCounts";
 let __commerceRemote = null;
 let __commercePushTimer = null;
 let __commerceHydrated = false;
+let __learnerCounts = null;
+let __learnerCountsHydrated = false;
+
+function formatLearnerCount(n) {
+  const num = Math.max(0, Math.floor(Number(n) || 0));
+  return num.toLocaleString("en-IN");
+}
+
+function getLearnerCountsDoc() {
+  if (__learnerCounts) return __learnerCounts;
+  try {
+    const cached = JSON.parse(localStorage.getItem(LEARNER_COUNTS_KEY) || "null");
+    if (cached && typeof cached === "object" && cached.counts && typeof cached.counts === "object") {
+      __learnerCounts = {
+        counts: cached.counts,
+        totalLearners: Number(cached.totalLearners) || 0,
+        updatedAt: cached.updatedAt || null
+      };
+      return __learnerCounts;
+    }
+  } catch { /* ignore */ }
+  __learnerCounts = { counts: {}, totalLearners: 0, updatedAt: null };
+  return __learnerCounts;
+}
+
+function setLearnerCountsDoc(doc) {
+  __learnerCounts = {
+    counts: doc?.counts && typeof doc.counts === "object" ? doc.counts : {},
+    totalLearners: Number(doc?.totalLearners) || 0,
+    updatedAt: doc?.updatedAt || null
+  };
+  __learnerCountsHydrated = true;
+  try { localStorage.setItem(LEARNER_COUNTS_KEY, JSON.stringify(__learnerCounts)); } catch { /* ignore */ }
+  return __learnerCounts;
+}
+
+/** Unique PAID/enroll count for a course — live KV when hydrated, else seed. */
+function courseLearnerCount(c) {
+  const id = String(c?.id || c || "");
+  if (!id) return 0;
+  const map = getLearnerCountsDoc().counts || {};
+  if (Object.prototype.hasOwnProperty.call(map, id)) return Math.max(0, Number(map[id]) || 0);
+  if (__learnerCountsHydrated) return 0;
+  const seed = Number(String(c?.learners || "0").replace(/,/g, "")) || 0;
+  return seed;
+}
+
+function courseLearnersDisplay(c) {
+  const id = String(c?.id || "");
+  const map = getLearnerCountsDoc().counts || {};
+  const hasLive = Object.prototype.hasOwnProperty.call(map, id) || __learnerCountsHydrated;
+  const n = courseLearnerCount(c);
+  if (hasLive) return n > 0 ? formatLearnerCount(n) : "New";
+  return c?.learners || "New";
+}
+
+/** Optimistic +1 after a successful purchase on this device (until next hydrate). */
+function bumpLearnerCountLocal(courseId, email) {
+  const id = String(courseId || "");
+  if (!id) return;
+  const doc = getLearnerCountsDoc();
+  const next = { ...doc, counts: { ...(doc.counts || {}) } };
+  next.counts[id] = Math.max(0, Number(next.counts[id]) || 0) + 1;
+  next.totalLearners = Math.max(Number(next.totalLearners) || 0, next.totalLearners + 1);
+  setLearnerCountsDoc(next);
+}
+
+async function hydrateLearnerCountsFromRemote() {
+  try {
+    const res = await fetch(COMMERCE_API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      cache: "no-store",
+      body: JSON.stringify({ action: "learner_counts" }),
+      signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok) {
+      __learnerCountsHydrated = true;
+      return getLearnerCountsDoc();
+    }
+    setLearnerCountsDoc({
+      counts: data.counts || {},
+      totalLearners: data.totalLearners || 0,
+      updatedAt: data.updatedAt || null
+    });
+    try { window.dispatchEvent(new CustomEvent("bizgarh:learner-counts", { detail: getLearnerCountsDoc() })); } catch { /* ignore */ }
+    return getLearnerCountsDoc();
+  } catch {
+    __learnerCountsHydrated = true;
+    return getLearnerCountsDoc();
+  }
+}
+
+window.hydrateLearnerCountsFromRemote = hydrateLearnerCountsFromRemote;
+window.courseLearnersDisplay = courseLearnersDisplay;
+window.courseLearnerCount = courseLearnerCount;
 
 function emptyRemoteCommerce() {
   return {
@@ -2341,7 +2440,13 @@ async function pushCommerceSaleBeacon(sale) {
       })
     });
     const data = await res.json().catch(() => ({}));
-    return { ok: !!(res.ok && data.ok), data };
+    const ok = !!(res.ok && data.ok);
+    if (ok) {
+      try { bumpLearnerCountLocal(sale.courseId, sale.email); } catch { /* ignore */ }
+      // Refresh authoritative unique counts from KV (dedupes same buyer).
+      try { hydrateLearnerCountsFromRemote(); } catch { /* ignore */ }
+    }
+    return { ok, data };
   } catch (err) {
     return { ok: false, error: String(err?.message || err) };
   }
@@ -2798,15 +2903,22 @@ function instructorPack(name) {
   const stock = INSTRUCTOR_PACKS[m._slug || instructorSlug(name)] || INSTRUCTOR_PACKS[instructorSlug(m.name)] || {};
   const saved = { ...stock, ...instructorEditFor(name, m.email) };
   const courses = (typeof allCourses === "function" ? allCourses() : []).filter((c) => c.instructor === name || c.instructor === (saved.name || name));
-  const fromCourses = courses.reduce((n, c) => n + Number(String(c.learners || "0").replace(/,/g, "") || 0), 0);
+  const fromCourses = courses.reduce((n, c) => {
+    if (typeof courseLearnerCount === "function") return n + courseLearnerCount(c);
+    return n + Number(String(c.learners || "0").replace(/,/g, "") || 0);
+  }, 0);
   const langs = Array.isArray(saved.languages) ? saved.languages.filter(Boolean) : [];
   const tags = Array.isArray(saved.tags) ? saved.tags.filter(Boolean) : [];
   const pillars = Array.isArray(saved.pillars) ? saved.pillars.filter((p) => p && (p.t || p.d)) : [];
+  const liveLearners = typeof formatLearnerCount === "function" ? formatLearnerCount(fromCourses) : String(fromCourses);
   return {
     title: saved.title || m.role,
     company: saved.company || "Bizgarh",
     years: saved.years || "8+",
-    learners: saved.learners || (fromCourses ? fromCourses.toLocaleString("en-IN") : "1,200"),
+    // Prefer live PAID/enroll sum once KV counts hydrated; else seed pack / course seed.
+    learners: (__learnerCountsHydrated || fromCourses > 0)
+      ? (fromCourses > 0 ? liveLearners : (__learnerCountsHydrated ? "0" : (saved.learners || "1,200")))
+      : (saved.learners || (fromCourses ? liveLearners : "1,200")),
     topRated: Object.prototype.hasOwnProperty.call(saved, "topRated") ? !!saved.topRated : fromCourses > 20000,
     languages: langs.length ? langs : ["English", "Hindi"],
     tags: tags.length ? tags : [m.tag].filter(Boolean),
@@ -6126,7 +6238,7 @@ function courseCard(c, extra = "") {
         <div class="course-title">${escapeHtml(c.title)}</div>
         <span class="star">★ ${escapeHtml(c.rating || "4.8")}</span>
       </div>
-      <div class="meta">${escapeHtml(c.learners || "New")} learners • by ${escapeHtml(c.instructor)}</div>
+      <div class="meta">${escapeHtml(typeof courseLearnersDisplay === "function" ? courseLearnersDisplay(c) : (c.learners || "New"))} learners • by ${escapeHtml(c.instructor)}</div>
       ${priceRow}
     </div>
   </a>`;
@@ -7010,7 +7122,7 @@ function resolveNextTarget(kind, id) {
   }
   const c = allCourses().find((x) => x.id === id);
   if (!c) return null;
-  return { kind: "course", id, title: c.title, by: c.instructor, price: c.price, old: c.old, href: "/course?id=" + encodeURIComponent(c.id), learners: c.learners, owned: enrolled().includes(c.id), label: "Enroll next classroom →" };
+  return { kind: "course", id, title: c.title, by: c.instructor, price: c.price, old: c.old, href: "/course?id=" + encodeURIComponent(c.id), learners: typeof courseLearnersDisplay === "function" ? courseLearnersDisplay(c) : c.learners, owned: enrolled().includes(c.id), label: "Enroll next classroom →" };
 }
 
 function defaultNextCourseId(fromId) {
@@ -8175,7 +8287,7 @@ function courseBuyBoxHTML(c, langs, watchers, extraClass) {
   const commOpen = typeof courseCommunityUnlocked === "function" ? courseCommunityUnlocked(c, false) : false;
   return `<aside class="cd-buy${extraClass ? ` ${extraClass}` : ""}">
         <ul class="cd-facts">
-          <li>${iconSvg("badge")} <span>${c.learners} Learners Enrolled</span></li>
+          <li>${iconSvg("badge")} <span>${typeof courseLearnersDisplay === "function" ? courseLearnersDisplay(c) : c.learners} Learners Enrolled</span></li>
           <li>${iconSvg("bars")} <span>${courseLevel(c)}</span></li>
           <li>${iconSvg("wifi")} <span>${c.hours} hrs of Content</span></li>
           <li>${iconSvg("chat")} <span>${langs.join(", ")}</span></li>
@@ -10231,6 +10343,27 @@ async function startPublicBoot() {
   try { if (typeof ensureCourseAccessGrants === "function") ensureCourseAccessGrants(); } catch { /* ignore */ }
   // Cross-device My Courses: hydrate this login's enrolls from commerce KV.
   try { await hydrateMyEnrollsFromRemote(); } catch { /* local enrolls fallback */ }
+  // Public learner counts from PAID sales / enrolls (course cards + buy box).
+  try { await hydrateLearnerCountsFromRemote(); } catch { /* seed learners fallback */ }
+  try {
+    window.addEventListener("bizgarh:learner-counts", () => {
+      try {
+        if (document.getElementById("courseDetail") && typeof renderCoursePage === "function") renderCoursePage();
+      } catch { /* ignore */ }
+      try {
+        const track = document.getElementById("courseTrack");
+        if (track && typeof renderCourses === "function") {
+          const on = document.querySelector(".tabs .tab.on,[data-filter].on");
+          renderCourses("#courseTrack", on?.dataset?.filter || "trending");
+        }
+      } catch { /* ignore */ }
+      try {
+        if (document.getElementById("allCoursesGrid") && typeof renderCourses === "function") {
+          renderCourses("#allCoursesGrid", "all", true, "");
+        }
+      } catch { /* ignore */ }
+    });
+  } catch { /* ignore */ }
 
   const mountH = document.getElementById("site-header");
   const mountF = document.getElementById("site-footer");
@@ -10718,3 +10851,4 @@ else setTimeout(startPublicBoot, 0);
 /* cache-bust desk244: classroom videos = VdoCipher DRM only (no R2/IndexedDB fallback) */
 /* cache-bust desk246: mobile DRM — empty Widevine robustness + in-app Open in Chrome/Safari */
 /* cache-bust desk247: My Courses cross-device hydrate via commerce my_enrolls */
+/* cache-bust desk248: live learner counts from PAID commerce on course cards */
