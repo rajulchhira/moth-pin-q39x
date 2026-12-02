@@ -733,7 +733,7 @@ AdminCore.payments = () => storeList(PAYMENT_KEY);
 AdminCore.refunds = () => storeList(REFUND_KEY);
 AdminCore.coupons = () => storeList(COUPON_KEY);
 AdminCore.leads = () => storeList(LEAD_KEY);
-AdminCore.tickets = () => storeList(TICKET_KEY);
+AdminCore.tickets = () => storeList(TICKET_KEY).slice().sort((a, b) => Date.parse(b?.at || 0) - Date.parse(a?.at || 0));
 AdminCore.notifs = () => storeList(NOTIF_KEY);
 AdminCore.auditLog = () => storeList(AUDIT_KEY);
 AdminCore.sessions = () => storeList(SESSION_KEY);

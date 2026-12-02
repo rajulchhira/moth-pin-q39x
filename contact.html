@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 
   <link rel="stylesheet" href="/css/fonts.css?v=hang1">
-  <link rel="stylesheet" href="/css/style.css?v=desk228">
+  <link rel="stylesheet" href="/css/style.css?v=desk251">
 </head>
 <body>
   <div id="bgBoot" aria-busy="true" aria-label="Loading Bizgarh"></div>
@@ -35,20 +35,46 @@
         <div class="help-form-wrap">
           <h2>Still need the desk?</h2>
           <p class="muted">Course access or classroom help — write to <a href="mailto:desk@bizgarh.com">desk@bizgarh.com</a> or send a note.</p>
-          <form class="form-card" id="contactForm">
-            <div class="field"><label>Name</label><input name="name" required></div>
-            <div class="field"><label>Email</label><input name="email" type="email" required></div>
-            <div class="field"><label>Message</label><textarea name="message" rows="4" required></textarea></div>
-            <button class="btn btn-primary">Send message</button>
-            <p class="msg" id="contactMsg"></p>
+          <form class="form-card" id="contactForm" novalidate>
+            <div class="field">
+              <label for="contactName">Name</label>
+              <input id="contactName" name="name" type="text" autocomplete="name" required>
+            </div>
+            <div class="field">
+              <label for="contactEmail">Email</label>
+              <input id="contactEmail" name="email" type="email" autocomplete="email" required>
+            </div>
+            <div class="field">
+              <label for="contactWhatsapp">WhatsApp number</label>
+              <input id="contactWhatsapp" name="whatsapp" type="tel" inputmode="tel" autocomplete="tel" placeholder="+91 98765 43210" required>
+              <small class="field-hint">10–15 digits, optional +country code (e.g. +91 98765 43210)</small>
+            </div>
+            <div class="field contact-message-field">
+              <label for="contactMessage">Message</label>
+              <div class="contact-composer" id="contactComposer">
+                <textarea id="contactMessage" name="message" rows="4" required></textarea>
+                <div class="contact-attach-bar" id="contactDropzone">
+                  <input id="contactFiles" name="attachments" type="file" multiple accept="image/*,video/mp4,video/webm,video/quicktime,.mov,.pdf,.doc,.docx,.txt,.csv,.xls,.xlsx" hidden>
+                  <button type="button" class="contact-attach-btn" id="contactAttachBtn">
+                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M21.44 11.05l-8.49 8.49a5 5 0 0 1-7.07-7.07l8.49-8.49a3.5 3.5 0 0 1 4.95 4.95l-8.49 8.49a2 2 0 1 1-2.83-2.83l7.78-7.78" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    <span>Attach files</span>
+                  </button>
+                  <span class="contact-attach-hint" id="contactAttachHint">Images, videos, PDF or docs · max 5 files (10 MB each, videos 15 MB)</span>
+                </div>
+                <p class="contact-attach-err" id="contactAttachErr" role="alert" hidden></p>
+                <ul class="contact-file-list" id="contactFileList" aria-label="Selected attachments" hidden></ul>
+              </div>
+            </div>
+            <button type="submit" class="btn btn-primary" id="contactSubmitBtn">Send message</button>
+            <p class="msg" id="contactMsg" role="status" aria-live="polite"></p>
           </form>
         </div>
       </div>
     </section>
   </main>
   <div id="site-footer"></div>
-  <script src="/js/help-faqs.js?v=faq1" defer></script>
-  <script src="/js/app.js?v=desk250" defer></script>
+  <script src="/js/help-faqs.js?v=desk251" defer></script>
+  <script src="/js/app.js?v=desk251" defer></script>
   <script src="/js/lms.js" defer></script>
 </body>
 </html>
