@@ -1467,3 +1467,112 @@ html.control-html[data-control-theme="dark"] .ad-wa-link { color: #6ee7b7; }
   font-size: 13px;
 }
 .ad-tk-reply p { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; }
+
+/* Support desk email delivery status & retry */
+.ad-mail-alert {
+  margin-bottom: 14px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  border: 1px solid transparent;
+}
+.ad-mail-alert code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.08);
+}
+.ad-mail-alert-err {
+  background: rgba(220, 38, 38, 0.1);
+  border-color: rgba(220, 38, 38, 0.35);
+  color: #991b1b;
+}
+.ad-mail-alert-warn {
+  background: rgba(217, 119, 6, 0.12);
+  border-color: rgba(217, 119, 6, 0.35);
+  color: #92400e;
+}
+html.control-html[data-control-theme="dark"] .ad-mail-alert-err {
+  background: rgba(220, 38, 38, 0.18);
+  color: #fecaca;
+}
+html.control-html[data-control-theme="dark"] .ad-mail-alert-warn {
+  background: rgba(217, 119, 6, 0.2);
+  color: #fde68a;
+}
+html.control-html[data-control-theme="dark"] .ad-mail-alert code {
+  background: rgba(255, 255, 255, 0.12);
+}
+.ad-mail-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.ad-mail-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: .02em;
+  white-space: nowrap;
+}
+.ad-mail-sent {
+  background: rgba(5, 150, 105, 0.14);
+  color: #047857;
+  border: 1px solid rgba(5, 150, 105, 0.3);
+}
+.ad-mail-failed {
+  background: rgba(220, 38, 38, 0.14);
+  color: #b91c1c;
+  border: 1px solid rgba(220, 38, 38, 0.3);
+}
+.ad-mail-pending {
+  background: rgba(148, 163, 184, 0.18);
+  color: var(--ad-muted);
+  border: 1px solid var(--ad-line);
+}
+html.control-html[data-control-theme="dark"] .ad-mail-sent { color: #6ee7b7; }
+html.control-html[data-control-theme="dark"] .ad-mail-failed { color: #fca5a5; }
+.ad-mail-err {
+  flex-basis: 100%;
+  font-size: 11.5px;
+  color: #b91c1c;
+  line-height: 1.35;
+}
+html.control-html[data-control-theme="dark"] .ad-mail-err { color: #fca5a5; }
+.ad-tk-retry-btn {
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--ad-line);
+  background: transparent;
+  color: var(--ad-brand);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ad-tk-retry-btn:hover { background: rgba(79, 70, 229, 0.1); }
+.ad-tk-retry-btn:disabled { opacity: 0.6; cursor: wait; }
+.ad-tk-mail-val {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+.ad-tk-mail-err {
+  margin-top: 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(220, 38, 38, 0.1);
+  border: 1px solid rgba(220, 38, 38, 0.25);
+  color: #b91c1c;
+  font-size: 12px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+html.control-html[data-control-theme="dark"] .ad-tk-mail-err { color: #fecaca; }

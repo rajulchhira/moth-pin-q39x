@@ -2698,7 +2698,7 @@ window.scheduleCommercePush = scheduleCommercePush;
 window.getRemoteCommerce = getRemoteCommerce;
 
 const SUPPORT_API = "/api/support";
-let __remoteSupport = { version: 1, updatedAt: null, tickets: [] };
+let __remoteSupport = { version: 1, updatedAt: null, tickets: [], mailConfig: null };
 let __myTicketsHydratedEmail = "";
 
 function getRemoteSupport() {
@@ -2765,7 +2765,8 @@ async function hydrateSupportFromRemote() {
     __remoteSupport = {
       version: data.version || 1,
       updatedAt: data.updatedAt || null,
-      tickets: Array.isArray(data.tickets) ? data.tickets : []
+      tickets: Array.isArray(data.tickets) ? data.tickets : [],
+      mailConfig: data.mailConfig || __remoteSupport.mailConfig || null
     };
     mergeSupportTicketsLocal(__remoteSupport.tickets);
     return __remoteSupport;
@@ -2814,12 +2815,13 @@ async function updateSupportTicketRemote(payload) {
       __remoteSupport = {
         version: 1,
         updatedAt: data.updatedAt || new Date().toISOString(),
-        tickets: data.tickets
+        tickets: data.tickets,
+        mailConfig: data.mailConfig || __remoteSupport.mailConfig || null
       };
       mergeSupportTicketsLocal(data.tickets);
       try { window.dispatchEvent(new CustomEvent("bizgarh:support", { detail: __remoteSupport })); } catch { /* ignore */ }
     }
-    return { ok: true, ticket: data.ticket, data };
+    return { ok: true, delivered: data.delivered, ticket: data.ticket, emailDelivery: data.emailDelivery, data };
   } catch (err) {
     return { ok: false, error: String(err?.message || err) };
   }
@@ -11453,7 +11455,7 @@ async function startPublicBoot() {
       if (e.key === "Escape") setMultiOpen(false);
     });
 
-    form.addEventListener("submit", (e) => {
+    form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const msg = document.getElementById("becomeCreatorMsg");
       const fullName = String(form.fullName?.value || "").trim();
@@ -11488,6 +11490,53 @@ async function startPublicBoot() {
         return;
       }
       const segmentsLabel = expertise.join(", ") + (hasOther && marketOther ? ` (${marketOther})` : "");
+      const submitBtn = form.querySelector("button[type='submit']");
+      const origLabel = submitBtn ? submitBtn.textContent : "";
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = "Submitting…";
+      }
+      const formattedWa = mobile.startsWith("+")
+        ? ("+" + digits)
+        : (digits.length === 10 ? ("+91" + digits) : ("+" + digits));
+      const summaryMsg = [
+        `City: ${city}`,
+        `Experience: ${years} yrs`,
+        `Segments: ${segmentsLabel}`,
+        "",
+        about
+      ].join("\n");
+      const canRemote = location.protocol === "http:" || location.protocol === "https:";
+      if (canRemote) {
+        try {
+          const res = await fetch(SUPPORT_API, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify({
+              source: "become-a-creator",
+              name: fullName,
+              email,
+              whatsapp: formattedWa,
+              message: summaryMsg
+            })
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data?.ok) {
+            if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = origLabel; }
+            const errTxt = data?.error || "Could not submit your application right now. Please try again or email desk@bizgarh.com.";
+            if (msg) msg.textContent = errTxt;
+            toast(errTxt);
+            return;
+          }
+        } catch {
+          if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = origLabel; }
+          const errTxt = "Network error while submitting your application. Please try again or email desk@bizgarh.com.";
+          if (msg) msg.textContent = errTxt;
+          toast(errTxt);
+          return;
+        }
+      }
       const app = {
         id: "ca-" + Date.now(),
         fullName,
@@ -11522,10 +11571,11 @@ async function startPublicBoot() {
         });
         writeList(LEAD_STORE_KEY, leads.slice(0, 1000));
       } catch { /* ignore */ }
+      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = origLabel; }
       form.reset();
       syncExpertiseUI();
       setMultiOpen(false);
-      if (msg) msg.textContent = "Thanks — your creator application is in. We’ll email you within 2 working days.";
+      if (msg) msg.textContent = "Thanks — your creator application is in. We’ll email you within 3-4 working days.";
       toast("Application submitted");
     });
   })();
@@ -11640,3 +11690,4 @@ else setTimeout(startPublicBoot, 0);
 /* cache-bust desk250: atomic purchase write path (verify-payment + commerce:v1) & always-live Control + CRM sync */
 /* cache-bust desk251: Help/Contact required WhatsApp + multi-file attachments (R2/KV) + Control support inbox + 3-4 working days copy */
 /* cache-bust desk252: Help/Contact WhatsApp country-code selector (default India +91) + separate number input, E.164 submit */
+/* cache-bust desk253: Support/Contact + Creator desk@bizgarh.com email delivery, tracking & Control retry */
