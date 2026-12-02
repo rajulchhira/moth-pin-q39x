@@ -983,24 +983,27 @@ const VIEWS = {
     const clicks = AdminCore.clicks();
     const rows = creators.map((c) => {
       const n = AdminCore.normalizeStaff(c);
-      const orders = AdminCore.orders().filter((o) => o.creatorEmail === n.email && o.status === "PAID");
-      const comm = AdminCore.commissions().filter((x) => x.creatorEmail === n.email);
-      const leads = AdminCore.leads().filter((l) => l.creatorEmail === n.email);
-      const rev = orders.reduce((a,o)=>a+Number(o.net||0),0);
-      const conv = clicks.filter((x)=>x.code===n.referralCode).length;
-      return { n, orders, comm, leads, rev, clicks: conv, conv: conv ? Math.round(orders.length/conv*100) : 0 };
+      const summary = AdminCore.salesSummary({
+        creatorEmail: n.email,
+        courseIds: AdminCore.ownedCourseIds(n),
+        range: "all"
+      });
+      const leads = AdminCore.leads().filter((l) => AdminCore.canonicalEmail(l.creatorEmail) === AdminCore.canonicalEmail(n.email));
+      const conv = clicks.filter((x) => x.code === n.referralCode).length;
+      return { n, summary, leads, clicks: conv, conv: conv ? Math.round(summary.salesCount / conv * 100) : 0 };
     });
     return `${table(["Creator","Clicks","Leads","Sales","Revenue","Commission","Pending"], rows.map((r) => `<tr>
       <td><strong>${adEsc(r.n.name)}</strong><div class="muted">${adEsc(r.n.referralCode)}</div></td>
-      <td>${r.clicks}</td><td>${r.leads.length}</td><td>${r.orders.length}</td>
-      <td>${AdminCore.inr(r.rev)}</td><td>${AdminCore.inr(r.comm.reduce((s,c)=>s+Number(c.final||0),0))}</td>
-      <td>${AdminCore.inr(r.comm.filter((c)=>c.status!=="PAID"&&c.status!=="REVERSED").reduce((s,c)=>s+Number(c.final||0),0))}</td></tr>`))}`;
+      <td>${r.clicks}</td><td>${r.leads.length}</td><td>${r.summary.salesCount}</td>
+      <td>${AdminCore.inr(r.summary.revenue)}</td><td>${AdminCore.inr(r.summary.commissionTotal)}</td>
+      <td>${AdminCore.inr(r.summary.pendingCommission)}</td></tr>`))}`;
   },
   referrals() {
-    const rows = AdminCore.scope.commissions(AdminCore.commissions()).toReversed();
+    const summary = AdminCore.salesSummary({ useSessionScope: true, range: "all" });
+    const rows = summary.commissionsAll.toReversed();
     const clicks = AdminCore.clicks();
     return `<div class="ad-kpis"><div class="ad-kpi"><span>Clicks</span><b>${clicks.length}</b></div>
-      <div class="ad-kpi"><span>Attributed sales</span><b>${rows.length}</b></div></div>
+      <div class="ad-kpi"><span>Attributed sales</span><b>${summary.commissionCount}</b></div></div>
       ${table(["When","Student","Course","Creator","Code","Amount"], rows.map((r)=>`<tr>
         <td>${new Date(r.created).toLocaleDateString("en-IN")}</td><td>${adEsc(r.student)}</td>
         <td>${adEsc(adTitle(r.courseId))}</td><td>${adEsc(r.creatorEmail)}</td>
@@ -1009,7 +1012,7 @@ const VIEWS = {
   },
   commissions() {
     AdminCore.assert("commission","view");
-    const rows = AdminCore.scope.commissions(AdminCore.commissions()).toReversed();
+    const rows = AdminCore.salesSummary({ useSessionScope: true, range: "all" }).commissionsAll.toReversed();
     return table(["Date","Creator","Student","Course","Net","Commission","Status","Actions"], rows.map((c)=>`<tr>
       <td>${new Date(c.created).toLocaleDateString("en-IN")}</td><td>${adEsc(c.creatorEmail)}</td>
       <td>${adEsc(c.student)}</td><td>${adEsc(adTitle(c.courseId))}</td>
@@ -1355,17 +1358,21 @@ function staffDrawer(email) {
   const s = AdminCore.normalizeStaff(AdminCore.staffRow(email));
   if (!s) return "";
   const mods = Object.keys(ADMIN_MODULES);
-    const logs = AdminCore.sessions().filter((x) => x.email === s.email).slice(0, 8);
-    const orders = AdminCore.orders().filter((o) => o.creatorEmail === s.email && o.status === "PAID");
-    const pack = typeof instructorPack === "function" ? instructorPack(s.name) : {};
-    const pageHref = typeof instructorHref === "function" ? instructorHref(s.name) : "";
-    return `<div class="ad-drawer" id="adDrawer"><div class="ad-drawer-card staff-drawer">
+  const logs = AdminCore.sessions().filter((x) => x.email === s.email).slice(0, 8);
+  const summary = AdminCore.salesSummary({
+    creatorEmail: s.email,
+    courseIds: AdminCore.ownedCourseIds(s),
+    range: "all"
+  });
+  const pack = typeof instructorPack === "function" ? instructorPack(s.name) : {};
+  const pageHref = typeof instructorHref === "function" ? instructorHref(s.name) : "";
+  return `<div class="ad-drawer" id="adDrawer"><div class="ad-drawer-card staff-drawer">
     <button class="btn btn-ghost" data-close-drawer>Close</button>
     <h3>${adEsc(s.name)}</h3>
     <p class="muted">${adEsc(s.email)} · ${adEsc(s.phone || "no phone")}</p>
     <p class="muted">Created ${new Date(s.created).toLocaleDateString("en-IN")} · Last login ${s.lastLogin ? new Date(s.lastLogin).toLocaleString("en-IN") : "—"}</p>
     <p>Creator ${s.creatorEnabled ? "on" : "off"} · ID ${adEsc(s.creatorId || "—")} · Code <strong>${adEsc(s.referralCode || "—")}</strong></p>
-    <p>Sales ${orders.length} · ${AdminCore.inr(orders.reduce((a,o)=>a+Number(o.net||0),0))}</p>
+    <p>Sales ${summary.salesCount} · ${AdminCore.inr(summary.revenue)}</p>
     ${pageHref ? `<p><a class="btn btn-ghost" href="${adEsc(pageHref)}" target="_blank" rel="noopener">Open public instructor page</a></p>` : ""}
     <button class="btn btn-ghost" data-flog="${adEsc(s.email)}">Force logout</button>
     <form class="ad-form staff-face-form" id="editStaffForm">

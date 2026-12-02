@@ -25,7 +25,8 @@ import {
   importDigestsIntoCommerce,
   learnerCountsFromDoc,
   mergeWriteCommerceDoc,
-  readCommerceDoc
+  readCommerceDoc,
+  summarizeSales
 } from "../../_shared/commerce.js";
 
 function assertStaff(actor) {
@@ -134,6 +135,7 @@ async function handler(event) {
         commissions: out.commissions || [],
         payouts: out.payouts || [],
         users: out.users || [],
+        salesSummary: summarizeSales(out),
         digestSummary: imported.digestSummary || out.digestSummary || null,
         imported: imported.imported || 0
       });
