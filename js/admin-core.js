@@ -1435,18 +1435,30 @@ AdminCore.ownedCourseIds = (staff) => {
 
 AdminCore.scope = {
   students(rows) {
+    const clean = [];
+    const seen = new Set();
+    (Array.isArray(rows) ? rows : []).forEach((u) => {
+      const mail = String(u?.email || "").trim().toLowerCase();
+      if (!mail || seen.has(mail) || AdminCore.isDemoLearnerEmail(mail)) return;
+      seen.add(mail);
+      clean.push(u);
+    });
     const s = AdminCore.session();
-    if (!s || AdminCore.isOwner() || s.studentScope === "all") return rows;
+    if (!s || AdminCore.isOwner() || s.studentScope === "all") return clean;
     const mine = new Set(AdminCore.ownedCourseIds(s));
-    const referred = new Set(readList(USERS_KEY).filter((u) => u.referredBy && s.referralCode && u.referredBy.toLowerCase() === s.referralCode.toLowerCase()).map((u) => u.email));
-    const enrolled = new Set(readList(ALL_ENROLL_KEY).filter((e) => mine.has(e.courseId)).map((e) => e.email));
-    return rows.filter((u) => referred.has(u.email) || enrolled.has(u.email));
+    const referred = new Set(clean.filter((u) => u.referredBy && s.referralCode && u.referredBy.toLowerCase() === s.referralCode.toLowerCase()).map((u) => String(u.email || "").trim().toLowerCase()));
+    const enrolled = new Set(readList(ALL_ENROLL_KEY).filter((e) => mine.has(e.courseId) && !AdminCore.isDemoLearnerEmail(e.email)).map((e) => String(e.email || "").trim().toLowerCase()));
+    return clean.filter((u) => {
+      const mail = String(u.email || "").trim().toLowerCase();
+      return referred.has(mail) || enrolled.has(mail);
+    });
   },
   enrolls(rows) {
+    const clean = (Array.isArray(rows) ? rows : []).filter((e) => e && !AdminCore.isDemoLearnerEmail(e.email));
     const s = AdminCore.session();
-    if (!s || AdminCore.isOwner() || s.studentScope === "all") return rows;
+    if (!s || AdminCore.isOwner() || s.studentScope === "all") return clean;
     const mine = new Set(AdminCore.ownedCourseIds(s));
-    return rows.filter((e) => mine.has(e.courseId) || AdminCore.studentIsMine(e.email, s));
+    return clean.filter((e) => mine.has(e.courseId) || AdminCore.studentIsMine(e.email, s));
   },
   orders(rows) {
     const s = AdminCore.session();

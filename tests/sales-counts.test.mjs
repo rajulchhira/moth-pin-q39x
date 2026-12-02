@@ -280,3 +280,19 @@ test("backfillAttribution and syncOrdersFromEnrolls are idempotent and skip gran
   assert.equal(ctx.AdminCore.orders().some((o) => o.email === "free-test@example.com"), false);
   assert.equal(AdminCore.commissions().length, 8);
 });
+
+test("AdminCore.scope.students filters demo learners and deduplicates emails identically to Control KPIs", () => {
+  const fixture = makeProductionMismatchFixture();
+  const extraUsers = [
+    ...fixture.users,
+    { email: "sneha@gmail.com", name: "Sneha Demo", created: new Date().toISOString() },
+    { email: "aditya@gmail.com", name: "Aditya Demo", created: new Date().toISOString() },
+    { email: "VRJPRODUCTIONSOFFICIAL@GMAIL.COM", name: "VRJ Dup Case", created: new Date().toISOString() }
+  ];
+  const { AdminCore } = loadFrontendAdminCore({ ...fixture, users: extraUsers }, { email: "admin@bizgarh.in", role: "owner" });
+  const scoped = AdminCore.scope.students(extraUsers);
+  const k = AdminCore.kpis("all");
+  assert.equal(scoped.length, 8, "scope.students drops demo emails and case-duplicate emails");
+  assert.equal(k.students, scoped.length, "Control KPI students matches Students table row count");
+});
+

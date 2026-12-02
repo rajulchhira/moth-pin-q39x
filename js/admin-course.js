@@ -570,7 +570,17 @@ const CourseAdmin = {
   },
 
   courseStudents(c) {
-    const enrolls = (typeof readList === "function" ? readList(ALL_ENROLL_KEY) : []).filter((e) => e.courseId === c.id);
+    const isDemo = (mail) => typeof AdminCore !== "undefined" && typeof AdminCore.isDemoLearnerEmail === "function" && AdminCore.isDemoLearnerEmail(mail);
+    const byMail = new Map();
+    (typeof readList === "function" ? readList(ALL_ENROLL_KEY) : [])
+      .filter((e) => e && e.courseId === c.id && !isDemo(e.email))
+      .forEach((e) => {
+        const mail = String(e.email || "").trim().toLowerCase();
+        if (!mail) return;
+        const prev = byMail.get(mail);
+        if (!prev || String(e.at || "") < String(prev.at || "")) byMail.set(mail, e);
+      });
+    const enrolls = Array.from(byMail.values());
     const users = typeof readList === "function" ? readList(USERS_KEY) : [];
     return enrolls.map((e) => {
       const u = users.find((x) => String(x.email || "").toLowerCase() === String(e.email || "").toLowerCase());

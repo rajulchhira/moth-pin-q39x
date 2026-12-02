@@ -207,10 +207,19 @@
       .map((c) => c.id);
   }
 
+  function isDemoEmailCrm(email) {
+    const e = String(email || "").trim().toLowerCase();
+    if (!e) return false;
+    if (CRM_DEMO_EMAILS.has(e)) return true;
+    return typeof AdminCore !== "undefined" && typeof AdminCore.isDemoLearnerEmail === "function"
+      ? AdminCore.isDemoLearnerEmail(e)
+      : false;
+  }
+
   function creatorEnrolls(staff) {
     const mine = new Set(ownedCourseIds(staff));
     const all = typeof readList === "function" ? readList(ALL_ENROLL_KEY) : [];
-    return all.filter((e) => mine.has(e.courseId) && !CRM_DEMO_EMAILS.has(String(e.email || "").toLowerCase()));
+    return all.filter((e) => e && mine.has(e.courseId) && !isDemoEmailCrm(e.email));
   }
 
   function creatorSalesSummary(staff, range) {

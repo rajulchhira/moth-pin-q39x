@@ -2494,13 +2494,17 @@ function applyCommerceDocToLocal(data) {
     writeList(payoutKey, nextPayouts);
   }
 
+  const isDemoLearner = (row) => typeof AdminCore !== "undefined"
+    && typeof AdminCore.isDemoLearnerEmail === "function"
+    && AdminCore.isDemoLearnerEmail(row?.email || row?.studentEmail);
+
   const prevEnrolls = readList(enrollKey);
-  const nextEnrolls = mergeCommerceEnrolls(prevEnrolls, data.enrolls);
+  const nextEnrolls = mergeCommerceEnrolls(prevEnrolls, data.enrolls).filter((e) => !isDemoLearner(e));
   if (nextEnrolls.length !== prevEnrolls.length) changed = true;
   writeList(enrollKey, nextEnrolls);
 
   const prevUsers = readList(usersKey);
-  const nextUsers = mergeCommerceUsers(prevUsers, data.users);
+  const nextUsers = mergeCommerceUsers(prevUsers, data.users).filter((u) => !isDemoLearner(u));
   if (nextUsers.length !== prevUsers.length) changed = true;
   writeList(usersKey, nextUsers);
 
