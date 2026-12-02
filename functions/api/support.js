@@ -9,6 +9,11 @@
 
 import crypto from "node:crypto";
 import { injectEnv } from "../_shared/adapt.js";
+import { mailConfigStatus, resolveSupportToEmail } from "../_shared/mail.js";
+import {
+  dispatchSupportEmail,
+  loadSmallAttachmentsFromStorage
+} from "../_shared/support-mail.js";
 import {
   MAX_ATTACHMENTS,
   MAX_TOTAL_BYTES,
@@ -58,6 +63,7 @@ async function parseIncomingTicket(request) {
       whatsapp: String(fd.get("whatsapp") || "").trim(),
       message: String(fd.get("message") || fd.get("body") || "").trim(),
       courseId: String(fd.get("courseId") || "").trim(),
+      source: String(fd.get("source") || "contact").trim().toLowerCase(),
       files: rawFiles,
       jsonAttachments: []
     };
@@ -74,9 +80,24 @@ async function parseIncomingTicket(request) {
     whatsapp: String(body?.whatsapp || "").trim(),
     message: String(body?.message || body?.body || "").trim(),
     courseId: String(body?.courseId || "").trim(),
+    source: String(body?.source || "contact").trim().toLowerCase(),
     files: [],
     jsonAttachments: Array.isArray(body?.attachments) ? body.attachments : []
   };
+}
+
+function requestSiteOrigin(request) {
+  try {
+    const u = new URL(request.url);
+    if (u.origin && /^https?:\/\//i.test(u.origin)) return u.origin;
+  } catch { /* ignore */ }
+  return "";
+}
+
+function stripInternalTicketFields(ticket) {
+  if (!ticket || typeof ticket !== "object") return ticket;
+  const { emailDelivery, ...rest } = ticket;
+  return rest;
 }
 
 async function handleGet(context) {
@@ -95,13 +116,16 @@ async function handleGet(context) {
       ok: false,
       error: "SALES KV binding missing",
       code: "kv_missing",
-      ...emptySupportDoc()
+      ...emptySupportDoc(),
+      ...(staff ? { mailConfig: mailConfigStatus(context.env) } : {})
     }, 503);
   }
 
   const tickets = staff
     ? (doc.tickets || [])
-    : (doc.tickets || []).filter((t) => normEmail(t.email) === queryEmail);
+    : (doc.tickets || [])
+      .filter((t) => normEmail(t.email) === queryEmail)
+      .map(stripInternalTicketFields);
 
   return supportJson(request, {
     ok: true,
@@ -109,7 +133,8 @@ async function handleGet(context) {
     parseError: error || null,
     version: doc.version,
     updatedAt: doc.updatedAt,
-    tickets
+    tickets,
+    ...(staff ? { mailConfig: mailConfigStatus(context.env) } : {})
   });
 }
 
@@ -210,9 +235,15 @@ async function handlePost(context) {
     prepared.push({ name, type: cls.mime, kind: cls.kind, ext: cls.ext, bytes: decoded.bytes });
   }
 
+  const { ok: kvOk, missing: kvMissing } = await readSupportDoc(context.env);
+  if (!kvOk && kvMissing === "kv") {
+    return supportJson(request, { ok: false, error: "SALES KV binding missing", code: "kv_missing" }, 503);
+  }
+
   const now = new Date().toISOString();
   const ticketId = "tk-" + Date.now() + "-" + crypto.randomBytes(3).toString("hex");
   const savedAttachments = [];
+  const rawForEmail = [];
   for (const item of prepared) {
     const saved = await saveSupportAttachment(context.env, {
       ticketId,
@@ -223,32 +254,89 @@ async function handlePost(context) {
       bytes: item.bytes
     });
     savedAttachments.push(saved);
+    rawForEmail.push({
+      id: saved.id,
+      name: saved.name,
+      type: saved.type,
+      bytes: item.bytes
+    });
   }
 
+  const deskTo = resolveSupportToEmail(context.env);
   const ticket = sanitizeTicket({
     id: ticketId,
-    title: input.message.slice(0, 80) || "Support",
+    title: input.source === "become-a-creator"
+      ? `Creator application: ${input.name}`
+      : (input.message.slice(0, 80) || "Support"),
     body: input.message,
     name: input.name,
     email: input.email,
     whatsapp: wa.normalized,
     courseId: input.courseId,
+    source: input.source,
     status: "OPEN",
     assignee: "",
     attachments: savedAttachments,
     replies: [],
+    emailDelivery: {
+      status: "pending",
+      to: deskTo,
+      provider: "",
+      attempts: 0,
+      at: now,
+      sentAt: null,
+      error: "",
+      code: "",
+      messageId: ""
+    },
     at: now,
     updatedAt: now
   });
 
-  const { ok, missing, doc } = await readSupportDoc(context.env);
-  if (!ok && missing === "kv") {
+  // Save ticket to KV before emailing so queries are never lost even if SMTP/Resend fails.
+  const firstRead = await readSupportDoc(context.env);
+  if (!firstRead.ok && firstRead.missing === "kv") {
     return supportJson(request, { ok: false, error: "SALES KV binding missing", code: "kv_missing" }, 503);
   }
-  const nextList = [ticket, ...(doc.tickets || []).filter((t) => t.id !== ticket.id)];
-  await writeSupportDoc(context.env, nextList);
+  const initialList = [ticket, ...(firstRead.doc.tickets || []).filter((t) => t.id !== ticket.id)];
+  await writeSupportDoc(context.env, initialList);
 
-  return supportJson(request, { ok: true, ticket }, 201);
+  const mailResult = await dispatchSupportEmail({
+    ticket,
+    env: context.env,
+    origin: requestSiteOrigin(request),
+    rawAttachments: rawForEmail,
+    prevDelivery: ticket.emailDelivery,
+    sendEmailImpl: context.sendEmailImpl
+  });
+
+  const finalTicket = sanitizeTicket({
+    ...ticket,
+    emailDelivery: mailResult.emailDelivery,
+    updatedAt: mailResult.emailDelivery.at || now
+  });
+
+  const latestRead = await readSupportDoc(context.env);
+  const mergedList = [
+    finalTicket,
+    ...((latestRead.doc?.tickets || initialList).filter((t) => t.id !== finalTicket.id))
+  ];
+  await writeSupportDoc(context.env, mergedList);
+
+  const publicDelivery = finalTicket.emailDelivery
+    ? {
+        status: finalTicket.emailDelivery.status,
+        to: finalTicket.emailDelivery.to,
+        at: finalTicket.emailDelivery.at,
+        sentAt: finalTicket.emailDelivery.sentAt
+      }
+    : null;
+
+  return supportJson(request, {
+    ok: true,
+    ticket: stripInternalTicketFields(finalTicket),
+    emailDelivery: publicDelivery
+  }, 201);
 }
 
 async function handlePatch(context) {
@@ -282,8 +370,43 @@ async function handlePatch(context) {
   }
 
   const cur = list[idx];
-  const replyText = String(body?.reply || body?.body || "").trim().slice(0, 4000);
   const now = new Date().toISOString();
+
+  if (body?.action === "retry_email" || body?.retryEmail === true) {
+    const rawAttachments = await loadSmallAttachmentsFromStorage(context.env, cur.attachments);
+    const mailResult = await dispatchSupportEmail({
+      ticket: cur,
+      env: context.env,
+      origin: requestSiteOrigin(request),
+      rawAttachments,
+      prevDelivery: cur.emailDelivery,
+      sendEmailImpl: context.sendEmailImpl
+    });
+
+    const fresh = await readSupportDoc(context.env);
+    const freshList = Array.isArray(fresh.doc?.tickets) ? fresh.doc.tickets.slice() : list;
+    const freshIdx = freshList.findIndex((t) => t.id === id);
+    const baseRow = freshIdx !== -1 ? freshList[freshIdx] : cur;
+    const updated = sanitizeTicket({
+      ...baseRow,
+      emailDelivery: mailResult.emailDelivery,
+      updatedAt: mailResult.emailDelivery.at || now
+    });
+    if (freshIdx !== -1) freshList[freshIdx] = updated;
+    else freshList.unshift(updated);
+    const saved = await writeSupportDoc(context.env, freshList);
+
+    return supportJson(request, {
+      ok: true,
+      delivered: mailResult.ok,
+      ticket: updated,
+      emailDelivery: updated.emailDelivery,
+      updatedAt: saved.updatedAt,
+      tickets: saved.tickets
+    });
+  }
+
+  const replyText = String(body?.reply || body?.body || "").trim().slice(0, 4000);
   const nextReplies = Array.isArray(cur.replies) ? cur.replies.slice() : [];
   if (replyText) {
     nextReplies.push({ by: staff.email, body: replyText, at: now });

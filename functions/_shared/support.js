@@ -271,6 +271,23 @@ function sanitizeReply(row) {
   };
 }
 
+function sanitizeEmailDelivery(row) {
+  if (!row || typeof row !== "object") return null;
+  const statusRaw = String(row.status || "").trim().toLowerCase();
+  const status = ["sent", "failed", "pending"].includes(statusRaw) ? statusRaw : "pending";
+  return {
+    status,
+    to: String(row.to || "desk@bizgarh.com").trim().slice(0, 160),
+    provider: String(row.provider || "").trim().slice(0, 32),
+    attempts: Math.max(0, Math.min(999, Number(row.attempts) || 0)),
+    at: row.at ? String(row.at).slice(0, 40) : null,
+    sentAt: row.sentAt ? String(row.sentAt).slice(0, 40) : null,
+    error: String(row.error || "").trim().slice(0, 300),
+    code: String(row.code || "").trim().slice(0, 60),
+    messageId: String(row.messageId || "").trim().slice(0, 160)
+  };
+}
+
 export function sanitizeTicket(row) {
   if (!row || typeof row !== "object" || Array.isArray(row)) return null;
   const id = String(row.id || "").trim().slice(0, 80);
@@ -282,12 +299,15 @@ export function sanitizeTicket(row) {
   const status = ["OPEN", "PENDING", "IN_PROGRESS", "RESOLVED", "CLOSED"].includes(statusRaw)
     ? statusRaw
     : "OPEN";
+  const sourceRaw = String(row.source || "contact").trim().toLowerCase();
+  const source = ["contact", "become-a-creator"].includes(sourceRaw) ? sourceRaw : "contact";
   const atts = Array.isArray(row.attachments)
     ? row.attachments.map(sanitizeAttachmentMeta).filter(Boolean).slice(0, MAX_ATTACHMENTS)
     : [];
   const replies = Array.isArray(row.replies)
     ? row.replies.map(sanitizeReply).filter(Boolean).slice(0, 200)
     : [];
+  const emailDelivery = sanitizeEmailDelivery(row.emailDelivery);
   return {
     id,
     title,
@@ -296,10 +316,12 @@ export function sanitizeTicket(row) {
     email,
     whatsapp: String(row.whatsapp || "").trim().slice(0, 32),
     courseId: String(row.courseId || "").trim().slice(0, 80),
+    source,
     status,
     assignee: String(row.assignee || "").trim().slice(0, 120),
     attachments: atts,
     replies,
+    emailDelivery,
     at: String(row.at || new Date().toISOString()),
     updatedAt: String(row.updatedAt || row.at || new Date().toISOString())
   };

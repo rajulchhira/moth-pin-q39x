@@ -5,10 +5,12 @@ function wrap76(s) {
   return String(s).replace(/(.{1,76})/g, "$1\r\n").trim();
 }
 
-function wait(ms, msg) {
-  return new Promise((_, reject) => {
-    setTimeout(() => reject(new Error(msg)), ms);
+function withTimeout(promise, ms, msg) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(msg)), ms);
   });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 function attachIo(socket) {
@@ -21,10 +23,7 @@ function attachIo(socket) {
     const started = Date.now();
     while (true) {
       if (Date.now() - started > 12000) throw new Error("SMTP timeout");
-      const chunk = await Promise.race([
-        reader.read(),
-        wait(12000, "SMTP timeout")
-      ]);
+      const chunk = await withTimeout(reader.read(), 12000, "SMTP timeout");
       if (chunk.done) throw new Error("SMTP closed");
       leftover += decoder.decode(chunk.value, { stream: true });
       const chunks = leftover.split(/\r?\n/);
@@ -63,7 +62,7 @@ async function smtpSession(host, port) {
     { hostname: host, port: Number(port) },
     { secureTransport: useTls ? "on" : "starttls" }
   );
-  await Promise.race([socket.opened, wait(10000, "SMTP connect timeout")]);
+  await withTimeout(socket.opened, 10000, "SMTP connect timeout");
   let io = attachIo(socket);
 
   const greet = await io.readResp();
@@ -76,47 +75,173 @@ async function smtpSession(host, port) {
     if (start.code !== 220) throw new Error(start.text);
     await io.release();
     socket = socket.startTls();
-    await Promise.race([socket.opened, wait(10000, "SMTP TLS timeout")]);
+    await withTimeout(socket.opened, 10000, "SMTP TLS timeout");
     io = attachIo(socket);
   }
 
   return io;
 }
 
-export async function sendSmtp({ to, name, subject, html, text }) {
-  const host = String(process.env.SMTP_HOST || "smtpout.secureserver.net").trim();
-  const port = Number(process.env.SMTP_PORT || 465);
-  const user = String(process.env.SMTP_USER || "desk@bizgarh.com").trim();
-  const pass = String(process.env.SMTP_PASS || "").trim();
-  const from = String(process.env.MAIL_FROM || "Bizgarh Desk <desk@bizgarh.com>").trim();
-  if (!pass) throw new Error("SMTP_PASS is not set");
+function cleanHeader(v) {
+  return String(v || "").replace(/[\r\n]+/g, " ").trim();
+}
 
-  const fromEmail = (from.match(/<([^>]+)>/) || [null, user])[1];
-  const toHeader = name ? `"${String(name).replace(/"/g, "")}" <${to}>` : to;
-  const boundary = "bg" + crypto.randomBytes(8).toString("hex");
-  const raw = [
-    `From: ${from}`,
-    `To: ${toHeader}`,
-    `Reply-To: desk@bizgarh.com`,
-    `Subject: =?UTF-8?B?${Buffer.from(subject, "utf8").toString("base64")}?=`,
-    `Date: ${new Date().toUTCString()}`,
-    `Message-ID: <${Date.now()}.${crypto.randomBytes(6).toString("hex")}@bizgarh.com>`,
-    "MIME-Version: 1.0",
-    `Content-Type: multipart/alternative; boundary="${boundary}"`,
-    "",
-    `--${boundary}`,
+function envVal(env, key, fallback) {
+  const fromEnv = env && env[key] != null ? String(env[key]).trim() : "";
+  if (fromEnv) return fromEnv;
+  const fromProc = typeof process !== "undefined" && process?.env && process.env[key] != null
+    ? String(process.env[key]).trim()
+    : "";
+  if (fromProc) return fromProc;
+  return fallback === undefined ? "" : String(fallback);
+}
+
+function isSimpleEmail(v) {
+  return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(String(v || "").trim());
+}
+
+export function resolveSupportToEmail(env) {
+  const raw = envVal(env, "SUPPORT_TO_EMAIL", "") || envVal(env, "DESK_EMAIL", "");
+  if (raw && isSimpleEmail(raw)) return raw.toLowerCase();
+  return "desk@bizgarh.com";
+}
+
+export function mailConfigStatus(env) {
+  const smtpPass = envVal(env, "SMTP_PASS", "");
+  const resendKey = envVal(env, "RESEND_API_KEY", "");
+  const smtpHost = envVal(env, "SMTP_HOST", "smtpout.secureserver.net");
+  const smtpPort = Number(envVal(env, "SMTP_PORT", "465")) || 465;
+  const prefer = envVal(env, "EMAIL_PROVIDER", "").toLowerCase();
+  const smtpConfigured = Boolean(smtpPass);
+  const resendConfigured = Boolean(resendKey);
+  let provider = "";
+  if (prefer === "resend" && resendConfigured) provider = "resend";
+  else if (smtpConfigured) provider = "smtp";
+  else if (resendConfigured) provider = "resend";
+  const from = provider === "resend"
+    ? (envVal(env, "RESEND_FROM", "") || envVal(env, "MAIL_FROM", "Bizgarh Desk <desk@bizgarh.com>"))
+    : envVal(env, "MAIL_FROM", "Bizgarh Desk <desk@bizgarh.com>");
+  return {
+    configured: smtpConfigured || resendConfigured,
+    provider,
+    smtpConfigured,
+    resendConfigured,
+    smtpHost,
+    smtpPort,
+    from: cleanHeader(from),
+    to: resolveSupportToEmail(env)
+  };
+}
+
+function formatAddressHeader(email, name) {
+  const cleanEmail = cleanHeader(email);
+  const cleanName = cleanHeader(name).replace(/["\\]/g, "");
+  return cleanName ? `"${cleanName}" <${cleanEmail}>` : cleanEmail;
+}
+
+export function buildMimeMessage({ from, toHeader, replyTo, subject, html, text, attachments }) {
+  const msgId = `<${Date.now()}.${crypto.randomBytes(6).toString("hex")}@bizgarh.com>`;
+  const altBoundary = "bgalt" + crypto.randomBytes(8).toString("hex");
+  const cleanReplyTo = cleanHeader(replyTo || "desk@bizgarh.com");
+  const cleanSubject = cleanHeader(subject);
+  const validAtts = Array.isArray(attachments)
+    ? attachments.filter((a) => a && a.filename && a.contentBase64)
+    : [];
+
+  const altPart = [
+    `--${altBoundary}`,
     "Content-Type: text/plain; charset=UTF-8",
     "Content-Transfer-Encoding: base64",
     "",
-    wrap76(Buffer.from(text, "utf8").toString("base64")),
-    `--${boundary}`,
+    wrap76(Buffer.from(String(text || ""), "utf8").toString("base64")),
+    `--${altBoundary}`,
     "Content-Type: text/html; charset=UTF-8",
     "Content-Transfer-Encoding: base64",
     "",
-    wrap76(Buffer.from(html, "utf8").toString("base64")),
-    `--${boundary}--`,
-    ""
-  ].join("\r\n");
+    wrap76(Buffer.from(String(html || ""), "utf8").toString("base64")),
+    `--${altBoundary}--`
+  ];
+
+  if (!validAtts.length) {
+    const raw = [
+      `From: ${cleanHeader(from)}`,
+      `To: ${cleanHeader(toHeader)}`,
+      `Reply-To: ${cleanReplyTo}`,
+      `Subject: =?UTF-8?B?${Buffer.from(cleanSubject, "utf8").toString("base64")}?=`,
+      `Date: ${new Date().toUTCString()}`,
+      `Message-ID: ${msgId}`,
+      "MIME-Version: 1.0",
+      `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
+      "",
+      ...altPart,
+      ""
+    ].join("\r\n");
+    return { raw, messageId: msgId };
+  }
+
+  const mixBoundary = "bgmix" + crypto.randomBytes(8).toString("hex");
+  const lines = [
+    `From: ${cleanHeader(from)}`,
+    `To: ${cleanHeader(toHeader)}`,
+    `Reply-To: ${cleanReplyTo}`,
+    `Subject: =?UTF-8?B?${Buffer.from(cleanSubject, "utf8").toString("base64")}?=`,
+    `Date: ${new Date().toUTCString()}`,
+    `Message-ID: ${msgId}`,
+    "MIME-Version: 1.0",
+    `Content-Type: multipart/mixed; boundary="${mixBoundary}"`,
+    "",
+    `--${mixBoundary}`,
+    `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
+    "",
+    ...altPart
+  ];
+
+  for (const att of validAtts) {
+    const safeName = cleanHeader(att.filename).replace(/["\\;]/g, "_").slice(0, 120) || "attachment";
+    const safeType = cleanHeader(att.contentType || "application/octet-stream").replace(/[\s;].*$/, "") || "application/octet-stream";
+    lines.push(
+      `--${mixBoundary}`,
+      `Content-Type: ${safeType}; name="${safeName}"`,
+      `Content-Disposition: attachment; filename="${safeName}"`,
+      "Content-Transfer-Encoding: base64",
+      "",
+      wrap76(String(att.contentBase64).replace(/\s+/g, ""))
+    );
+  }
+  lines.push(`--${mixBoundary}--`, "");
+  return { raw: lines.join("\r\n"), messageId: msgId };
+}
+
+export async function sendSmtp({ to, name, replyTo, subject, html, text, attachments, env }) {
+  const host = envVal(env, "SMTP_HOST", "smtpout.secureserver.net");
+  const port = Number(envVal(env, "SMTP_PORT", "465")) || 465;
+  const user = envVal(env, "SMTP_USER", "desk@bizgarh.com");
+  const pass = envVal(env, "SMTP_PASS", "");
+  const from = envVal(env, "MAIL_FROM", "Bizgarh Desk <desk@bizgarh.com>");
+  if (!pass) {
+    const err = new Error("SMTP_PASS is not set");
+    err.code = "smtp_not_configured";
+    throw err;
+  }
+
+  const cleanTo = cleanHeader(to);
+  if (!isSimpleEmail(cleanTo)) {
+    const err = new Error("Invalid recipient email");
+    err.code = "bad_recipient";
+    throw err;
+  }
+
+  const fromEmail = cleanHeader((from.match(/<([^>]+)>/) || [null, user])[1]);
+  const toHeader = formatAddressHeader(cleanTo, name);
+  const { raw, messageId } = buildMimeMessage({
+    from,
+    toHeader,
+    replyTo: replyTo || "desk@bizgarh.com",
+    subject,
+    html,
+    text,
+    attachments
+  });
 
   const smtp = await smtpSession(host, port);
   try {
@@ -130,14 +255,105 @@ export async function sendSmtp({ to, name, subject, html, text }) {
     if (p.code !== 235) throw new Error("SMTP login failed");
     const mail = await smtp.talk(`MAIL FROM:<${fromEmail}>`);
     if (mail.code !== 250) throw new Error(mail.text);
-    const rcpt = await smtp.talk(`RCPT TO:<${to}>`);
+    const rcpt = await smtp.talk(`RCPT TO:<${cleanTo}>`);
     if (rcpt.code !== 250) throw new Error(rcpt.text);
     const data = await smtp.talk("DATA");
     if (data.code !== 354) throw new Error(data.text);
     const done = await smtp.talk(raw.replace(/^\./gm, "..") + "\r\n.");
     if (done.code !== 250) throw new Error(done.text);
     await smtp.talk("QUIT").catch(() => {});
+    return { provider: "smtp", to: cleanTo, messageId };
   } finally {
     await smtp.close();
   }
+}
+
+export async function sendResend({ to, replyTo, subject, html, text, attachments, env, fetchImpl }) {
+  const apiKey = envVal(env, "RESEND_API_KEY", "");
+  if (!apiKey) {
+    const err = new Error("RESEND_API_KEY is not set");
+    err.code = "resend_not_configured";
+    throw err;
+  }
+  const cleanTo = cleanHeader(to);
+  if (!isSimpleEmail(cleanTo)) {
+    const err = new Error("Invalid recipient email");
+    err.code = "bad_recipient";
+    throw err;
+  }
+  const from = cleanHeader(
+    envVal(env, "RESEND_FROM", "") || envVal(env, "MAIL_FROM", "Bizgarh Desk <desk@bizgarh.com>")
+  );
+  const payload = {
+    from,
+    to: [cleanTo],
+    subject: cleanHeader(subject),
+    html: String(html || ""),
+    text: String(text || "")
+  };
+  if (replyTo) {
+    payload.reply_to = cleanHeader(replyTo);
+  }
+  if (Array.isArray(attachments) && attachments.length) {
+    payload.attachments = attachments
+      .filter((a) => a && a.filename && a.contentBase64)
+      .map((a) => ({
+        filename: cleanHeader(a.filename).slice(0, 120) || "attachment",
+        content: String(a.contentBase64).replace(/\s+/g, "")
+      }));
+  }
+
+  const doFetch = fetchImpl || globalThis.fetch;
+  const res = await doFetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = data?.message || data?.error || `Resend HTTP ${res.status}`;
+    const err = new Error(`Resend failed (${res.status}): ${msg}`);
+    err.code = "resend_error";
+    throw err;
+  }
+  return { provider: "resend", to: cleanTo, messageId: String(data?.id || "") };
+}
+
+export async function sendTransactionalEmail(opts, env) {
+  const targetEnv = env || opts?.env || null;
+  const smtpConfigured = Boolean(envVal(targetEnv, "SMTP_PASS", ""));
+  const resendConfigured = Boolean(envVal(targetEnv, "RESEND_API_KEY", ""));
+  const prefer = envVal(targetEnv, "EMAIL_PROVIDER", "").toLowerCase();
+
+  if (!smtpConfigured && !resendConfigured) {
+    const err = new Error("Email delivery not configured: set SMTP_PASS (GoDaddy/M365) or RESEND_API_KEY in Cloudflare Pages environment variables.");
+    err.code = "email_not_configured";
+    throw err;
+  }
+
+  const order = [];
+  if (prefer === "resend" && resendConfigured) {
+    order.push("resend");
+    if (smtpConfigured) order.push("smtp");
+  } else {
+    if (smtpConfigured) order.push("smtp");
+    if (resendConfigured) order.push("resend");
+  }
+
+  let lastErr = null;
+  for (const prov of order) {
+    try {
+      if (prov === "smtp") {
+        return await sendSmtp({ ...opts, env: targetEnv });
+      }
+      return await sendResend({ ...opts, env: targetEnv });
+    } catch (err) {
+      lastErr = err;
+      if (!lastErr.code) lastErr.code = prov === "smtp" ? "smtp_error" : "resend_error";
+    }
+  }
+  throw lastErr || new Error("Email send failed");
 }

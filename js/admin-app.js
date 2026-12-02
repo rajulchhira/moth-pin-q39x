@@ -1077,6 +1077,10 @@ const VIEWS = {
   support() {
     AdminCore.assert("support","view");
     const rows = AdminCore.scope.tickets(AdminCore.tickets());
+    const remote = typeof getRemoteSupport === "function" ? getRemoteSupport() : null;
+    const mailCfg = remote && remote.mailConfig ? remote.mailConfig : null;
+    const failedCount = rows.filter((t) => t?.emailDelivery?.status === "failed").length;
+    const canEdit = AdminCore.can("support", "edit");
     const fmtWa = (wa) => {
       const num = String(wa || "").trim();
       if (!num) return "—";
@@ -1090,11 +1094,40 @@ const VIEWS = {
       if (!n) return `<span class="muted">—</span>`;
       return `<span class="ad-pill">${n} file${n === 1 ? "" : "s"}</span>`;
     };
-    return table(["Ticket","Student","WhatsApp","Attachments","Status","When","Actions"], rows.map((t)=>`<tr>
+    const fmtMailCell = (t) => {
+      const ed = t && t.emailDelivery ? t.emailDelivery : null;
+      const retryBtn = canEdit
+        ? `<button type="button" class="ad-tk-retry-btn" data-retry-tk-email="${adEsc(t.id)}">${ed?.status === "failed" ? "Retry" : "Send"}</button>`
+        : "";
+      if (ed && ed.status === "sent") {
+        const when = ed.sentAt ? new Date(ed.sentAt).toLocaleString("en-IN") : "";
+        const tip = `Sent to ${ed.to || "desk@bizgarh.com"}${ed.provider ? " via " + ed.provider : ""}${when ? " · " + when : ""}`;
+        return `<span class="ad-mail-pill ad-mail-sent" title="${adEsc(tip)}">Sent</span>`;
+      }
+      if (ed && ed.status === "failed") {
+        const errTxt = ed.error || "Email delivery failed";
+        return `<div class="ad-mail-cell"><span class="ad-mail-pill ad-mail-failed" title="${adEsc(errTxt)}">Failed</span>${retryBtn}<div class="ad-mail-err" title="${adEsc(errTxt)}">${adEsc(errTxt.slice(0, 56))}${errTxt.length > 56 ? "…" : ""}</div></div>`;
+      }
+      return `<div class="ad-mail-cell"><span class="ad-mail-pill ad-mail-pending">Not sent</span>${retryBtn}</div>`;
+    };
+    let banner = "";
+    if (mailCfg && !mailCfg.configured) {
+      banner = `<div class="ad-mail-alert ad-mail-alert-err">
+        <strong>Desk email delivery is not configured on Cloudflare Pages.</strong>
+        Queries are saved here, but cannot be emailed to <code>${adEsc(mailCfg.to || "desk@bizgarh.com")}</code> until <code>SMTP_PASS</code> (GoDaddy/M365) or <code>RESEND_API_KEY</code> is set in Cloudflare Pages → Settings → Environment variables and redeployed. Once configured, click <strong>Retry</strong> on any ticket below.
+      </div>`;
+    } else if (failedCount > 0) {
+      banner = `<div class="ad-mail-alert ad-mail-alert-warn">
+        <strong>${failedCount} ${failedCount === 1 ? "query" : "queries"} failed email delivery to ${adEsc(mailCfg?.to || "desk@bizgarh.com")}.</strong>
+        Inspect the error below and click <strong>Retry</strong> to resend.
+      </div>`;
+    }
+    return banner + table(["Ticket","Student","WhatsApp","Attachments","Desk Email","Status","When","Actions"], rows.map((t)=>`<tr>
       <td><strong>${adEsc(t.title)}</strong>${t.courseId ? `<div class="muted" style="font-size:12px">${adEsc(adTitle(t.courseId))}</div>` : ""}</td>
       <td>${adEsc(t.name || "—")}${t.email ? `<div class="muted" style="font-size:12px">${adEsc(t.email)}</div>` : ""}</td>
       <td>${fmtWa(t.whatsapp)}</td>
       <td>${fmtAtts(t.attachments)}</td>
+      <td>${fmtMailCell(t)}</td>
       <td>${badge(t.status)}</td>
       <td>${t.at ? adEsc(new Date(t.at).toLocaleString("en-IN")) : "—"}</td>
       <td><button class="btn btn-ghost" data-tk="${adEsc(t.id)}">Open</button></td></tr>`));
@@ -1446,11 +1479,27 @@ function ticketDrawer(id) {
         <p>${adEsc(r.body)}</p>
       </div>`).join("")}</div>`
     : "";
-  return `<div class="ad-drawer" id="adDrawer"><div class="ad-drawer-card">
+  const ed = t.emailDelivery || null;
+  const canEdit = AdminCore.can("support", "edit");
+  let mailSummary = `<span class="ad-mail-pill ad-mail-pending">Not sent</span>`;
+  if (ed && ed.status === "sent") {
+    const when = ed.sentAt ? new Date(ed.sentAt).toLocaleString("en-IN") : "";
+    mailSummary = `<span class="ad-mail-pill ad-mail-sent">Sent</span> <span class="muted">to ${adEsc(ed.to || "desk@bizgarh.com")}${ed.provider ? ` via ${adEsc(ed.provider)}` : ""}${when ? ` · ${adEsc(when)}` : ""}</span>`;
+  } else if (ed && ed.status === "failed") {
+    const when = ed.at ? new Date(ed.at).toLocaleString("en-IN") : "";
+    mailSummary = `<span class="ad-mail-pill ad-mail-failed">Failed</span> <span class="muted">(${adEsc(String(ed.attempts || 1))} attempt${(ed.attempts || 1) === 1 ? "" : "s"}${when ? ` · ${adEsc(when)}` : ""})</span>`;
+  }
+  const mailRetryAction = canEdit
+    ? `<button type="button" class="ad-tk-retry-btn" data-retry-tk-email="${adEsc(t.id)}" data-retry-drawer="1">${ed?.status === "sent" ? "Resend email" : (ed?.status === "failed" ? "Retry email" : "Send to desk")}</button>`
+    : "";
+  return `<div class="ad-drawer" id="adDrawer" data-tk-drawer="${adEsc(t.id)}"><div class="ad-drawer-card">
     <button class="btn btn-ghost" data-close-drawer>Close</button>
     <h3 style="margin-top:12px">${adEsc(t.title)}</h3>
     <div class="ad-tk-meta">
+      <div class="ad-tk-meta-row"><span>Ticket ID</span><code style="font-size:12px">${adEsc(t.id)}</code></div>
       <div class="ad-tk-meta-row"><span>Status</span>${badge(t.status)}</div>
+      <div class="ad-tk-meta-row"><span>Desk email</span><div class="ad-tk-mail-val">${mailSummary} ${mailRetryAction}</div></div>
+      ${ed && ed.status === "failed" && ed.error ? `<div class="ad-tk-mail-err">${adEsc(ed.error)}</div>` : ""}
       <div class="ad-tk-meta-row"><span>Student</span><strong>${adEsc(t.name || "—")}</strong></div>
       <div class="ad-tk-meta-row"><span>Email</span>${t.email ? `<a href="mailto:${adEsc(t.email)}">${adEsc(t.email)}</a>` : "—"}</div>
       <div class="ad-tk-meta-row"><span>WhatsApp</span>${waLink ? `<a class="ad-wa-link" href="${adEsc(waLink)}" target="_blank" rel="noopener">${adEsc(waNum)}</a>` : (waNum ? adEsc(waNum) : "<span class=\"muted\">—</span>")}</div>
@@ -1733,6 +1782,41 @@ function bindApp() {
     if (lead) { document.getElementById("adminView").insertAdjacentHTML("beforeend", leadDrawer(lead.dataset.lead)); return; }
     const tk = e.target.closest("[data-tk]");
     if (tk) { document.getElementById("adminView").insertAdjacentHTML("beforeend", ticketDrawer(tk.dataset.tk)); return; }
+    const retryTk = e.target.closest("[data-retry-tk-email]");
+    if (retryTk) {
+      e.preventDefault();
+      AdminCore.assert("support", "edit");
+      const tkId = retryTk.dataset.retryTkEmail;
+      const inDrawer = retryTk.dataset.retryDrawer === "1";
+      const prevLabel = retryTk.textContent;
+      retryTk.disabled = true;
+      retryTk.textContent = "Sending…";
+      if (typeof updateSupportTicketRemote !== "function") {
+        retryTk.disabled = false;
+        retryTk.textContent = prevLabel;
+        toast("Support email API unavailable");
+        return;
+      }
+      updateSupportTicketRemote({ id: tkId, action: "retry_email" }).then((res) => {
+        if (!res || !res.ok) {
+          toast("Retry failed: " + (res?.error || "request error"));
+        } else if (res.delivered) {
+          toast("Email sent to " + (res.emailDelivery?.to || "desk@bizgarh.com"));
+        } else {
+          toast("Email failed: " + (res.emailDelivery?.error || "check Cloudflare Pages env vars"));
+        }
+        paint();
+        if (inDrawer) {
+          document.getElementById("adDrawer")?.remove();
+          document.getElementById("adminView").insertAdjacentHTML("beforeend", ticketDrawer(tkId));
+        }
+      }).catch((err) => {
+        retryTk.disabled = false;
+        retryTk.textContent = prevLabel;
+        toast("Retry failed: " + (err?.message || "network error"));
+      });
+      return;
+    }
     const stu = e.target.closest("[data-stu]");
     if (stu) { document.getElementById("adminView").insertAdjacentHTML("beforeend", studentDrawer(stu.dataset.stu)); return; }
     if (e.target.closest("[data-close-drawer]")) { e.target.closest("#adDrawer")?.remove(); return; }
