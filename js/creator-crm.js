@@ -1309,47 +1309,48 @@
     const todayRevenue = todayPaid.reduce((s, o) => s + Number(o.net || o.amount || 0), 0);
     const rate = creatorCommissionRate(staff);
 
-    // Commission lines: course commission + referral income style rows
-    let commissions = [];
+    // Commission lines: merge KV/AdminCore commissions with any newer PAID orders lacking a commission row yet.
+    let rawComms = [];
     if (typeof AdminCore !== "undefined" && AdminCore.commissions) {
-      commissions = AdminCore.commissions().filter((c) => c.creatorEmail === staff.email);
+      rawComms = AdminCore.commissions().filter((c) => String(c.creatorEmail || "").toLowerCase() === String(staff.email || "").toLowerCase());
     }
-    if (!commissions.length) {
-      // Derive only from real paid orders — no invented referral/demo lines.
-      commissions = paid.map((o, i) => {
-        const gross = Number(o.net || o.amount || 0);
-        const amount = Math.round(gross * (rate / 100));
-        return {
-          id: "cm-" + (o.id || i),
-          type: "Course commission",
-          source: courseTitle(o.courseId),
-          name: o.name || "—",
-          email: o.email || "—",
-          course: courseTitle(o.courseId),
-          courseId: o.courseId,
-          gross,
-          rate,
-          amount,
-          status: "ACCRUED",
-          at: o.at
-        };
+    const coveredOrderIds = new Set(rawComms.map((c) => String(c.orderId || "")).filter(Boolean));
+    const coveredPairs = new Set(rawComms.map((c) => String(c.studentEmail || c.email || "").toLowerCase() + "|" + String(c.courseId || "")));
+    let commissions = rawComms.map((c, i) => ({
+      id: c.id || c.orderId || ("cm-" + i),
+      type: c.type || "Course commission",
+      source: c.source || c.course || courseTitle(c.courseId) || (c.referralCode || "—"),
+      name: c.name || c.student || "—",
+      email: c.email || c.studentEmail || "—",
+      course: c.course || courseTitle(c.courseId),
+      courseId: c.courseId || "",
+      gross: Number(c.gross || c.amount || 0),
+      rate: Number(c.rate || rate),
+      amount: Number(c.final || c.amount || 0),
+      status: c.status || "ACCRUED",
+      at: c.created || c.at
+    }));
+    paid.forEach((o, i) => {
+      const pair = String(o.email || "").toLowerCase() + "|" + String(o.courseId || "");
+      if ((o.id && coveredOrderIds.has(String(o.id))) || coveredPairs.has(pair)) return;
+      const gross = Number(o.net || o.amount || 0);
+      const amount = Math.round(gross * (rate / 100));
+      commissions.push({
+        id: "cm-" + (o.id || i),
+        type: "Course commission",
+        source: courseTitle(o.courseId),
+        name: o.name || "—",
+        email: o.email || "—",
+        course: courseTitle(o.courseId),
+        courseId: o.courseId,
+        gross,
+        rate,
+        amount,
+        status: "ACCRUED",
+        at: o.at
       });
-    } else {
-      commissions = commissions.map((c, i) => ({
-        id: c.id || c.orderId || ("cm-" + i),
-        type: c.type || (i % 4 === 0 ? "Referral income" : "Course commission"),
-        source: c.source || c.course || courseTitle(c.courseId) || (c.referralCode || "—"),
-        name: c.name || c.student || "—",
-        email: c.email || c.studentEmail || "—",
-        course: c.course || courseTitle(c.courseId),
-        courseId: c.courseId || "",
-        gross: Number(c.gross || c.amount || 0),
-        rate: Number(c.rate || rate),
-        amount: Number(c.final || c.amount || 0),
-        status: c.status || "ACCRUED",
-        at: c.created || c.at
-      }));
-    }
+    });
+    commissions.sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0));
     const commissionTotal = commissions.reduce((s, c) => s + Number(c.amount || 0), 0);
 
     // Pending / paid payouts — month-oriented rows
@@ -3753,22 +3754,17 @@
   }
 
   async function refreshCreatorFromAdmin() {
-    try {
-      if (typeof hydrateCatalogFromRemote === "function") await hydrateCatalogFromRemote();
-    } catch { /* ignore */ }
-    try {
-      if (typeof hydrateInstructorsFromRemote === "function") await hydrateInstructorsFromRemote();
-    } catch { /* ignore */ }
-    try {
-      if (typeof hydrateStaffFromRemote === "function") await hydrateStaffFromRemote();
-    } catch { /* ignore */ }
-    try {
-      if (typeof hydrateCommerceFromRemote === "function") await hydrateCommerceFromRemote();
-    } catch { /* ignore */ }
+    await Promise.all([
+      typeof hydrateCatalogFromRemote === "function" ? hydrateCatalogFromRemote().catch(() => {}) : Promise.resolve(),
+      typeof hydrateInstructorsFromRemote === "function" ? hydrateInstructorsFromRemote().catch(() => {}) : Promise.resolve(),
+      typeof hydrateStaffFromRemote === "function" ? hydrateStaffFromRemote().catch(() => {}) : Promise.resolve(),
+      typeof hydrateCommerceFromRemote === "function" ? hydrateCommerceFromRemote().catch(() => {}) : Promise.resolve(),
+      typeof hydrateWebinarsFromRemote === "function" ? hydrateWebinarsFromRemote().catch(() => {}) : Promise.resolve()
+    ]);
     if (typeof AdminCore !== "undefined" && AdminCore.ensureRehanCreator) {
       try { AdminCore.ensureRehanCreator(); } catch { /* ignore */ }
     }
-    // Refresh session face/bio from the linked staff row after KV hydrate.
+    // Refresh session face/bio/contentProduction/commission from the linked staff row after KV hydrate.
     const s = session();
     if (s && typeof AdminCore !== "undefined" && AdminCore.staffRow) {
       const row = AdminCore.normalizeStaff(AdminCore.staffRow(s.email));
@@ -3782,9 +3778,70 @@
           faceKey: row.faceKey || s.faceKey || "",
           referralCode: row.referralCode || s.referralCode || "",
           creatorId: row.creatorId || s.creatorId || "",
-          creatorEnabled: row.creatorEnabled != null ? row.creatorEnabled : s.creatorEnabled
+          creatorEnabled: row.creatorEnabled != null ? row.creatorEnabled : s.creatorEnabled,
+          commission: row.commission || s.commission,
+          contentProduction: row.contentProduction || s.contentProduction
         });
       }
+    }
+  }
+
+  function crmLiveFingerprint() {
+    const cm = typeof getRemoteCommerce === "function" ? getRemoteCommerce() : {};
+    const st = typeof getRemoteStaff === "function" ? getRemoteStaff() : {};
+    const ct = typeof getRemoteCatalog === "function" ? getRemoteCatalog() : {};
+    const wb = typeof getRemoteWebinars === "function" ? getRemoteWebinars() : {};
+    const s = session();
+    const prod = s?.contentProduction ? JSON.stringify(s.contentProduction) : "";
+    const commRule = s?.commission ? JSON.stringify(s.commission) : "";
+    return [
+      cm.updatedAt || "", (cm.orders || []).length, (cm.enrolls || []).length,
+      (cm.commissions || []).length, (cm.payouts || []).length, (cm.refunds || []).length,
+      st.updatedAt || "", (st.staff || []).length,
+      ct.updatedAt || "", Object.keys(ct.edits || {}).length, (ct.extras || []).length,
+      wb.updatedAt || "", (wb.webinars || []).length,
+      s?.name || "", s?.bio || "", prod, commRule
+    ].join("|");
+  }
+
+  function isCrmBusyEditing() {
+    if ($("#crmSheetOverlay") || $("#crmCourseOverlay") || $("#crmStudentOverlay")) return true;
+    const ae = document.activeElement;
+    if (!ae) return false;
+    const tag = String(ae.tagName || "").toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || ae.isContentEditable) {
+      const app = $("#crmApp");
+      if (app && app.contains(ae)) return true;
+    }
+    return false;
+  }
+
+  let __crmLiveBusy = false;
+  let __crmLastFp = "";
+  let __crmPendingRender = false;
+
+  async function liveSyncCrm(opts) {
+    if (__crmLiveBusy) return;
+    const app = $("#crmApp");
+    const s = session();
+    if (!s || !isCreatorStaff(s) || !app || app.classList.contains("crm-hidden")) return;
+    const force = !!(opts && opts.force);
+    __crmLiveBusy = true;
+    try {
+      await refreshCreatorFromAdmin();
+      const nextFp = crmLiveFingerprint();
+      const changed = nextFp !== __crmLastFp;
+      if (changed) __crmLastFp = nextFp;
+      if (changed || force || __crmPendingRender) {
+        if (isCrmBusyEditing()) {
+          __crmPendingRender = true;
+        } else {
+          __crmPendingRender = false;
+          try { renderShell(); } catch { /* ignore */ }
+        }
+      }
+    } finally {
+      __crmLiveBusy = false;
     }
   }
 
@@ -3856,11 +3913,32 @@
       showLogin();
     }
 
-    // Re-assert mesh after BFCache restore / tab focus / OS motion preference flips
-    window.addEventListener("pageshow", () => ensureCrmMesh({ restart: true }));
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") ensureCrmMesh({ restart: true });
+    // Re-assert mesh and live-sync CRM data on tab visibility / focus / cross-tab updates / short poll.
+    __crmLastFp = crmLiveFingerprint();
+    window.addEventListener("pageshow", () => {
+      ensureCrmMesh({ restart: true });
+      liveSyncCrm();
     });
+    window.addEventListener("focus", () => { liveSyncCrm(); });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        ensureCrmMesh({ restart: true });
+        liveSyncCrm();
+      }
+    });
+    window.addEventListener("storage", (ev) => {
+      const key = String(ev.key || "");
+      if (/tradeshala(Orders|Payments|Refunds|Commissions|Payouts|AllEnrolls|Users|Staff|Courses|Lives)/i.test(key)) {
+        liveSyncCrm({ force: true });
+      }
+    });
+    window.addEventListener("bizgarh:commerce", () => { liveSyncCrm({ force: true }); });
+    window.addEventListener("bizgarh:staff", () => { liveSyncCrm({ force: true }); });
+    if (!window.__bizgarhCrmLiveTimer) {
+      window.__bizgarhCrmLiveTimer = setInterval(() => {
+        if (document.visibilityState === "visible") liveSyncCrm();
+      }, 12000);
+    }
     try {
       const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
       const onMotion = () => ensureCrmMesh({ restart: true });

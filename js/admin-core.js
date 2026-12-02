@@ -372,19 +372,27 @@ AdminCore.ensureRehanCreator = () => {
     photo: hosted,
     bio: (fromStaff && fromStaff.bio) || (prev && prev.bio) || REHAN_BIO_FALLBACK,
     photoInlineDropped: false,
+    commission: (fromStaff && fromStaff.commission) || (prev && prev.commission) || undefined,
     contentProduction: AdminCore.normalizeContentProduction(
       (fromStaff && fromStaff.contentProduction) || (prev && prev.contentProduction)
     ),
     created: (prev && prev.created) || (fromStaff && fromStaff.created) || "2026-08-01T10:00:00.000Z",
     permissions: (fromStaff && fromStaff.permissions) || (prev && prev.permissions) || { ...CREATOR_DEFAULT_PERMS }
   };
+  const prevJson = prev ? JSON.stringify(prev) : "";
+  const nextJson = JSON.stringify(next);
   if (i >= 0) list[i] = next;
   else list.push(next);
   writeList(STAFF_KEY, list);
-  // Seed/refresh must reach shared staff KV so other Control devices see Rehan.
-  if (typeof scheduleStaffPush === "function") scheduleStaffPush();
-  else if (typeof pushStaffRemote === "function") {
-    try { pushStaffRemote({ silent: true }); } catch { /* ignore */ }
+  // Only push from owner/superadmin Control when the row actually changed (never let
+  // read-only CRM boot overwrite Admin's staff edits in KV).
+  const changed = prevJson !== nextJson;
+  const isOwnerSess = typeof AdminCore.isOwner === "function" && AdminCore.isOwner();
+  if (changed && isOwnerSess) {
+    if (typeof scheduleStaffPush === "function") scheduleStaffPush();
+    else if (typeof pushStaffRemote === "function") {
+      try { pushStaffRemote({ silent: true }); } catch { /* ignore */ }
+    }
   }
 
   // Mirror into instructor catalog edits (same source of truth as /control Staff face).

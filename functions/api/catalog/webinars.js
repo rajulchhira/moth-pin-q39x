@@ -50,7 +50,8 @@ async function handler(event) {
         updatedAt: doc.updatedAt,
         updatedBy: doc.updatedBy,
         webinars: doc.webinars || [],
-        deleted: doc.deleted || []
+        deleted: doc.deleted || [],
+        rooms: doc.rooms || {}
       });
     }
 
@@ -65,7 +66,8 @@ async function handler(event) {
         updatedAt: doc.updatedAt,
         updatedBy: doc.updatedBy,
         webinars: doc.webinars,
-        deleted: doc.deleted
+        deleted: doc.deleted,
+        rooms: doc.rooms || {}
       });
     }
 
