@@ -207,10 +207,37 @@
       .map((c) => c.id);
   }
 
+  function isDemoEmailCrm(email) {
+    const e = String(email || "").trim().toLowerCase();
+    if (!e) return false;
+    if (CRM_DEMO_EMAILS.has(e)) return true;
+    return typeof AdminCore !== "undefined" && typeof AdminCore.isDemoLearnerEmail === "function"
+      ? AdminCore.isDemoLearnerEmail(e)
+      : false;
+  }
+
   function creatorEnrolls(staff) {
     const mine = new Set(ownedCourseIds(staff));
     const all = typeof readList === "function" ? readList(ALL_ENROLL_KEY) : [];
-    return all.filter((e) => mine.has(e.courseId) && !CRM_DEMO_EMAILS.has(String(e.email || "").toLowerCase()));
+    return all.filter((e) => e && mine.has(e.courseId) && !isDemoEmailCrm(e.email));
+  }
+
+  function creatorSalesSummary(staff, range) {
+    const courseIds = ownedCourseIds(staff);
+    if (typeof AdminCore !== "undefined" && typeof AdminCore.salesSummary === "function") {
+      return AdminCore.salesSummary({
+        creatorEmail: staff?.email || "",
+        courseIds,
+        range: range || "all"
+      });
+    }
+    return {
+      ordersAll: [], paidOrdersAll: [], paidOrders: [], todayOrders: [], monthOrders: [],
+      outstandingOrders: [], salesCount: 0, salesCountAll: 0, uniqueBuyers: 0, uniqueBuyersAll: 0,
+      revenue: 0, revenueAll: 0, todayRevenue: 0, monthRevenue: 0, pendingPayments: 0,
+      commissionsAll: [], commissions: [], activeCommsAll: [], commissionCount: 0,
+      commissionTotal: 0, pendingCommission: 0
+    };
   }
 
   function uniqueStudents(enrolls) {
@@ -297,28 +324,20 @@
       return t && t < Date.now() - days * 86400000;
     }).length;
 
-    let revenue = 0;
-    let prevRevenue = 0;
-    if (typeof AdminCore !== "undefined" && AdminCore.orders) {
-      const orders = AdminCore.orders().filter((o) => o.status === "PAID" && (
-        o.creatorEmail === staff.email || courseIds.includes(o.courseId)
-      ));
-      orders.forEach((o) => {
-        const amt = Number(o.net || o.amount || 0);
-        const t = new Date(o.at || 0).getTime();
-        if (t >= Date.now() - days * 86400000) revenue += amt;
-        else if (t >= Date.now() - days * 2 * 86400000) prevRevenue += amt;
-      });
-    }
-    if (!revenue && typeof AdminCore !== "undefined" && AdminCore.commissions) {
-      AdminCore.commissions().filter((c) => c.creatorEmail === staff.email).forEach((c) => {
-        const amt = Number(c.final || c.amount || 0);
-        const t = new Date(c.created || c.at || 0).getTime();
-        if (t >= Date.now() - days * 86400000) revenue += amt;
-        else if (t >= Date.now() - days * 2 * 86400000) prevRevenue += amt;
-      });
-    }
-    // No enroll-price inventing — revenue stays 0 until real paid orders / commissions exist.
+    const rangeKey = days + "d";
+    const summary = creatorSalesSummary(staff, rangeKey);
+    const revenue = summary.revenue;
+    const bounds = (typeof AdminCore !== "undefined" && typeof AdminCore.rangeBounds === "function")
+      ? AdminCore.rangeBounds(rangeKey)
+      : { from: Date.now() - days * 86400000, to: Date.now() };
+    const prevStart = bounds.from - days * 86400000;
+    const prevRevenue = summary.paidOrdersAll.reduce((acc, o) => {
+      const t = new Date(o.at || 0).getTime();
+      if (Number.isFinite(t) && t >= prevStart && t < bounds.from) {
+        return acc + Number(o.net != null ? o.net : o.amount || 0);
+      }
+      return acc;
+    }, 0);
 
     const pct = (cur, prev) => {
       if (!prev) return cur ? 100 : 0;
@@ -337,6 +356,8 @@
       newDelta: pct(newStudents.length, prevNew.length),
       activeStudents: active.length,
       activeDelta: pct(active.length, prevActive.length),
+      salesCount: summary.salesCount,
+      salesCountAll: summary.salesCountAll,
       revenue,
       revenueDelta: pct(revenue, prevRevenue),
       sparks: {
@@ -352,26 +373,15 @@
   function revenueSeries(staff, courseIds, days) {
     const points = 8;
     const step = Math.max(1, Math.round(days / points));
+    const paid = creatorSalesSummary(staff, "all").paidOrdersAll;
     const buckets = Array.from({ length: points }, (_, i) => {
       const end = Date.now() - (points - 1 - i) * step * 86400000;
       const start = end - step * 86400000;
       let revenue = 0;
-      if (typeof AdminCore !== "undefined" && AdminCore.orders) {
-        AdminCore.orders().forEach((o) => {
-          if (o.status !== "PAID") return;
-          if (!(o.creatorEmail === staff.email || courseIds.includes(o.courseId))) return;
-          const t = new Date(o.at || 0).getTime();
-          if (t >= start && t < end) revenue += Number(o.net || o.amount || 0);
-        });
-      }
-      if (!revenue) {
-        creatorEnrolls(staff).forEach((e) => {
-          const t = new Date(e.at || 0).getTime();
-          if (t < start || t >= end) return;
-          const c = typeof allCourses === "function" ? allCourses().find((x) => x.id === e.courseId) : null;
-          revenue += Number(c?.price || 0);
-        });
-      }
+      paid.forEach((o) => {
+        const t = new Date(o.at || 0).getTime();
+        if (t >= start && t < end) revenue += Number(o.net != null ? o.net : o.amount || 0);
+      });
       return {
         label: new Date(start + 86400000).toLocaleDateString("en-IN", { day: "numeric", month: "short" }),
         revenue
@@ -1301,21 +1311,20 @@
   }
 
   function buildFinanceBundle(staff) {
-    const orders = creatorOrders(staff).slice().sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0));
-    const paid = orders.filter((o) => String(o.status || "").toUpperCase() === "PAID");
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
-    const todayPaid = paid.filter((o) => new Date(o.at || 0).getTime() >= todayStart.getTime());
-    const todayRevenue = todayPaid.reduce((s, o) => s + Number(o.net || o.amount || 0), 0);
+    const summary = creatorSalesSummary(staff, "all");
+    const orders = summary.ordersAll.slice().sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0));
+    const paid = summary.paidOrdersAll.slice().sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0));
+    const todayPaid = summary.todayOrders.slice().sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0));
+    const todayRevenue = summary.todayRevenue;
     const rate = creatorCommissionRate(staff);
 
-    // Commission lines: merge KV/AdminCore commissions with any newer PAID orders lacking a commission row yet.
-    let rawComms = [];
-    if (typeof AdminCore !== "undefined" && AdminCore.commissions) {
-      rawComms = AdminCore.commissions().filter((c) => String(c.creatorEmail || "").toLowerCase() === String(staff.email || "").toLowerCase());
-    }
+    // Commission lines: canonical deduped AdminCore commissions (1 per order) + any newer PAID orders lacking one.
+    const rawComms = summary.commissionsAll;
     const coveredOrderIds = new Set(rawComms.map((c) => String(c.orderId || "")).filter(Boolean));
-    const coveredPairs = new Set(rawComms.map((c) => String(c.studentEmail || c.email || "").toLowerCase() + "|" + String(c.courseId || "")));
+    const coveredPairs = new Set(rawComms.map((c) => {
+      const em = String(c.studentEmail || c.email || (String(c.student || "").includes("@") ? c.student : "")).trim().toLowerCase();
+      return em ? (em + "|" + String(c.courseId || "")) : "";
+    }).filter(Boolean));
     let commissions = rawComms.map((c, i) => ({
       id: c.id || c.orderId || ("cm-" + i),
       type: c.type || "Course commission",
@@ -1326,17 +1335,17 @@
       courseId: c.courseId || "",
       gross: Number(c.gross || c.amount || 0),
       rate: Number(c.rate || rate),
-      amount: Number(c.final || c.amount || 0),
+      amount: Number(c.final != null ? c.final : c.amount || 0),
       status: c.status || "ACCRUED",
       at: c.created || c.at
     }));
     paid.forEach((o, i) => {
       const pair = String(o.email || "").toLowerCase() + "|" + String(o.courseId || "");
       if ((o.id && coveredOrderIds.has(String(o.id))) || coveredPairs.has(pair)) return;
-      const gross = Number(o.net || o.amount || 0);
+      const gross = Number(o.net != null ? o.net : o.amount || 0);
       const amount = Math.round(gross * (rate / 100));
       commissions.push({
-        id: "cm-" + (o.id || i),
+        id: ("cm-kv-" + (o.id || i)).slice(0, 80),
         type: "Course commission",
         source: courseTitle(o.courseId),
         name: o.name || "—",
@@ -1351,7 +1360,9 @@
       });
     });
     commissions.sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0));
-    const commissionTotal = commissions.reduce((s, c) => s + Number(c.amount || 0), 0);
+    const commissionTotal = commissions
+      .filter((c) => String(c.status || "").toUpperCase() !== "REVERSED")
+      .reduce((s, c) => s + Number(c.amount || 0), 0);
 
     // Pending / paid payouts — month-oriented rows
     let payoutRows = [];
@@ -2200,16 +2211,7 @@
   }
 
   function creatorOrders(staff) {
-    const courseIds = ownedCourseIds(staff);
-    const mine = new Set(courseIds);
-    let orders = [];
-    if (typeof AdminCore !== "undefined" && AdminCore.orders) {
-      orders = AdminCore.orders().filter((o) =>
-        (o.creatorEmail === staff.email || mine.has(o.courseId)) && !isCrmDemoOrder(o)
-      );
-    }
-    // Do not synthesize paid orders from enrolls — empty until real sales exist.
-    return orders;
+    return creatorSalesSummary(staff, "all").ordersAll;
   }
 
   function ensureOutstandingDemo() {
@@ -2242,8 +2244,7 @@
   }
 
   function periodRevenueSeries(staff, mode) {
-    const courseIds = ownedCourseIds(staff);
-    const orders = creatorOrders(staff).filter((o) => o.status === "PAID");
+    const orders = creatorSalesSummary(staff, "all").paidOrdersAll;
     let buckets;
     const now = new Date();
     if (mode === "daily") {
@@ -2406,9 +2407,10 @@
       ? Math.round((completionRows.reduce((a, r) => a + Number(r.progress || 0), 0) / completionRows.length) * 10) / 10
       : 0;
 
-    const orders = creatorOrders(staff);
-    const paid = orders.filter((o) => o.status === "PAID");
-    const outstanding = orders.filter((o) => o.status !== "PAID");
+    const sales = creatorSalesSummary(staff, "all");
+    const orders = sales.ordersAll;
+    const paid = sales.paidOrdersAll;
+    const outstanding = sales.outstandingOrders;
 
     const courseRevMap = new Map();
     paid.forEach((o) => {
@@ -3043,7 +3045,11 @@
         .filter((o) => String(o.email || "").toLowerCase() === mail)
         .slice()
         .sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0));
-      const paidOrders = mineOrders.filter((o) => o.status === "PAID");
+      const paidOrders = mineOrders.filter((o) =>
+        typeof AdminCore !== "undefined" && typeof AdminCore.isPaidOrder === "function"
+          ? AdminCore.isPaidOrder(o)
+          : String(o.status || "").toUpperCase() === "PAID"
+      );
       const amountPaid = paidOrders.reduce((a, o) => a + Number(o.net || o.amount || 0), 0);
 
       const progressRows = mine.map((e, i) => {

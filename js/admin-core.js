@@ -121,6 +121,8 @@ AdminCore.resolveStaffLoginId = (raw) => {
   return AdminCore.brandEmail(v);
 };
 
+AdminCore.canonicalEmail = (raw) => AdminCore.resolveStaffLoginId(raw);
+
 AdminCore.isRehanStaffEmail = (email) => {
   const e = AdminCore.brandEmail(email).toLowerCase();
   return e === REHAN_CANONICAL_EMAIL || e === REHAN_CRM_LOGIN_ID;
@@ -216,11 +218,257 @@ AdminCore.isDemoCommerceRecord = (row) => {
   return false;
 };
 
-/** Successful purchase only — never FAILED / CANCELLED / UNPAID / PENDING / REFUNDED. */
+/**
+ * Canonical paid course sale predicate — mirrors functions/_shared/commerce.js isPaidOrder.
+ * Excludes demo records, non-PAID statuses, grant-all rows, and ₹0 non-coupon rows.
+ */
 AdminCore.isPaidOrder = (o) => {
   if (!o || AdminCore.isDemoCommerceRecord(o)) return false;
   const s = String(o.status || "").toUpperCase();
+  if (!(s === "PAID" || s === "SUCCESS" || s === "CAPTURED")) return false;
+  if (String(o.source || "").toLowerCase() === "grant") return false;
+  const gross = Math.max(0, Number(o.amount || 0));
+  const net = Math.max(0, Number(o.net != null ? o.net : gross) || 0);
+  if (net <= 0 && !(gross > 0 && String(o.coupon || "").trim())) return false;
+  return true;
+};
+
+const COMMISSION_STATUS_RANK = {
+  PAID: 5,
+  PAYABLE: 4,
+  APPROVED: 3,
+  REVERSED: 2,
+  PENDING: 1
+};
+
+function _commerceTsMs(row) {
+  const t = Date.parse(row?.at || row?.created || "");
+  return Number.isFinite(t) ? t : Number.MAX_SAFE_INTEGER;
+}
+
+function _isActiveOrderStatus(status) {
+  const s = String(status || "").toUpperCase();
   return s === "PAID" || s === "SUCCESS" || s === "CAPTURED";
+}
+
+function _preferOrderRow(a, b) {
+  const score = (o) => [
+    String(o.tx || "").startsWith("pay_") ? 1 : 0,
+    String(o.id || "").startsWith("ord-kv-") ? 1 : 0,
+    Number(o.net || o.amount || 0) > 0 ? 1 : 0,
+    o.creatorEmail ? 1 : 0,
+    -_commerceTsMs(o)
+  ];
+  const sa = score(a);
+  const sb = score(b);
+  for (let i = 0; i < sa.length; i += 1) {
+    if (sa[i] !== sb[i]) return sa[i] > sb[i] ? [a, b] : [b, a];
+  }
+  return String(a.id || "") <= String(b.id || "") ? [a, b] : [b, a];
+}
+
+/** Deterministic order dedupe — mirrors functions/_shared/commerce.js dedupeOrders. */
+AdminCore.dedupeOrders = (list) => {
+  const byId = new Map();
+  (Array.isArray(list) ? list : []).forEach((raw) => {
+    if (!raw || !raw.id) return;
+    const id = String(raw.id);
+    const prev = byId.get(id);
+    byId.set(id, prev ? { ...prev, ...raw } : raw);
+  });
+  const byPair = new Map();
+  const nonActive = [];
+  const idRemap = new Map();
+  byId.forEach((o) => {
+    const email = String(o.email || "").trim().toLowerCase();
+    const cid = String(o.courseId || "").trim();
+    if (!_isActiveOrderStatus(o.status) || !email || !cid) {
+      nonActive.push(o);
+      return;
+    }
+    const key = email + "|" + cid;
+    const prev = byPair.get(key);
+    if (!prev) {
+      byPair.set(key, o);
+      return;
+    }
+    const [win, lose] = _preferOrderRow(prev, o);
+    const merged = {
+      ...lose,
+      ...win,
+      name: win.name || lose.name || "",
+      creatorEmail: win.creatorEmail || lose.creatorEmail || "",
+      referralCode: win.referralCode || lose.referralCode || "",
+      creatorId: win.creatorId || lose.creatorId || "",
+      coupon: win.coupon || lose.coupon || "",
+      amount: Number(win.amount || 0) || Number(lose.amount || 0),
+      net: Number(win.net != null ? win.net : win.amount || 0) || Number(lose.net != null ? lose.net : lose.amount || 0)
+    };
+    byPair.set(key, merged);
+    if (lose.id && win.id && lose.id !== win.id) idRemap.set(String(lose.id), String(win.id));
+  });
+  const out = [...Array.from(byPair.values()), ...nonActive];
+  Object.defineProperty(out, "_idRemap", { value: idRemap, enumerable: false, configurable: true });
+  return out;
+};
+
+function _preferCommissionRow(a, b) {
+  const rank = (c) => COMMISSION_STATUS_RANK[String(c.status || "").toUpperCase()] || 0;
+  const score = (c) => [
+    rank(c),
+    String(c.id || "").startsWith("cm-kv-") ? 1 : 0,
+    c.orderId ? 1 : 0,
+    c.transactionId ? 1 : 0,
+    -_commerceTsMs(c)
+  ];
+  const sa = score(a);
+  const sb = score(b);
+  for (let i = 0; i < sa.length; i += 1) {
+    if (sa[i] !== sb[i]) return sa[i] > sb[i] ? [a, b] : [b, a];
+  }
+  return String(a.id || "") <= String(b.id || "") ? [a, b] : [b, a];
+}
+
+/** Deterministic commission dedupe (1 per orderId / creator+student+course) — mirrors backend. */
+AdminCore.dedupeCommissions = (list, orders) => {
+  const idRemap = orders && orders._idRemap instanceof Map ? orders._idRemap : new Map();
+  const orderEmailById = new Map();
+  (Array.isArray(orders) ? orders : []).forEach((o) => {
+    if (o && o.id && o.email) orderEmailById.set(String(o.id), String(o.email).trim().toLowerCase());
+  });
+  const byId = new Map();
+  (Array.isArray(list) ? list : []).forEach((raw) => {
+    if (!raw || !raw.id) return;
+    const remappedOrderId = raw.orderId && idRemap.has(String(raw.orderId))
+      ? idRemap.get(String(raw.orderId))
+      : String(raw.orderId || "").trim();
+    const studentEmail = String(
+      raw.studentEmail
+      || raw.email
+      || (String(raw.student || "").includes("@") ? raw.student : "")
+      || (remappedOrderId ? (orderEmailById.get(remappedOrderId) || "") : "")
+    ).trim().toLowerCase();
+    const row = {
+      ...raw,
+      creatorEmail: AdminCore.canonicalEmail(raw.creatorEmail || ""),
+      studentEmail,
+      courseId: String(raw.courseId || "").trim(),
+      orderId: remappedOrderId
+    };
+    const id = String(row.id);
+    const prev = byId.get(id);
+    byId.set(id, prev ? { ...prev, ...row } : row);
+  });
+
+  const byOrderId = new Map();
+  const byPair = new Map();
+  const keep = new Set();
+
+  const mergePair = (prev, next) => {
+    const [win, lose] = _preferCommissionRow(prev, next);
+    return {
+      ...lose,
+      ...win,
+      orderId: win.orderId || lose.orderId || "",
+      transactionId: win.transactionId || lose.transactionId || "",
+      student: win.student || lose.student || "",
+      studentEmail: win.studentEmail || lose.studentEmail || "",
+      courseId: win.courseId || lose.courseId || "",
+      approved: win.approved || lose.approved || "",
+      paid: win.paid || lose.paid || ""
+    };
+  };
+
+  byId.forEach((c) => {
+    const oid = String(c.orderId || "").trim();
+    const status = String(c.status || "").toUpperCase();
+    const pairKey = (c.creatorEmail && c.studentEmail && c.courseId && status !== "REVERSED")
+      ? (c.creatorEmail + "|" + c.studentEmail + "|" + c.courseId)
+      : "";
+    const hitByOrder = oid ? byOrderId.get(oid) : null;
+    const hitByPair = pairKey ? byPair.get(pairKey) : null;
+    const existing = hitByOrder || hitByPair;
+    if (!existing) {
+      keep.add(c);
+      if (oid) byOrderId.set(oid, c);
+      if (pairKey) byPair.set(pairKey, c);
+      return;
+    }
+    const merged = mergePair(existing, c);
+    keep.delete(existing);
+    if (hitByOrder && hitByPair && hitByOrder !== hitByPair) {
+      keep.delete(hitByPair);
+      const mergedBoth = mergePair(merged, hitByPair);
+      keep.add(mergedBoth);
+      if (mergedBoth.orderId) byOrderId.set(mergedBoth.orderId, mergedBoth);
+      if (oid) byOrderId.set(oid, mergedBoth);
+      if (pairKey) byPair.set(pairKey, mergedBoth);
+      return;
+    }
+    keep.add(merged);
+    if (merged.orderId) byOrderId.set(merged.orderId, merged);
+    if (oid) byOrderId.set(oid, merged);
+    if (pairKey) byPair.set(pairKey, merged);
+  });
+
+  return Array.from(keep);
+};
+
+AdminCore.dedupePayments = (list, orders) => {
+  const idRemap = orders && orders._idRemap instanceof Map ? orders._idRemap : new Map();
+  const byId = new Map();
+  (Array.isArray(list) ? list : []).forEach((raw) => {
+    if (!raw || !raw.id) return;
+    const orderId = raw.orderId && idRemap.has(String(raw.orderId))
+      ? idRemap.get(String(raw.orderId))
+      : String(raw.orderId || "").trim();
+    const row = { ...raw, orderId };
+    const prev = byId.get(String(row.id));
+    byId.set(String(row.id), prev ? { ...prev, ...row } : row);
+  });
+  const byOrderId = new Map();
+  const out = [];
+  byId.forEach((p) => {
+    const oid = String(p.orderId || "").trim();
+    const status = String(p.status || "").toUpperCase();
+    if (!oid || status !== "SUCCESS") {
+      out.push(p);
+      return;
+    }
+    const prev = byOrderId.get(oid);
+    if (!prev) {
+      byOrderId.set(oid, p);
+      return;
+    }
+    const pick = String(p.tx || "").startsWith("pay_") && !String(prev.tx || "").startsWith("pay_")
+      ? p
+      : (String(p.id || "").startsWith("pay-ord-kv-") && !String(prev.id || "").startsWith("pay-ord-kv-") ? p : prev);
+    byOrderId.set(oid, pick);
+  });
+  return [...Array.from(byOrderId.values()), ...out];
+};
+
+AdminCore.reconcileLocalCommerce = () => {
+  let changed = false;
+  const rawOrders = storeList(ORDER_KEY);
+  const cleanOrders = AdminCore.dedupeOrders(rawOrders);
+  if (cleanOrders.length !== rawOrders.length) {
+    saveStore(ORDER_KEY, cleanOrders);
+    changed = true;
+  }
+  const rawPays = storeList(PAYMENT_KEY);
+  const cleanPays = AdminCore.dedupePayments(rawPays, cleanOrders);
+  if (cleanPays.length !== rawPays.length) {
+    saveStore(PAYMENT_KEY, cleanPays);
+    changed = true;
+  }
+  const rawComms = storeList(COMMISSION_KEY);
+  const cleanComms = AdminCore.dedupeCommissions(rawComms, cleanOrders);
+  if (cleanComms.length !== rawComms.length) {
+    saveStore(COMMISSION_KEY, cleanComms);
+    changed = true;
+  }
+  return { changed, orders: cleanOrders.length, commissions: cleanComms.length };
 };
 
 AdminCore.liveOrders = () => AdminCore.orders().filter((o) => !AdminCore.isDemoCommerceRecord(o));
@@ -728,8 +976,8 @@ AdminCore.migrateStaff = () => {
   try { AdminCore.purgeDemoMentorStaff({ push: false }); } catch { /* ignore */ }
 };
 
-AdminCore.orders = () => storeList(ORDER_KEY);
-AdminCore.payments = () => storeList(PAYMENT_KEY);
+AdminCore.orders = () => AdminCore.dedupeOrders(storeList(ORDER_KEY));
+AdminCore.payments = () => AdminCore.dedupePayments(storeList(PAYMENT_KEY), AdminCore.orders());
 AdminCore.refunds = () => storeList(REFUND_KEY);
 AdminCore.coupons = () => storeList(COUPON_KEY);
 AdminCore.leads = () => storeList(LEAD_KEY);
@@ -740,12 +988,14 @@ AdminCore.sessions = () => storeList(SESSION_KEY);
 AdminCore.clicks = () => storeList(CLICK_KEY);
 AdminCore.attribution = () => storeList(ATTRIB_KEY);
 AdminCore.commissions = () => {
+  const orders = AdminCore.orders();
   const extra = storeList(COMMISSION_KEY).filter((c) => !AdminCore.isDemoCommerceRecord(c));
-  if (extra.length) return extra;
+  if (extra.length) return AdminCore.dedupeCommissions(extra, orders);
   const refs = typeof referrals === "function" ? referrals() : [];
-  return refs
+  const mapped = refs
     .filter((r) => !AdminCore.isDemoCommerceRecord(r) && !/^rf-demo/i.test(String(r.id || "")))
     .map((r) => AdminCore.referralToCommission(r));
+  return AdminCore.dedupeCommissions(mapped, orders);
 };
 
 AdminCore.referralToCommission = (r) => ({
@@ -793,21 +1043,33 @@ AdminCore.syncOrdersFromEnrolls = () => {
   let changed = false;
   enrolls.forEach((e) => {
     if (AdminCore.isDemoCommerceRecord(e)) return;
-    const exists = orders.find((o) => o.email === e.email && o.courseId === e.courseId && !AdminCore.isDemoCommerceRecord(o));
+    if (String(e.source || "").toLowerCase() === "grant") return;
+    const mail = String(e.email || "").trim().toLowerCase();
+    const cid = String(e.courseId || "").trim();
+    if (!mail || !cid) return;
+    const exists = orders.find((o) =>
+      String(o.email || "").trim().toLowerCase() === mail
+      && String(o.courseId || "").trim() === cid
+      && !AdminCore.isDemoCommerceRecord(o)
+    );
     if (exists) return;
-    const course = allCourses().find((c) => c.id === e.courseId);
+    const course = allCourses().find((c) => c.id === cid);
     const price = Number(course?.price || 0);
-    const user = readList(USERS_KEY).find((u) => u.email === e.email);
+    if (price <= 0) return;
+    const user = readList(USERS_KEY).find((u) => String(u.email || "").trim().toLowerCase() === mail);
     const referred = staffList().find((s) => s.referralCode && user?.referredBy && s.referralCode.toLowerCase() === String(user.referredBy).toLowerCase());
-    const owner = AdminCore.courseOwnerStaff(e.courseId);
+    const owner = AdminCore.courseOwnerStaff(cid);
     const staff = referred || owner;
-    const oid = uid("ord");
-    const tx = "TXN" + Math.random().toString(36).slice(2, 10).toUpperCase();
+    const at = e.at || AdminCore.now();
+    const day = String(at).slice(0, 10) || new Date().toISOString().slice(0, 10);
+    const slug = mail.replace(/[^a-z0-9]/g, "").slice(0, 18);
+    const oid = ("ord-kv-" + day + "-" + slug + "-" + cid).slice(0, 80);
+    const tx = ("TXN-EN-" + day.replace(/-/g, "") + "-" + slug.slice(0, 8)).slice(0, 60);
     orders.push({
       id: oid,
-      email: e.email,
-      name: e.name,
-      courseId: e.courseId,
+      email: mail,
+      name: e.name || user?.name || "",
+      courseId: cid,
       amount: price,
       discount: 0,
       tax: 0,
@@ -819,29 +1081,30 @@ AdminCore.syncOrdersFromEnrolls = () => {
       creatorId: staff?.creatorId || "",
       source: referred ? "first_touch" : (owner ? "course_owner" : "direct"),
       tx,
-      at: e.at || AdminCore.now()
+      at
     });
     pays.push({
-      id: uid("pay"),
+      id: "pay-" + oid,
       orderId: oid,
-      email: e.email,
+      email: mail,
       amount: price,
       status: "SUCCESS",
       method: "upi",
       tx,
-      at: e.at || AdminCore.now()
+      at
     });
     changed = true;
   });
   if (changed) {
-    saveStore(ORDER_KEY, orders);
-    saveStore(PAYMENT_KEY, pays);
+    saveStore(ORDER_KEY, AdminCore.dedupeOrders(orders));
+    saveStore(PAYMENT_KEY, AdminCore.dedupePayments(pays, orders));
   }
 };
 
 AdminCore.seedControlPlane = () => {
   AdminCore.migrateStaff();
   try { AdminCore.purgeDemoCommerce(); } catch { /* ignore */ }
+  try { AdminCore.reconcileLocalCommerce(); } catch { /* ignore */ }
   // No sample leads / tickets / coupons / notifs — empty stays empty.
   AdminCore.syncOrdersFromEnrolls();
   AdminCore.backfillAttribution();
@@ -869,31 +1132,42 @@ AdminCore.backfillAttribution = () => {
     o.source = o.source || (fromUser || fromRef ? "first_touch" : "course_owner");
     changed = true;
   });
-  if (changed) saveStore(ORDER_KEY, orders);
-  const comm = storeList(COMMISSION_KEY);
-  let commChanged = false;
+  if (changed) saveStore(ORDER_KEY, AdminCore.dedupeOrders(orders));
+  const comm = AdminCore.dedupeCommissions(storeList(COMMISSION_KEY), orders);
+  let commChanged = comm.length !== storeList(COMMISSION_KEY).length;
   AdminCore.paidOrders().forEach((o) => {
     if (!o.creatorEmail) return;
-    if (comm.some((c) => c.orderId === o.id)) return;
-    const orphan = comm.find((c) => !c.orderId && c.studentEmail === o.email && c.courseId === o.courseId && c.creatorEmail === o.creatorEmail);
-    if (orphan) {
-      orphan.orderId = o.id;
-      orphan.transactionId = o.tx;
-      commChanged = true;
+    const creatorCanon = AdminCore.canonicalEmail(o.creatorEmail);
+    const studentMail = String(o.email || "").trim().toLowerCase();
+    const cid = String(o.courseId || "").trim();
+    if (comm.some((c) => String(c.orderId || "") === String(o.id))) return;
+    const existingPair = comm.find((c) =>
+      AdminCore.canonicalEmail(c.creatorEmail) === creatorCanon
+      && String(c.studentEmail || c.email || "").trim().toLowerCase() === studentMail
+      && String(c.courseId || "").trim() === cid
+      && String(c.status || "").toUpperCase() !== "REVERSED"
+    );
+    if (existingPair) {
+      if (!existingPair.orderId) {
+        existingPair.orderId = o.id;
+        existingPair.transactionId = existingPair.transactionId || o.tx;
+        commChanged = true;
+      }
       return;
     }
     const staff = AdminCore.normalizeStaff(AdminCore.staffRow(o.creatorEmail));
     if (!staff) return;
     const rule = staff.commission || { type: "percent", newSale: 20 };
     const amount = rule.type === "fixed" ? Number(rule.newSale || 0) : Math.round(Number(o.net || 0) * Number(rule.newSale || 20) / 100);
+    if (amount <= 0) return;
     comm.push({
-      id: uid("cm"), creatorEmail: staff.email, student: o.name, studentEmail: o.email, courseId: o.courseId, orderId: o.id, transactionId: o.tx,
+      id: ("cm-kv-" + o.id).slice(0, 80), creatorEmail: staff.email, student: o.name, studentEmail: studentMail, courseId: cid, orderId: o.id, transactionId: o.tx,
       gross: o.amount, discount: o.discount || 0, tax: 0, net: o.net, rule: rule.type || "percent", rate: rule.newSale, amount, refundAdj: 0, final: amount,
       saleKind: "new", status: "PENDING", created: o.at, approved: "", paid: ""
     });
     commChanged = true;
   });
-  if (commChanged) saveStore(COMMISSION_KEY, comm);
+  if (commChanged) saveStore(COMMISSION_KEY, AdminCore.dedupeCommissions(comm, orders));
 };
 
 AdminCore.recordSession = (staff, ok) => {
@@ -1161,30 +1435,44 @@ AdminCore.ownedCourseIds = (staff) => {
 
 AdminCore.scope = {
   students(rows) {
+    const clean = [];
+    const seen = new Set();
+    (Array.isArray(rows) ? rows : []).forEach((u) => {
+      const mail = String(u?.email || "").trim().toLowerCase();
+      if (!mail || seen.has(mail) || AdminCore.isDemoLearnerEmail(mail)) return;
+      seen.add(mail);
+      clean.push(u);
+    });
     const s = AdminCore.session();
-    if (!s || AdminCore.isOwner() || s.studentScope === "all") return rows;
+    if (!s || AdminCore.isOwner() || s.studentScope === "all") return clean;
     const mine = new Set(AdminCore.ownedCourseIds(s));
-    const referred = new Set(readList(USERS_KEY).filter((u) => u.referredBy && s.referralCode && u.referredBy.toLowerCase() === s.referralCode.toLowerCase()).map((u) => u.email));
-    const enrolled = new Set(readList(ALL_ENROLL_KEY).filter((e) => mine.has(e.courseId)).map((e) => e.email));
-    return rows.filter((u) => referred.has(u.email) || enrolled.has(u.email));
+    const referred = new Set(clean.filter((u) => u.referredBy && s.referralCode && u.referredBy.toLowerCase() === s.referralCode.toLowerCase()).map((u) => String(u.email || "").trim().toLowerCase()));
+    const enrolled = new Set(readList(ALL_ENROLL_KEY).filter((e) => mine.has(e.courseId) && !AdminCore.isDemoLearnerEmail(e.email)).map((e) => String(e.email || "").trim().toLowerCase()));
+    return clean.filter((u) => {
+      const mail = String(u.email || "").trim().toLowerCase();
+      return referred.has(mail) || enrolled.has(mail);
+    });
   },
   enrolls(rows) {
+    const clean = (Array.isArray(rows) ? rows : []).filter((e) => e && !AdminCore.isDemoLearnerEmail(e.email));
     const s = AdminCore.session();
-    if (!s || AdminCore.isOwner() || s.studentScope === "all") return rows;
+    if (!s || AdminCore.isOwner() || s.studentScope === "all") return clean;
     const mine = new Set(AdminCore.ownedCourseIds(s));
-    return rows.filter((e) => mine.has(e.courseId) || AdminCore.studentIsMine(e.email, s));
+    return clean.filter((e) => mine.has(e.courseId) || AdminCore.studentIsMine(e.email, s));
   },
   orders(rows) {
     const s = AdminCore.session();
     if (!s || AdminCore.isOwner()) return rows;
     if (s.creatorEnabled && !AdminCore.can("orders", "view")) return [];
     const mine = new Set(AdminCore.ownedCourseIds(s));
-    return rows.filter((o) => o.creatorEmail === s.email || mine.has(o.courseId));
+    const me = AdminCore.canonicalEmail(s.email);
+    return rows.filter((o) => AdminCore.canonicalEmail(o.creatorEmail) === me || mine.has(o.courseId));
   },
   leads(rows) {
     const s = AdminCore.session();
     if (!s || AdminCore.isOwner() || s.studentScope === "all") return rows;
-    return rows.filter((l) => l.creatorEmail === s.email);
+    const me = AdminCore.canonicalEmail(s.email);
+    return rows.filter((l) => AdminCore.canonicalEmail(l.creatorEmail) === me);
   },
   tickets(rows) {
     const s = AdminCore.session();
@@ -1195,7 +1483,8 @@ AdminCore.scope = {
   commissions(rows) {
     const s = AdminCore.session();
     if (!s || AdminCore.isOwner()) return rows;
-    return rows.filter((c) => c.creatorEmail === s.email);
+    const me = AdminCore.canonicalEmail(s.email);
+    return rows.filter((c) => AdminCore.canonicalEmail(c.creatorEmail) === me);
   },
   refunds(rows) {
     const s = AdminCore.session();
@@ -1272,29 +1561,102 @@ AdminCore.rangeFilter = (rows, field, range) => {
   });
 };
 
+/**
+ * Single shared, deterministic sales & commission summary backed by commerce:v1.
+ * Used identically by Control Dashboard/Performance/Referrals/Commissions and Creator CRM
+ * so course sale counts, revenue, and commission rows can never diverge.
+ */
+AdminCore.salesSummary = (opts) => {
+  const cfg = opts && typeof opts === "object" ? opts : {};
+  const range = cfg.range || "all";
+  const rawOrders = Array.isArray(cfg.orders) ? AdminCore.dedupeOrders(cfg.orders) : AdminCore.orders();
+  const liveOrders = rawOrders.filter((o) => !AdminCore.isDemoCommerceRecord(o));
+  const rawComms = Array.isArray(cfg.commissions)
+    ? AdminCore.dedupeCommissions(cfg.commissions, rawOrders).filter((c) => !AdminCore.isDemoCommerceRecord(c))
+    : AdminCore.commissions();
+
+  const creator = cfg.creatorEmail ? AdminCore.canonicalEmail(cfg.creatorEmail) : "";
+  const courseSet = Array.isArray(cfg.courseIds) && cfg.courseIds.length
+    ? new Set(cfg.courseIds.map((x) => String(x || "").trim()))
+    : null;
+
+  let ordersAll = liveOrders;
+  let commissionsAll = rawComms;
+  if (creator || courseSet) {
+    ordersAll = liveOrders.filter((o) =>
+      (creator && AdminCore.canonicalEmail(o.creatorEmail) === creator)
+      || (courseSet && courseSet.has(String(o.courseId || "").trim()))
+    );
+    commissionsAll = rawComms.filter((c) =>
+      (creator && AdminCore.canonicalEmail(c.creatorEmail) === creator)
+      || (!creator && courseSet && courseSet.has(String(c.courseId || "").trim()))
+    );
+  } else if (cfg.useSessionScope) {
+    ordersAll = AdminCore.scope.orders(liveOrders);
+    commissionsAll = AdminCore.scope.commissions(rawComms);
+  }
+
+  const paidOrdersAll = ordersAll.filter(AdminCore.isPaidOrder);
+  const paidOrders = AdminCore.rangeFilter(paidOrdersAll, "at", range);
+  const todayOrders = AdminCore.rangeFilter(paidOrdersAll, "at", "today");
+  const monthOrders = AdminCore.rangeFilter(paidOrdersAll, "at", "month");
+  const activeCommsAll = commissionsAll.filter((c) => String(c.status || "").toUpperCase() !== "REVERSED");
+  const commissions = AdminCore.rangeFilter(commissionsAll, "created", range);
+
+  const buyers = new Set(paidOrders.map((o) => String(o.email || "").trim().toLowerCase()).filter(Boolean));
+  const buyersAll = new Set(paidOrdersAll.map((o) => String(o.email || "").trim().toLowerCase()).filter(Boolean));
+  const sumOrderNet = (rows) => rows.reduce((s, o) => s + Number(o.net != null ? o.net : o.amount || 0), 0);
+  const sumCommFinal = (rows) => rows.reduce((s, c) => s + Number(c.final != null ? c.final : c.amount || 0), 0);
+
+  const pendingPayments = ordersAll.filter((o) => String(o.status || "").toUpperCase() === "PENDING").length;
+  const outstandingOrders = ordersAll.filter((o) => {
+    if (AdminCore.isPaidOrder(o)) return false;
+    const st = String(o.status || "").toUpperCase();
+    if (st === "REFUNDED") return false;
+    if (String(o.source || "").toLowerCase() === "grant") return false;
+    return Number(o.net != null ? o.net : o.amount || 0) > 0;
+  });
+
+  return {
+    ordersAll,
+    paidOrdersAll,
+    paidOrders,
+    todayOrders,
+    monthOrders,
+    outstandingOrders,
+    salesCount: paidOrders.length,
+    salesCountAll: paidOrdersAll.length,
+    uniqueBuyers: buyers.size,
+    uniqueBuyersAll: buyersAll.size,
+    revenue: sumOrderNet(paidOrders),
+    revenueAll: sumOrderNet(paidOrdersAll),
+    todayRevenue: sumOrderNet(todayOrders),
+    monthRevenue: sumOrderNet(monthOrders),
+    pendingPayments,
+    commissionsAll,
+    commissions,
+    activeCommsAll,
+    commissionCount: activeCommsAll.length,
+    commissionTotal: sumCommFinal(activeCommsAll),
+    pendingCommission: sumCommFinal(
+      activeCommsAll.filter((c) => ["PENDING", "APPROVED", "PAYABLE"].includes(String(c.status || "").toUpperCase()))
+    )
+  };
+};
+
 AdminCore.kpis = (range) => {
   const students = AdminCore.scope.students(readList(USERS_KEY).filter((u) => !AdminCore.isDemoLearnerEmail(u.email)));
   const enrolls = AdminCore.scope.enrolls(readList(ALL_ENROLL_KEY).filter((e) => !AdminCore.isDemoLearnerEmail(e.email)));
-  const scopedLive = AdminCore.scope.orders(AdminCore.liveOrders());
-  const ordersInRange = AdminCore.rangeFilter(scopedLive, "at", range);
-  const paid = ordersInRange.filter(AdminCore.isPaidOrder);
-  const allPaid = scopedLive.filter(AdminCore.isPaidOrder);
+  const summary = AdminCore.salesSummary({ range: range || "all", useSessionScope: true });
   const refunds = AdminCore.rangeFilter(
     AdminCore.scope.refunds(AdminCore.refunds().filter((r) => !AdminCore.isDemoCommerceRecord(r))),
     "at",
     range
   );
-  const revenue = paid.reduce((s, o) => s + Number(o.net || o.amount || 0), 0);
-  const today = AdminCore.rangeFilter(allPaid, "at", "today");
-  const month = AdminCore.rangeFilter(allPaid, "at", "month");
-  const comm = AdminCore.scope.commissions(AdminCore.commissions()).filter((c) => !AdminCore.isDemoCommerceRecord(c));
-  const pendingComm = comm
-    .filter((c) => ["PENDING", "APPROVED", "PAYABLE"].includes(String(c.status || "").toUpperCase()))
-    .reduce((s, c) => s + Number(c.final || 0), 0);
   const pendingPay = (typeof payouts === "function" ? payouts() : [])
     .filter((p) => String(p.status || "").toLowerCase() === "pending")
     .reduce((s, p) => s + Number(p.amount || 0), 0);
-  const creatorRev = allPaid.filter((o) => o.creatorEmail).reduce((s, o) => s + Number(o.net || 0), 0);
+  const creatorRev = summary.paidOrdersAll.filter((o) => o.creatorEmail).reduce((s, o) => s + Number(o.net || 0), 0);
   const newStudents = AdminCore.rangeFilter(students, "created", range || "30d");
   const activeCut = Date.now() - 30 * 86400000;
   const active = students.filter((u) => enrolls.some((e) => e.email === u.email && new Date(e.at).getTime() >= activeCut));
@@ -1311,18 +1673,18 @@ AdminCore.kpis = (range) => {
     newStudents: newStudents.length,
     active: active.length,
     courses: (AdminCore.isOwner() ? allCourses() : allCourses().filter((c) => ownerEmailOf(c) === AdminCore.session()?.email || c.instructor === AdminCore.session()?.name)).length,
-    revenue,
-    todayRevenue: today.reduce((s, o) => s + Number(o.net || 0), 0),
-    monthRevenue: month.reduce((s, o) => s + Number(o.net || 0), 0),
-    orders: paid.length,
-    pendingPayments: scopedLive.filter((o) => String(o.status || "").toUpperCase() === "PENDING").length,
+    revenue: summary.revenue,
+    todayRevenue: summary.todayRevenue,
+    monthRevenue: summary.monthRevenue,
+    orders: summary.salesCount,
+    pendingPayments: summary.pendingPayments,
     refunds: refunds.length,
     staff: staffCount,
     creatorRevenue: creatorRev,
-    pendingCommission: pendingComm,
+    pendingCommission: summary.pendingCommission,
     pendingPayouts: pendingPay,
     tickets: tickets.length,
-    paidAll: allPaid.length,
+    paidAll: summary.salesCountAll,
     refundAll: AdminCore.refunds().filter((r) => !AdminCore.isDemoCommerceRecord(r)).length
   };
 };
@@ -1362,9 +1724,10 @@ AdminCore.series = (range) => {
   count = Math.min(count, 48);
 
   const enrolls = AdminCore.scope.enrolls(readList(ALL_ENROLL_KEY).filter((e) => !AdminCore.isDemoLearnerEmail(e.email)));
-  const orders = AdminCore.scope.orders(AdminCore.paidOrders());
+  const summary = AdminCore.salesSummary({ range: "all", useSessionScope: true });
+  const orders = summary.paidOrdersAll;
   const students = AdminCore.scope.students(readList(USERS_KEY).filter((u) => !AdminCore.isDemoLearnerEmail(u.email)));
-  const comm = AdminCore.scope.commissions(AdminCore.commissions()).filter((c) => !AdminCore.isDemoCommerceRecord(c));
+  const comm = summary.activeCommsAll;
 
   const endEdge = rKey === "today"
     ? AdminCore.rangeBounds("today").from + 24 * 3600000
@@ -1396,7 +1759,7 @@ AdminCore.series = (range) => {
 
 /** Popular courses from successful PAID purchases in range — real titles, counts, revenue. */
 AdminCore.popularCourses = (range) => {
-  const paid = AdminCore.rangeFilter(AdminCore.scope.orders(AdminCore.paidOrders()), "at", range);
+  const paid = AdminCore.salesSummary({ range: range || "all", useSessionScope: true }).paidOrders;
   const by = {};
   paid.forEach((o) => {
     const id = o.courseId || "";
@@ -1438,7 +1801,11 @@ function commerceOnEnroll(user, courseId, couponCode) {
   const ownerMail = typeof ownerEmailOf === "function" ? String(ownerEmailOf(course) || "").trim().toLowerCase() : "";
   if (!staff && ownerMail) source = "course_owner";
   const creatorEmail = String(staff?.email || ownerMail || "").trim().toLowerCase();
-  const oid = uid("ord");
+  const at = AdminCore.now();
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: AdminCore.TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(at));
+  const mail = String(user.email || "").trim().toLowerCase();
+  const slug = mail.replace(/[^a-z0-9]/g, "").slice(0, 18);
+  const oid = ("ord-kv-" + day + "-" + slug + "-" + courseId).slice(0, 80);
   const tx = "TXN" + Math.random().toString(36).slice(2, 10).toUpperCase();
   const price = Number(course.price || 0);
   const coupon = (AdminCore.coupons() || []).find((c) => couponCode && c.code === String(couponCode).toUpperCase() && c.active);
@@ -1449,17 +1816,17 @@ function commerceOnEnroll(user, courseId, couponCode) {
     saveStore(COUPON_KEY, AdminCore.coupons().map((c) => c.id === coupon.id ? coupon : c));
   }
   const net = Math.max(0, price - discount);
-  const at = AdminCore.now();
   const orderRow = {
-    id: oid, email: user.email, name: user.name, courseId, amount: price, discount, tax: 0, net,
+    id: oid, email: mail, name: user.name, courseId, amount: price, discount, tax: 0, net,
     status: "PAID", coupon: coupon?.code || "", creatorEmail, referralCode: attr.code || staff?.referralCode || "",
     creatorId: staff?.creatorId || "", source, attribAt: at, tx, at
   };
   orders.push(orderRow);
-  saveStore(ORDER_KEY, orders);
+  const dedupedOrders = AdminCore.dedupeOrders(orders);
+  saveStore(ORDER_KEY, dedupedOrders);
   const pays = storeList(PAYMENT_KEY);
-  pays.push({ id: uid("pay"), orderId: oid, email: user.email, amount: net, status: "SUCCESS", method: "upi", tx, at });
-  saveStore(PAYMENT_KEY, pays);
+  pays.push({ id: "pay-" + oid, orderId: oid, email: mail, amount: net, status: "SUCCESS", method: "upi", tx, at });
+  saveStore(PAYMENT_KEY, AdminCore.dedupePayments(pays, dedupedOrders));
   const attribs = storeList(ATTRIB_KEY);
   attribs.push({
     id: uid("at"), creatorId: staff?.creatorId || "", creatorEmail, referralCode: attr.code || staff?.referralCode || "",
@@ -1479,11 +1846,11 @@ function commerceOnEnroll(user, courseId, couponCode) {
     if (startOk && endOk && amount > 0) {
       const list = storeList(COMMISSION_KEY);
       list.push({
-        id: uid("cm"), creatorEmail: staff.email, student: user.name, studentEmail: user.email, courseId, orderId: oid, transactionId: tx,
+        id: ("cm-kv-" + oid).slice(0, 80), creatorEmail: staff.email, student: user.name, studentEmail: user.email, courseId, orderId: oid, transactionId: tx,
         gross: price, discount, tax: 0, net, rule: useType, rate: useRate, amount, refundAdj: 0, final: amount,
         saleKind, status: "PENDING", created: at, approved: "", paid: ""
       });
-      saveStore(COMMISSION_KEY, list);
+      saveStore(COMMISSION_KEY, AdminCore.dedupeCommissions(list, orders));
     }
   }
   // Staff Control: full ledger merge. Public checkout: single-sale beacon (any course owner).

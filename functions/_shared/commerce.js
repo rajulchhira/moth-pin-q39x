@@ -22,6 +22,15 @@ const REHAN_EMAILS = new Set([
   "rehan@bizgarh.in"
 ]);
 
+const DEMO_LEARNER_EMAILS = new Set([
+  "riya@gmail.com", "omkar@gmail.com", "pooja@gmail.com", "sahil@gmail.com",
+  "dev@gmail.com", "mehul@gmail.com", "ananya.b@gmail.com", "kabir.s@gmail.com",
+  "nisha.b@gmail.com", "vikram.g@gmail.com", "ankit.rao@gmail.com", "sneha.p@gmail.com",
+  "karan.m@gmail.com", "divya.i@gmail.com", "ritesh@gmail.com", "kavya@gmail.com",
+  "sneha@gmail.com", "aditya@gmail.com", "harsh@gmail.com", "isha@gmail.com",
+  "rahulm@gmail.com", "tanvi@gmail.com"
+]);
+
 function asArray(raw) {
   return Array.isArray(raw) ? raw : [];
 }
@@ -30,8 +39,40 @@ function normEmail(email) {
   return String(email || "").trim().toLowerCase();
 }
 
+function canonicalCreatorEmail(email) {
+  const m = normEmail(email);
+  if (m === "rehan@bizgarh.in") return "rrehann3377@gmail.com";
+  return m;
+}
+
 function validEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normEmail(email));
+}
+
+export function isDemoCommerceRecord(row) {
+  if (!row || typeof row !== "object") return false;
+  if (row.demo === true || row.sample === true) return true;
+  if (DEMO_LEARNER_EMAILS.has(normEmail(row.email || row.studentEmail || row.student))) return true;
+  const id = String(row.id || row.orderId || "");
+  const tx = String(row.tx || row.transactionId || "");
+  if (/^ord-demo/i.test(id) || /^pay-ord-demo/i.test(id) || /^out-/i.test(id)) return true;
+  if (/^TXNDEMO/i.test(tx) || /^rf-demo/i.test(id) || /^crm-st-/i.test(id) || /^ld-demo/i.test(id)) return true;
+  return false;
+}
+
+/**
+ * Canonical paid course sale predicate — shared with Control (AdminCore.isPaidOrder)
+ * and Creator CRM so course sales counts cannot diverge.
+ */
+export function isPaidOrder(o) {
+  if (!o || isDemoCommerceRecord(o)) return false;
+  const s = String(o.status || "").toUpperCase();
+  if (!(s === "PAID" || s === "SUCCESS" || s === "CAPTURED")) return false;
+  if (String(o.source || "").toLowerCase() === "grant") return false;
+  const gross = Math.max(0, Number(o.amount || 0));
+  const net = Math.max(0, Number(o.net != null ? o.net : gross) || 0);
+  if (net <= 0 && !(gross > 0 && String(o.coupon || "").trim())) return false;
+  return true;
 }
 
 /**
@@ -106,7 +147,7 @@ function sanitizeOrder(row) {
     net,
     status,
     coupon: String(row.coupon || "").slice(0, 40),
-    creatorEmail: normEmail(row.creatorEmail),
+    creatorEmail: canonicalCreatorEmail(row.creatorEmail),
     referralCode: String(row.referralCode || "").slice(0, 40),
     creatorId: String(row.creatorId || "").slice(0, 40),
     source: String(row.source || "direct").slice(0, 40),
@@ -137,12 +178,15 @@ function sanitizeEnroll(row) {
   const email = normEmail(row.email);
   const courseId = String(row.courseId || "").trim().slice(0, 80);
   if (!validEmail(email) || !courseId) return null;
-  return {
+  const out = {
     name: String(row.name || "").trim().slice(0, 120),
     email,
     courseId,
     at: String(row.at || new Date().toISOString())
   };
+  const src = String(row.source || "").trim().slice(0, 40);
+  if (src) out.source = src;
+  return out;
 }
 
 function sanitizeRefund(row) {
@@ -162,15 +206,17 @@ function sanitizeRefund(row) {
 
 function sanitizeCommission(row) {
   if (!row || typeof row !== "object" || Array.isArray(row)) return null;
-  const creatorEmail = normEmail(row.creatorEmail);
+  const creatorEmail = canonicalCreatorEmail(row.creatorEmail);
   if (!validEmail(creatorEmail)) return null;
+  const orderId = String(row.orderId || "").trim().slice(0, 80);
+  const studentFromField = normEmail(row.studentEmail || row.email || (String(row.student || "").includes("@") ? row.student : ""));
   return {
     ...row,
-    id: String(row.id || "").trim().slice(0, 80) || ("cm-" + Date.now()),
+    id: String(row.id || "").trim().slice(0, 80) || (orderId ? ("cm-kv-" + orderId).slice(0, 80) : ("cm-" + Date.now())),
     creatorEmail,
-    studentEmail: normEmail(row.studentEmail),
-    courseId: String(row.courseId || "").slice(0, 80),
-    orderId: String(row.orderId || "").slice(0, 80),
+    studentEmail: studentFromField,
+    courseId: String(row.courseId || "").trim().slice(0, 80),
+    orderId,
     status: String(row.status || "PENDING").toUpperCase()
   };
 }
@@ -256,19 +302,293 @@ function mergeUsers(existing, incoming) {
   return Array.from(map.values());
 }
 
+const COMMISSION_STATUS_RANK = {
+  PAID: 5,
+  PAYABLE: 4,
+  APPROVED: 3,
+  REVERSED: 2,
+  PENDING: 1
+};
+
+function orderTimestampMs(row) {
+  const t = Date.parse(row?.at || row?.created || "");
+  return Number.isFinite(t) ? t : Number.MAX_SAFE_INTEGER;
+}
+
+function isActiveOrderStatus(status) {
+  const s = String(status || "").toUpperCase();
+  return s === "PAID" || s === "SUCCESS" || s === "CAPTURED";
+}
+
+function preferOrder(a, b) {
+  const score = (o) => [
+    String(o.tx || "").startsWith("pay_") ? 1 : 0,
+    String(o.id || "").startsWith("ord-kv-") ? 1 : 0,
+    Number(o.net || o.amount || 0) > 0 ? 1 : 0,
+    o.creatorEmail ? 1 : 0,
+    -orderTimestampMs(o)
+  ];
+  const sa = score(a);
+  const sb = score(b);
+  for (let i = 0; i < sa.length; i += 1) {
+    if (sa[i] !== sb[i]) return sa[i] > sb[i] ? [a, b] : [b, a];
+  }
+  return String(a.id || "") <= String(b.id || "") ? [a, b] : [b, a];
+}
+
+/**
+ * Deduplicate orders deterministically:
+ * 1) Collapse identical IDs (later row wins, preserving PAID -> REFUNDED updates).
+ * 2) Collapse active PAID orders sharing (email, courseId) so multi-device random IDs
+ *    never double-count a single purchase.
+ */
+export function dedupeOrders(list) {
+  const byId = new Map();
+  asArray(list).forEach((raw) => {
+    if (!raw || !raw.id) return;
+    const id = String(raw.id);
+    const prev = byId.get(id);
+    byId.set(id, prev ? { ...prev, ...raw } : raw);
+  });
+  const byPair = new Map();
+  const nonActive = [];
+  const idRemap = new Map();
+  byId.forEach((o) => {
+    if (!isActiveOrderStatus(o.status) || !o.email || !o.courseId) {
+      nonActive.push(o);
+      return;
+    }
+    const key = normEmail(o.email) + "|" + String(o.courseId).trim();
+    const prev = byPair.get(key);
+    if (!prev) {
+      byPair.set(key, o);
+      return;
+    }
+    const [win, lose] = preferOrder(prev, o);
+    const merged = {
+      ...lose,
+      ...win,
+      name: win.name || lose.name || "",
+      creatorEmail: win.creatorEmail || lose.creatorEmail || "",
+      referralCode: win.referralCode || lose.referralCode || "",
+      creatorId: win.creatorId || lose.creatorId || "",
+      coupon: win.coupon || lose.coupon || "",
+      amount: Number(win.amount || 0) || Number(lose.amount || 0),
+      net: Number(win.net != null ? win.net : win.amount || 0) || Number(lose.net != null ? lose.net : lose.amount || 0)
+    };
+    byPair.set(key, merged);
+    if (lose.id && win.id && lose.id !== win.id) idRemap.set(String(lose.id), String(win.id));
+  });
+  const out = [...Array.from(byPair.values()), ...nonActive];
+  Object.defineProperty(out, "_idRemap", { value: idRemap, enumerable: false, configurable: true });
+  return out;
+}
+
+function preferCommission(a, b) {
+  const rank = (c) => COMMISSION_STATUS_RANK[String(c.status || "").toUpperCase()] || 0;
+  const score = (c) => [
+    rank(c),
+    String(c.id || "").startsWith("cm-kv-") ? 1 : 0,
+    c.orderId ? 1 : 0,
+    c.transactionId ? 1 : 0,
+    -orderTimestampMs(c)
+  ];
+  const sa = score(a);
+  const sb = score(b);
+  for (let i = 0; i < sa.length; i += 1) {
+    if (sa[i] !== sb[i]) return sa[i] > sb[i] ? [a, b] : [b, a];
+  }
+  return String(a.id || "") <= String(b.id || "") ? [a, b] : [b, a];
+}
+
+/**
+ * Deduplicate commissions deterministically to at most 1 row per orderId
+ * and 1 active row per (creatorEmail, studentEmail, courseId).
+ * Reconciles historical multi-device random-ID duplicates (e.g. cm-mx05... vs cm-mx09...)
+ * without losing any real purchase or payout approval state.
+ */
+export function dedupeCommissions(list, orders) {
+  const idRemap = orders && orders._idRemap instanceof Map ? orders._idRemap : new Map();
+  const orderEmailById = new Map();
+  asArray(orders).forEach((o) => {
+    if (o && o.id && o.email) orderEmailById.set(String(o.id), normEmail(o.email));
+  });
+  const byId = new Map();
+  asArray(list).forEach((raw) => {
+    if (!raw || !raw.id) return;
+    const remappedOrderId = raw.orderId && idRemap.has(String(raw.orderId))
+      ? idRemap.get(String(raw.orderId))
+      : String(raw.orderId || "").trim();
+    const rawStudentMail = normEmail(
+      raw.studentEmail
+      || raw.email
+      || (String(raw.student || "").includes("@") ? raw.student : "")
+      || (remappedOrderId ? orderEmailById.get(remappedOrderId) : "")
+    );
+    const row = {
+      ...raw,
+      creatorEmail: canonicalCreatorEmail(raw.creatorEmail),
+      studentEmail: rawStudentMail,
+      courseId: String(raw.courseId || "").trim(),
+      orderId: remappedOrderId
+    };
+    const id = String(row.id);
+    const prev = byId.get(id);
+    byId.set(id, prev ? { ...prev, ...row } : row);
+  });
+
+  const byOrderId = new Map();
+  const byPair = new Map();
+  const keep = new Set();
+
+  const mergePair = (prev, next) => {
+    const [win, lose] = preferCommission(prev, next);
+    return {
+      ...lose,
+      ...win,
+      orderId: win.orderId || lose.orderId || "",
+      transactionId: win.transactionId || lose.transactionId || "",
+      student: win.student || lose.student || "",
+      studentEmail: win.studentEmail || lose.studentEmail || "",
+      courseId: win.courseId || lose.courseId || "",
+      approved: win.approved || lose.approved || "",
+      paid: win.paid || lose.paid || ""
+    };
+  };
+
+  byId.forEach((c) => {
+    const oid = String(c.orderId || "").trim();
+    const status = String(c.status || "").toUpperCase();
+    const pairKey = (c.creatorEmail && c.studentEmail && c.courseId && status !== "REVERSED")
+      ? (c.creatorEmail + "|" + c.studentEmail + "|" + c.courseId)
+      : "";
+
+    const hitByOrder = oid ? byOrderId.get(oid) : null;
+    const hitByPair = pairKey ? byPair.get(pairKey) : null;
+    const existing = hitByOrder || hitByPair;
+
+    if (!existing) {
+      keep.add(c);
+      if (oid) byOrderId.set(oid, c);
+      if (pairKey) byPair.set(pairKey, c);
+      return;
+    }
+
+    const merged = mergePair(existing, c);
+    keep.delete(existing);
+    if (hitByOrder && hitByPair && hitByOrder !== hitByPair) {
+      keep.delete(hitByPair);
+      const mergedBoth = mergePair(merged, hitByPair);
+      keep.add(mergedBoth);
+      if (mergedBoth.orderId) byOrderId.set(mergedBoth.orderId, mergedBoth);
+      if (oid) byOrderId.set(oid, mergedBoth);
+      if (pairKey) byPair.set(pairKey, mergedBoth);
+      return;
+    }
+    keep.add(merged);
+    if (merged.orderId) byOrderId.set(merged.orderId, merged);
+    if (oid) byOrderId.set(oid, merged);
+    if (pairKey) byPair.set(pairKey, merged);
+  });
+
+  return Array.from(keep);
+}
+
+export function dedupePayments(list, orders) {
+  const idRemap = orders && orders._idRemap instanceof Map ? orders._idRemap : new Map();
+  const byId = new Map();
+  asArray(list).forEach((raw) => {
+    if (!raw || !raw.id) return;
+    const orderId = raw.orderId && idRemap.has(String(raw.orderId))
+      ? idRemap.get(String(raw.orderId))
+      : String(raw.orderId || "").trim();
+    const row = { ...raw, orderId };
+    const prev = byId.get(String(row.id));
+    byId.set(String(row.id), prev ? { ...prev, ...row } : row);
+  });
+  const byOrderId = new Map();
+  const out = [];
+  byId.forEach((p) => {
+    const oid = String(p.orderId || "").trim();
+    const status = String(p.status || "").toUpperCase();
+    if (!oid || status !== "SUCCESS") {
+      out.push(p);
+      return;
+    }
+    const prev = byOrderId.get(oid);
+    if (!prev) {
+      byOrderId.set(oid, p);
+      return;
+    }
+    const pick = String(p.tx || "").startsWith("pay_") && !String(prev.tx || "").startsWith("pay_")
+      ? p
+      : (String(p.id || "").startsWith("pay-ord-kv-") && !String(prev.id || "").startsWith("pay-ord-kv-") ? p : prev);
+    byOrderId.set(oid, pick);
+  });
+  return [...Array.from(byOrderId.values()), ...out];
+}
+
+/**
+ * Canonical sales & commission summary over a commerce doc.
+ * Mirrors frontend AdminCore.salesSummary so backend, Control, and CRM agree 100%.
+ */
+export function summarizeSales(doc, opts = {}) {
+  const ordersAll = dedupeOrders(asArray(doc?.orders).map(sanitizeOrder).filter(Boolean))
+    .filter((o) => !isDemoCommerceRecord(o));
+  const commsAll = dedupeCommissions(asArray(doc?.commissions).map(sanitizeCommission).filter(Boolean), ordersAll)
+    .filter((c) => !isDemoCommerceRecord(c));
+  const creator = canonicalCreatorEmail(opts.creatorEmail || "");
+  const courseSet = Array.isArray(opts.courseIds) && opts.courseIds.length
+    ? new Set(opts.courseIds.map((x) => String(x || "").trim()))
+    : null;
+
+  const scopedOrders = (creator || courseSet)
+    ? ordersAll.filter((o) =>
+      (creator && canonicalCreatorEmail(o.creatorEmail) === creator)
+      || (courseSet && courseSet.has(String(o.courseId || "").trim()))
+    )
+    : ordersAll;
+  const paidOrders = scopedOrders.filter(isPaidOrder);
+  const scopedComms = creator
+    ? commsAll.filter((c) => canonicalCreatorEmail(c.creatorEmail) === creator)
+    : (courseSet ? commsAll.filter((c) => courseSet.has(String(c.courseId || "").trim())) : commsAll);
+  const activeComms = scopedComms.filter((c) => String(c.status || "").toUpperCase() !== "REVERSED");
+
+  const buyers = new Set(paidOrders.map((o) => normEmail(o.email)).filter(Boolean));
+  const revenue = paidOrders.reduce((s, o) => s + Number(o.net != null ? o.net : o.amount || 0), 0);
+  const commissionTotal = activeComms.reduce((s, c) => s + Number(c.final != null ? c.final : c.amount || 0), 0);
+  const pendingCommission = activeComms
+    .filter((c) => ["PENDING", "APPROVED", "PAYABLE"].includes(String(c.status || "").toUpperCase()))
+    .reduce((s, c) => s + Number(c.final != null ? c.final : c.amount || 0), 0);
+
+  return {
+    salesCount: paidOrders.length,
+    uniqueBuyers: buyers.size,
+    revenue,
+    commissionCount: activeComms.length,
+    commissionTotal,
+    pendingCommission,
+    paidOrders,
+    commissions: scopedComms
+  };
+}
+
 export function normalizeCommerceDoc(body, actorEmail) {
   const src = body && typeof body === "object" ? body : {};
+  const orders = dedupeOrders(asArray(src.orders).map(sanitizeOrder).filter(Boolean));
+  const payments = dedupePayments(asArray(src.payments).map(sanitizePayment).filter(Boolean), orders);
+  const commissions = dedupeCommissions(asArray(src.commissions).map(sanitizeCommission).filter(Boolean), orders);
   return {
     version: 1,
     updatedAt: new Date().toISOString(),
     updatedBy: normEmail(actorEmail),
-    orders: asArray(src.orders).map(sanitizeOrder).filter(Boolean),
-    payments: asArray(src.payments).map(sanitizePayment).filter(Boolean),
-    enrolls: asArray(src.enrolls).map(sanitizeEnroll).filter(Boolean),
-    refunds: asArray(src.refunds).map(sanitizeRefund).filter(Boolean),
-    commissions: asArray(src.commissions).map(sanitizeCommission).filter(Boolean),
-    payouts: asArray(src.payouts).map(sanitizePayout).filter(Boolean),
-    users: asArray(src.users).map(sanitizeUser).filter(Boolean),
+    orders,
+    payments,
+    enrolls: mergeEnrolls([], asArray(src.enrolls).map(sanitizeEnroll).filter(Boolean)),
+    refunds: mergeById([], asArray(src.refunds).map(sanitizeRefund).filter(Boolean), "id"),
+    commissions,
+    payouts: mergeById([], asArray(src.payouts).map(sanitizePayout).filter(Boolean), "id"),
+    users: mergeUsers([], asArray(src.users).map(sanitizeUser).filter(Boolean)),
     digestSummary: src.digestSummary && typeof src.digestSummary === "object" ? src.digestSummary : null
   };
 }
@@ -299,7 +619,11 @@ export async function readCommerceDoc(env) {
     if (parsed?.updatedAt) doc.updatedAt = parsed.updatedAt;
     if (parsed?.updatedBy) doc.updatedBy = String(parsed.updatedBy);
     if (parsed?.digestSummary) doc.digestSummary = parsed.digestSummary;
-    return { ok: true, missing: null, doc };
+    const rawOrderN = asArray(parsed?.orders).length;
+    const rawCommN = asArray(parsed?.commissions).length;
+    const rawPayN = asArray(parsed?.payments).length;
+    const reconciled = rawOrderN !== doc.orders.length || rawCommN !== doc.commissions.length || rawPayN !== doc.payments.length;
+    return { ok: true, missing: null, doc, reconciled };
   } catch (err) {
     return { ok: false, missing: "parse", error: String(err?.message || err), doc: emptyCommerceDoc() };
   }
@@ -329,12 +653,6 @@ export async function mergeWriteCommerceDoc(env, body, actorEmail) {
   const { doc: current } = await readCommerceDoc(env);
   const merged = mergeCommerceDocs(current, body, actorEmail);
   return writeCommerceDoc(env, merged, actorEmail);
-}
-
-function canonicalCreatorEmail(email) {
-  const m = normEmail(email);
-  if (m === "rehan@bizgarh.in") return "rrehann3377@gmail.com";
-  return m;
 }
 
 function resolveCourseOwnerEmail(catalogDoc, courseId, explicitEmail) {
@@ -537,10 +855,10 @@ export async function importDigestsIntoCommerce(env, opts) {
   if (!kv || typeof kv.list !== "function") {
     return { imported: 0, digestSummary: null, doc: null };
   }
-  const { doc: current } = await readCommerceDoc(env);
+  const { doc: current, reconciled } = await readCommerceDoc(env);
   const scanTtlMs = Number(opts?.scanTtlMs) || 5 * 60 * 1000;
   const lastScanned = Date.parse(current?.digestSummary?.scannedAt || "");
-  if (!opts?.forceScan && Number.isFinite(lastScanned) && (Date.now() - lastScanned) < scanTtlMs) {
+  if (!opts?.forceScan && !reconciled && Number.isFinite(lastScanned) && (Date.now() - lastScanned) < scanTtlMs) {
     return { imported: 0, digestSummary: current.digestSummary, doc: current };
   }
   const digestKeys = await listAllKeys(kv, "digest:");
@@ -715,7 +1033,7 @@ export async function importDigestsIntoCommerce(env, opts) {
     || prevSum.totalGross !== digestSummary.totalGross;
 
   let doc = current;
-  if (imported > 0 || newCommissions.length > 0 || (opts?.persistSummary && summaryChanged)) {
+  if (reconciled || imported > 0 || newCommissions.length > 0 || (opts?.persistSummary && summaryChanged)) {
     doc = await mergeWriteCommerceDoc(env, {
       orders: newOrders,
       payments: newPayments.filter(Boolean),

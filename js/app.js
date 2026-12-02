@@ -2401,6 +2401,60 @@ function mergeCommerceUsers(localList, remoteList) {
   return Array.from(map.values());
 }
 
+function dedupeLocalOrdersFallback(list) {
+  if (typeof AdminCore !== "undefined" && typeof AdminCore.dedupeOrders === "function") {
+    return AdminCore.dedupeOrders(list);
+  }
+  const byId = new Map();
+  (Array.isArray(list) ? list : []).forEach((o) => {
+    if (!o?.id) return;
+    const prev = byId.get(String(o.id));
+    byId.set(String(o.id), prev ? { ...prev, ...o } : o);
+  });
+  const byPair = new Map();
+  const rest = [];
+  byId.forEach((o) => {
+    const st = String(o.status || "").toUpperCase();
+    const active = st === "PAID" || st === "SUCCESS" || st === "CAPTURED";
+    if (!active || !o.email || !o.courseId) {
+      rest.push(o);
+      return;
+    }
+    const k = String(o.email).trim().toLowerCase() + "|" + String(o.courseId).trim();
+    const prev = byPair.get(k);
+    if (!prev) { byPair.set(k, o); return; }
+    const preferNew = (String(o.tx || "").startsWith("pay_") && !String(prev.tx || "").startsWith("pay_"))
+      || (String(o.id || "").startsWith("ord-kv-") && !String(prev.id || "").startsWith("ord-kv-"));
+    byPair.set(k, preferNew ? { ...prev, ...o } : { ...o, ...prev });
+  });
+  return [...Array.from(byPair.values()), ...rest];
+}
+
+function dedupeLocalCommissionsFallback(list, orders) {
+  if (typeof AdminCore !== "undefined" && typeof AdminCore.dedupeCommissions === "function") {
+    return AdminCore.dedupeCommissions(list, orders);
+  }
+  const byOrder = new Map();
+  const byPair = new Map();
+  const out = [];
+  (Array.isArray(list) ? list : []).forEach((c) => {
+    if (!c) return;
+    const oid = String(c.orderId || "").trim();
+    const st = String(c.status || "").toUpperCase();
+    const creator = String(c.creatorEmail || "").trim().toLowerCase();
+    const student = String(
+      c.studentEmail || c.email || (String(c.student || "").includes("@") ? c.student : "")
+    ).trim().toLowerCase();
+    const cid = String(c.courseId || "").trim();
+    const pk = (creator && student && cid && st !== "REVERSED") ? (creator + "|" + student + "|" + cid) : "";
+    if ((oid && byOrder.has(oid)) || (pk && byPair.has(pk))) return;
+    if (oid) byOrder.set(oid, c);
+    if (pk) byPair.set(pk, c);
+    out.push(c);
+  });
+  return out;
+}
+
 function applyCommerceDocToLocal(data) {
   if (!data || typeof data !== "object") return { changed: false };
   let changed = false;
@@ -2413,32 +2467,23 @@ function applyCommerceDocToLocal(data) {
   const usersKey = typeof USERS_KEY !== "undefined" ? USERS_KEY : "tradeshalaUsers";
 
   const prevOrders = readList(orderKey);
-  const nextOrders = mergeCommerceListsById(prevOrders, data.orders, "id");
-  // Also union by email+course for PAID when ids differ across devices.
-  const byPair = new Map(nextOrders.map((o) => [String(o.email || "").toLowerCase() + "|" + o.courseId, o]));
-  (data.orders || []).forEach((o) => {
-    if (!o?.email || !o.courseId) return;
-    const k = String(o.email).toLowerCase() + "|" + o.courseId;
-    const prev = byPair.get(k);
-    if (!prev) {
-      nextOrders.push(o);
-      byPair.set(k, o);
-    } else if (String(prev.status || "").toUpperCase() !== "REFUNDED"
-      && String(o.status || "").toUpperCase() === "REFUNDED") {
-      Object.assign(prev, o);
-    }
-  });
+  const mergedOrders = mergeCommerceListsById(prevOrders, data.orders, "id");
+  const nextOrders = dedupeLocalOrdersFallback(mergedOrders);
   if (nextOrders.length !== prevOrders.length) changed = true;
   writeList(orderKey, nextOrders);
 
   const prevPays = readList(payKey);
-  const nextPays = mergeCommerceListsById(prevPays, data.payments, "id");
+  const mergedPays = mergeCommerceListsById(prevPays, data.payments, "id");
+  const nextPays = (typeof AdminCore !== "undefined" && typeof AdminCore.dedupePayments === "function")
+    ? AdminCore.dedupePayments(mergedPays, nextOrders)
+    : mergedPays;
   if (nextPays.length !== prevPays.length) changed = true;
   writeList(payKey, nextPays);
 
   writeList(refundKey, mergeCommerceListsById(readList(refundKey), data.refunds, "id"));
   const prevComms = readList(commissionKey);
-  const nextComms = mergeCommerceListsById(prevComms, data.commissions, "id");
+  const mergedComms = mergeCommerceListsById(prevComms, data.commissions, "id");
+  const nextComms = dedupeLocalCommissionsFallback(mergedComms, nextOrders);
   if (nextComms.length !== prevComms.length) changed = true;
   writeList(commissionKey, nextComms);
 
@@ -2449,13 +2494,17 @@ function applyCommerceDocToLocal(data) {
     writeList(payoutKey, nextPayouts);
   }
 
+  const isDemoLearner = (row) => typeof AdminCore !== "undefined"
+    && typeof AdminCore.isDemoLearnerEmail === "function"
+    && AdminCore.isDemoLearnerEmail(row?.email || row?.studentEmail);
+
   const prevEnrolls = readList(enrollKey);
-  const nextEnrolls = mergeCommerceEnrolls(prevEnrolls, data.enrolls);
+  const nextEnrolls = mergeCommerceEnrolls(prevEnrolls, data.enrolls).filter((e) => !isDemoLearner(e));
   if (nextEnrolls.length !== prevEnrolls.length) changed = true;
   writeList(enrollKey, nextEnrolls);
 
   const prevUsers = readList(usersKey);
-  const nextUsers = mergeCommerceUsers(prevUsers, data.users);
+  const nextUsers = mergeCommerceUsers(prevUsers, data.users).filter((u) => !isDemoLearner(u));
   if (nextUsers.length !== prevUsers.length) changed = true;
   writeList(usersKey, nextUsers);
 
@@ -2475,10 +2524,13 @@ function buildCommercePushPayload() {
     }
     return false;
   };
-  const orders = readList("tradeshalaOrders").filter((o) => !demo(o));
-  const payments = readList("tradeshalaPayments").filter((p) => !demo(p));
+  const orders = dedupeLocalOrdersFallback(readList("tradeshalaOrders").filter((o) => !demo(o)));
+  const rawPays = readList("tradeshalaPayments").filter((p) => !demo(p));
+  const payments = (typeof AdminCore !== "undefined" && typeof AdminCore.dedupePayments === "function")
+    ? AdminCore.dedupePayments(rawPays, orders)
+    : rawPays;
   const refunds = readList("tradeshalaRefunds").filter((r) => !demo(r));
-  const commissions = readList("tradeshalaCommissions").filter((c) => !demo(c));
+  const commissions = dedupeLocalCommissionsFallback(readList("tradeshalaCommissions").filter((c) => !demo(c)), orders);
   const payoutKey = typeof PAYOUT_KEY !== "undefined" ? PAYOUT_KEY : "tradeshalaPayouts";
   const payoutsList = readList(payoutKey).filter((p) => !demo(p));
   const enrolls = readList(typeof ALL_ENROLL_KEY !== "undefined" ? ALL_ENROLL_KEY : "tradeshalaAllEnrolls")
@@ -11691,3 +11743,4 @@ else setTimeout(startPublicBoot, 0);
 /* cache-bust desk251: Help/Contact required WhatsApp + multi-file attachments (R2/KV) + Control support inbox + 3-4 working days copy */
 /* cache-bust desk252: Help/Contact WhatsApp country-code selector (default India +91) + separate number input, E.164 submit */
 /* cache-bust desk253: Support/Contact + Creator desk@bizgarh.com email delivery, tracking & Control retry */
+/* cache-bust desk254: unify Control & Creator CRM sales/commission counting + dedupe commerce:v1 */
