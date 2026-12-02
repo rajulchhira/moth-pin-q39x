@@ -1354,3 +1354,116 @@ article.desk-row { cursor: default; }
     transform: none !important;
   }
 }
+
+/* Control Support inbox: WhatsApp + attachments drawer */
+.ad-wa-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 700;
+  color: #047857;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.ad-wa-link:hover { text-decoration: underline; }
+html.control-html[data-control-theme="dark"] .ad-wa-link { color: #6ee7b7; }
+.ad-tk-meta {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--ad-line);
+  border-radius: 12px;
+  background: rgba(148, 163, 184, 0.08);
+  font-size: 13px;
+}
+.ad-tk-meta-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ad-tk-meta-row span { color: var(--ad-muted); font-weight: 700; font-size: 12px; }
+.ad-tk-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.55;
+  margin: 10px 0 16px;
+}
+.ad-tk-atts {
+  margin: 14px 0 18px;
+}
+.ad-tk-atts h4 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--ad-muted);
+}
+.ad-tk-att-grid {
+  display: grid;
+  gap: 10px;
+}
+.ad-tk-att-card {
+  border: 1px solid var(--ad-line);
+  border-radius: 12px;
+  padding: 10px;
+  background: rgba(148, 163, 184, 0.06);
+  display: grid;
+  gap: 8px;
+}
+.ad-tk-att-img {
+  display: block;
+  width: 100%;
+  max-height: 240px;
+  object-fit: contain;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.06);
+}
+.ad-tk-att-video {
+  width: 100%;
+  max-height: 240px;
+  border-radius: 8px;
+  background: #000;
+}
+.ad-tk-att-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+.ad-tk-att-name {
+  font-weight: 700;
+  word-break: break-word;
+  min-width: 0;
+  flex: 1;
+}
+.ad-tk-att-actions {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  flex-shrink: 0;
+}
+.ad-tk-att-actions a {
+  font-weight: 700;
+  font-size: 12px;
+  color: var(--ad-brand);
+  text-decoration: none;
+}
+.ad-tk-att-actions a:hover { text-decoration: underline; }
+.ad-tk-replies {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 16px;
+}
+.ad-tk-reply {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ad-line);
+  background: rgba(148, 163, 184, 0.08);
+  font-size: 13px;
+}
+.ad-tk-reply p { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; }

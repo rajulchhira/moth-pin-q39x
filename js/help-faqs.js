@@ -86,7 +86,7 @@ window.HELP_FAQS = [
   { q: "Can I filter Ongoing and Completed?", a: "Yes. The chips under a tab filter that list only." },
   { q: "How do I search the site?", a: "Use the header search for courses and mentors. On this Help page, use the FAQ search bar." },
   { q: "How do I open Help?", a: "Quick Actions → Help, or Contact in the footer. This page is Help." },
-  { q: "How fast does the desk reply?", a: "We reply to desk@bizgarh.com and the form on this page within one working day." },
+  { q: "How fast does the desk reply?", a: "We reply to desk@bizgarh.com and the form on this page within 3-4 working days." },
   { q: "What should I include in a help message?", a: "Your login email, the course or program title, and what is broken: enroll, player, live room, or certificate. Do not send passwords or OTPs." },
   { q: "Can I ask a trading doubt on this form?", a: "Use the community room or a 1:1 for process questions. This form is for access and account help." },
   { q: "What is the desk email?", a: "desk@bizgarh.com. Use the same email as your Bizgarh account when you write." },

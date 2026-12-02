@@ -1077,10 +1077,27 @@ const VIEWS = {
   support() {
     AdminCore.assert("support","view");
     const rows = AdminCore.scope.tickets(AdminCore.tickets());
-    return table(["Ticket","Student","Course","Status","Assignee","Actions"], rows.map((t)=>`<tr>
-      <td><strong>${adEsc(t.title)}</strong></td><td>${adEsc(t.name)}</td><td>${adEsc(adTitle(t.courseId))}</td>
-      <td>${badge(t.status)}</td><td>${adEsc(t.assignee||"—")}</td>
-      <td><button class="btn btn-ghost" data-tk="${t.id}">Open</button></td></tr>`));
+    const fmtWa = (wa) => {
+      const num = String(wa || "").trim();
+      if (!num) return "—";
+      const href = typeof whatsappHref === "function" ? whatsappHref(num) : "";
+      return href
+        ? `<a class="ad-wa-link" href="${adEsc(href)}" target="_blank" rel="noopener">${adEsc(num)}</a>`
+        : adEsc(num);
+    };
+    const fmtAtts = (atts) => {
+      const n = Array.isArray(atts) ? atts.length : 0;
+      if (!n) return `<span class="muted">—</span>`;
+      return `<span class="ad-pill">${n} file${n === 1 ? "" : "s"}</span>`;
+    };
+    return table(["Ticket","Student","WhatsApp","Attachments","Status","When","Actions"], rows.map((t)=>`<tr>
+      <td><strong>${adEsc(t.title)}</strong>${t.courseId ? `<div class="muted" style="font-size:12px">${adEsc(adTitle(t.courseId))}</div>` : ""}</td>
+      <td>${adEsc(t.name || "—")}${t.email ? `<div class="muted" style="font-size:12px">${adEsc(t.email)}</div>` : ""}</td>
+      <td>${fmtWa(t.whatsapp)}</td>
+      <td>${fmtAtts(t.attachments)}</td>
+      <td>${badge(t.status)}</td>
+      <td>${t.at ? adEsc(new Date(t.at).toLocaleString("en-IN")) : "—"}</td>
+      <td><button class="btn btn-ghost" data-tk="${adEsc(t.id)}">Open</button></td></tr>`));
   },
   notifs() {
     AdminCore.assert("notifications","view");
@@ -1394,13 +1411,57 @@ function ticketDrawer(id) {
   if (!AdminCore.isOwner() && !AdminCore.guardRecord("support", t.email, t.courseId) && t.assignee !== AdminCore.session().email) {
     return `<div class="ad-drawer" id="adDrawer"><div class="ad-drawer-card"><p>Not allowed.</p><button data-close-drawer>Close</button></div></div>`;
   }
+  const waNum = String(t.whatsapp || "").trim();
+  const waLink = waNum && typeof whatsappHref === "function" ? whatsappHref(waNum) : "";
+  const safeUrl = (u) => typeof isSafeSupportUrl === "function" ? isSafeSupportUrl(u) : /^\/api\/support\/attachment\//.test(String(u || ""));
+  const fmtSize = (sz) => typeof formatSupportBytes === "function" ? formatSupportBytes(sz) : (sz ? Math.round(sz / 1024) + " KB" : "");
+  const atts = Array.isArray(t.attachments) ? t.attachments : [];
+  const attCards = atts.map((a) => {
+    const url = safeUrl(a?.url) ? String(a.url) : "";
+    const dlUrl = url && url.startsWith("/api/support/attachment/") ? (url + (url.includes("?") ? "&" : "?") + "download=1") : url;
+    const type = String(a?.type || "").toLowerCase();
+    const kind = a?.kind || (type.startsWith("image/") ? "image" : type.startsWith("video/") ? "video" : "doc");
+    const name = a?.name || "Attachment";
+    const size = a?.size ? fmtSize(a.size) : "";
+    let preview = "";
+    if (url && kind === "image") {
+      preview = `<a href="${adEsc(url)}" target="_blank" rel="noopener"><img class="ad-tk-att-img" src="${adEsc(url)}" alt="${adEsc(name)}" loading="lazy"></a>`;
+    } else if (url && kind === "video") {
+      preview = `<video class="ad-tk-att-video" controls preload="metadata" src="${adEsc(url)}"></video>`;
+    }
+    const actions = url
+      ? `<span class="ad-tk-att-actions"><a href="${adEsc(url)}" target="_blank" rel="noopener">Open</a><a href="${adEsc(dlUrl)}" download="${adEsc(name)}">Download</a></span>`
+      : `<span class="muted">Stored locally only</span>`;
+    return `<div class="ad-tk-att-card">
+      ${preview}
+      <div class="ad-tk-att-foot">
+        <span class="ad-tk-att-name">${adEsc(name)}${size ? ` <span class="muted">(${adEsc(size)})</span>` : ""}</span>
+        ${actions}
+      </div>
+    </div>`;
+  }).join("");
+  const repliesHtml = (t.replies || []).length
+    ? `<div class="ad-tk-replies">${(t.replies || []).map((r) => `<div class="ad-tk-reply">
+        <strong>${adEsc(r.by)}</strong>${r.at ? ` <span class="muted">· ${adEsc(new Date(r.at).toLocaleString("en-IN"))}</span>` : ""}
+        <p>${adEsc(r.body)}</p>
+      </div>`).join("")}</div>`
+    : "";
   return `<div class="ad-drawer" id="adDrawer"><div class="ad-drawer-card">
     <button class="btn btn-ghost" data-close-drawer>Close</button>
-    <h3>${adEsc(t.title)}</h3>
-    <p>${adEsc(t.body)}</p>
-    ${(t.replies||[]).map((r)=>`<p class="muted"><strong>${adEsc(r.by)}</strong> · ${adEsc(r.body)}</p>`).join("")}
+    <h3 style="margin-top:12px">${adEsc(t.title)}</h3>
+    <div class="ad-tk-meta">
+      <div class="ad-tk-meta-row"><span>Status</span>${badge(t.status)}</div>
+      <div class="ad-tk-meta-row"><span>Student</span><strong>${adEsc(t.name || "—")}</strong></div>
+      <div class="ad-tk-meta-row"><span>Email</span>${t.email ? `<a href="mailto:${adEsc(t.email)}">${adEsc(t.email)}</a>` : "—"}</div>
+      <div class="ad-tk-meta-row"><span>WhatsApp</span>${waLink ? `<a class="ad-wa-link" href="${adEsc(waLink)}" target="_blank" rel="noopener">${adEsc(waNum)}</a>` : (waNum ? adEsc(waNum) : "<span class=\"muted\">—</span>")}</div>
+      ${t.courseId ? `<div class="ad-tk-meta-row"><span>Course</span><span>${adEsc(adTitle(t.courseId))}</span></div>` : ""}
+      ${t.at ? `<div class="ad-tk-meta-row"><span>Received</span><span>${adEsc(new Date(t.at).toLocaleString("en-IN"))}</span></div>` : ""}
+    </div>
+    <p class="ad-tk-body">${adEsc(t.body)}</p>
+    ${atts.length ? `<div class="ad-tk-atts"><h4>Attachments (${atts.length})</h4><div class="ad-tk-att-grid">${attCards}</div></div>` : ""}
+    ${repliesHtml}
     <form class="ad-form" id="replyTicketForm">
-      <input type="hidden" name="id" value="${t.id}">
+      <input type="hidden" name="id" value="${adEsc(t.id)}">
       <textarea name="body" placeholder="Reply"></textarea>
       <select name="status"><option ${t.status==="OPEN"?"selected":""}>OPEN</option><option ${t.status==="RESOLVED"?"selected":""}>RESOLVED</option><option ${t.status==="CLOSED"?"selected":""}>CLOSED</option></select>
       <button class="btn btn-primary">Update</button>
@@ -2019,10 +2080,24 @@ function bindApp() {
     if (f.id === "replyTicketForm") {
       e.preventDefault();
       AdminCore.assert("support","edit");
-      writeList(TICKET_KEY, AdminCore.tickets().map((t) => t.id === f.id.value ? {
-        ...t, status: f.status.value,
-        replies: (t.replies||[]).concat(f.body.value ? [{ by: AdminCore.session().email, body: f.body.value, at: AdminCore.now() }] : [])
+      const tkId = f.id.value;
+      const status = f.status.value;
+      const replyText = String(f.body.value || "").trim();
+      const staffEmail = AdminCore.session().email;
+      writeList(TICKET_KEY, AdminCore.tickets().map((t) => t.id === tkId ? {
+        ...t,
+        status,
+        assignee: t.assignee || staffEmail,
+        replies: (t.replies || []).concat(replyText ? [{ by: staffEmail, body: replyText, at: AdminCore.now() }] : [])
       } : t));
+      if (typeof updateSupportTicketRemote === "function") {
+        updateSupportTicketRemote({ id: tkId, status, reply: replyText, assignee: staffEmail }).then((res) => {
+          if (res && !res.ok && res.skipped !== "no_staff") {
+            toast("Saved locally — remote sync failed");
+          }
+        }).catch(() => {});
+      }
+      toast("Ticket updated");
       paint();
     }
     if (f.id === "addCourseForm") {
@@ -2550,6 +2625,10 @@ function bootAdminUi() {
       if (typeof hydrateCommerceFromRemote === "function") {
         try { await hydrateCommerceFromRemote(); } catch { /* local commerce still paints */ }
       }
+      // Shared support inbox (tickets + WhatsApp + attachments) from KV.
+      if (typeof hydrateSupportFromRemote === "function") {
+        try { await hydrateSupportFromRemote(); } catch { /* local tickets still paint */ }
+      }
       // Grant bizgarh@gmail.com enroll/unlock for every public + Control catalog course (no fake PAID).
       try {
         if (typeof ensureCourseAccessGrants === "function") ensureCourseAccessGrants();
@@ -2569,26 +2648,28 @@ function bootAdminUi() {
       if (typeof MentorAdmin !== "undefined") MentorAdmin.bind();
       if (typeof WebinarAdmin !== "undefined") WebinarAdmin.bind();
       // Always-live Control sync: short-interval polling + focus/visibility/storage/commerce events.
-      // Hydrates commerce, staff, catalog, and webinars from shared KV without disrupting active form edits.
+      // Hydrates commerce, staff, catalog, webinars, and support from shared KV without disrupting active form edits.
       const LIVE_ROUTES = new Set([
         "dashboard", "analytics", "orders", "refunds", "commissions", "payouts",
-        "students", "enrolls", "staff", "performance", "courses", "referrals", "webinars"
+        "students", "enrolls", "staff", "performance", "courses", "referrals", "webinars", "support"
       ]);
       const controlFingerprint = () => {
         const cm = typeof getRemoteCommerce === "function" ? getRemoteCommerce() : {};
         const st = typeof getRemoteStaff === "function" ? getRemoteStaff() : {};
         const ct = typeof getRemoteCatalog === "function" ? getRemoteCatalog() : {};
         const wb = typeof getRemoteWebinars === "function" ? getRemoteWebinars() : {};
+        const sp = typeof getRemoteSupport === "function" ? getRemoteSupport() : {};
         return [
           cm.updatedAt || "", (cm.orders || []).length, (cm.enrolls || []).length,
           (cm.commissions || []).length, (cm.payouts || []).length, (cm.refunds || []).length,
           st.updatedAt || "", (st.staff || []).length,
           ct.updatedAt || "", Object.keys(ct.edits || {}).length, (ct.extras || []).length, (ct.hidden || []).length,
-          wb.updatedAt || "", (wb.webinars || []).length
+          wb.updatedAt || "", (wb.webinars || []).length,
+          sp.updatedAt || "", (sp.tickets || []).length
         ].join("|");
       };
       const isControlBusyEditing = () => {
-        if (document.querySelector(".overlay.open, .ad-modal, #editCourseOverlay.open, #videosOverlay.open")) return true;
+        if (document.querySelector(".overlay.open, .ad-modal, .ad-drawer, #editCourseOverlay.open, #videosOverlay.open")) return true;
         const ae = document.activeElement;
         if (!ae) return false;
         const tag = String(ae.tagName || "").toUpperCase();
@@ -2610,7 +2691,8 @@ function bootAdminUi() {
             typeof hydrateCommerceFromRemote === "function" ? hydrateCommerceFromRemote().catch(() => {}) : Promise.resolve(),
             typeof hydrateStaffFromRemote === "function" ? hydrateStaffFromRemote().catch(() => {}) : Promise.resolve(),
             typeof hydrateCatalogFromRemote === "function" ? hydrateCatalogFromRemote().catch(() => {}) : Promise.resolve(),
-            typeof hydrateWebinarsFromRemote === "function" ? hydrateWebinarsFromRemote().catch(() => {}) : Promise.resolve()
+            typeof hydrateWebinarsFromRemote === "function" ? hydrateWebinarsFromRemote().catch(() => {}) : Promise.resolve(),
+            typeof hydrateSupportFromRemote === "function" ? hydrateSupportFromRemote().catch(() => {}) : Promise.resolve()
           ]);
           const nextFp = controlFingerprint();
           const changed = nextFp !== __lastFp;
@@ -2639,6 +2721,7 @@ function bootAdminUi() {
       });
       window.addEventListener("bizgarh:commerce", () => { refreshLive({ force: true }); });
       window.addEventListener("bizgarh:staff", () => { refreshLive({ force: true }); });
+      window.addEventListener("bizgarh:support", () => { refreshLive({ force: true }); });
       if (!window.__bizgarhControlLiveTimer) {
         window.__bizgarhControlLiveTimer = setInterval(() => {
           if (document.visibilityState === "visible" && AdminCore.session()) {

@@ -2697,6 +2697,141 @@ window.pushCommerceRemote = pushCommerceRemote;
 window.scheduleCommercePush = scheduleCommercePush;
 window.getRemoteCommerce = getRemoteCommerce;
 
+const SUPPORT_API = "/api/support";
+let __remoteSupport = { version: 1, updatedAt: null, tickets: [] };
+let __myTicketsHydratedEmail = "";
+
+function getRemoteSupport() {
+  return __remoteSupport;
+}
+
+function formatSupportBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return n + " B";
+  if (n < 1024 * 1024) return (n / 1024).toFixed(n < 10 * 1024 ? 1 : 0) + " KB";
+  return (n / (1024 * 1024)).toFixed(1) + " MB";
+}
+
+function isSafeSupportUrl(url) {
+  const s = String(url || "").trim();
+  if (!s) return false;
+  if (s.startsWith("/api/support/attachment/")) return true;
+  if (/^https?:\/\//i.test(s)) return true;
+  if (/^data:(image|video)\/[a-z0-9.+-]+;base64,/i.test(s)) return true;
+  if (/^data:application\/pdf;base64,/i.test(s)) return true;
+  return false;
+}
+
+function whatsappHref(raw) {
+  const clean = String(raw || "").trim();
+  if (!clean) return "";
+  const digits = clean.replace(/\D/g, "");
+  if (digits.length < 10) return "";
+  const waNum = (!clean.startsWith("+") && digits.length === 10) ? ("91" + digits) : digits;
+  return "https://wa.me/" + waNum;
+}
+
+function mergeSupportTicketsLocal(incoming) {
+  if (!Array.isArray(incoming)) return readList(TICKETS_KEY);
+  const byId = new Map();
+  readList(TICKETS_KEY).forEach((t) => {
+    if (t && t.id) byId.set(String(t.id), t);
+  });
+  incoming.forEach((t) => {
+    if (!t || !t.id) return;
+    const prev = byId.get(String(t.id));
+    byId.set(String(t.id), prev ? { ...prev, ...t } : t);
+  });
+  const merged = Array.from(byId.values()).sort((a, b) => Date.parse(b.at || 0) - Date.parse(a.at || 0));
+  writeList(TICKETS_KEY, merged.slice(0, 1000));
+  return merged;
+}
+
+async function hydrateSupportFromRemote() {
+  try {
+    const headers = typeof catalogStaffHeaders === "function" ? catalogStaffHeaders() : {};
+    if (!headers["X-Staff-Email"]) return __remoteSupport;
+    const res = await fetch(SUPPORT_API, {
+      method: "GET",
+      headers,
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined
+    });
+    if (!res.ok) return __remoteSupport;
+    const data = await res.json().catch(() => null);
+    if (!data || !data.ok) return __remoteSupport;
+    __remoteSupport = {
+      version: data.version || 1,
+      updatedAt: data.updatedAt || null,
+      tickets: Array.isArray(data.tickets) ? data.tickets : []
+    };
+    mergeSupportTicketsLocal(__remoteSupport.tickets);
+    return __remoteSupport;
+  } catch {
+    return __remoteSupport;
+  }
+}
+
+async function hydrateMyTicketsFromRemote(email) {
+  const mail = String(email || "").trim().toLowerCase();
+  if (!mail || !mail.includes("@") || __myTicketsHydratedEmail === mail) return;
+  __myTicketsHydratedEmail = mail;
+  try {
+    const res = await fetch(SUPPORT_API + "?email=" + encodeURIComponent(mail), {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store"
+    });
+    if (!res.ok) return;
+    const data = await res.json().catch(() => null);
+    if (!data || !data.ok || !Array.isArray(data.tickets)) return;
+    mergeSupportTicketsLocal(data.tickets);
+    if (document.getElementById("accountRoot") && (location.hash || "").replace("#", "") === "tickets") {
+      try { renderAccount(); } catch { /* ignore */ }
+    }
+  } catch { /* ignore */ }
+}
+
+async function updateSupportTicketRemote(payload) {
+  const headers = typeof catalogStaffHeaders === "function"
+    ? catalogStaffHeaders()
+    : { "Content-Type": "application/json" };
+  if (!headers["X-Staff-Email"]) return { ok: false, skipped: "no_staff" };
+  try {
+    const res = await fetch(SUPPORT_API, {
+      method: "PATCH",
+      headers,
+      credentials: "same-origin",
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      return { ok: false, error: data?.error || String(res.status) };
+    }
+    if (Array.isArray(data.tickets)) {
+      __remoteSupport = {
+        version: 1,
+        updatedAt: data.updatedAt || new Date().toISOString(),
+        tickets: data.tickets
+      };
+      mergeSupportTicketsLocal(data.tickets);
+      try { window.dispatchEvent(new CustomEvent("bizgarh:support", { detail: __remoteSupport })); } catch { /* ignore */ }
+    }
+    return { ok: true, ticket: data.ticket, data };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+}
+
+window.hydrateSupportFromRemote = hydrateSupportFromRemote;
+window.hydrateMyTicketsFromRemote = hydrateMyTicketsFromRemote;
+window.updateSupportTicketRemote = updateSupportTicketRemote;
+window.getRemoteSupport = getRemoteSupport;
+window.formatSupportBytes = formatSupportBytes;
+window.isSafeSupportUrl = isSafeSupportUrl;
+window.whatsappHref = whatsappHref;
+
 function instructorEditFor(name, email) {
   const map = mergedInstructorEdits();
   const mail = String(email || "").toLowerCase();
@@ -5287,7 +5422,7 @@ const FAQ_SETS = {
     { q: "Whose name is on the certificate?", a: "The name on your Bizgarh account. Update it in My Profile before you download if you need a correction." }
   ],
   contact: [
-    { q: "How fast will you reply?", a: "We reply to desk@bizgarh.com and this form within one working day." },
+    { q: "How fast will you reply?", a: "We reply to desk@bizgarh.com and this form within 3-4 working days." },
     { q: "What should I include?", a: "Your login email, the course or program title, and what is broken: enroll, player, live room, or certificate. Do not send passwords or OTPs." },
     { q: "Can I ask a trading doubt here?", a: "Use the community room or a 1:1 for process questions. This form is for access and account help." }
   ]
@@ -9128,9 +9263,20 @@ function renderAccountPage() {
         </div>
         <a class="btn btn-ghost" href="/contact">Raise a Ticket</a>
       </div>
-      ${tkMap[tkTab]?.length ? tkMap[tkTab].map((t) => `<div class="info-card" style="margin:12px 0"><strong>${escapeHtml(t.title)}</strong><p class="muted">${escapeHtml(t.body || "")}</p></div>`).join("") : `<div class="ld-empty"><p>No queries yet</p><a class="btn btn-primary" href="/contact">Raise a Ticket</a></div>`}`
+      ${tkMap[tkTab]?.length ? tkMap[tkTab].map((t) => {
+        const atts = Array.isArray(t.attachments) ? t.attachments.filter((a) => a && isSafeSupportUrl(a.url)) : [];
+        const waLine = t.whatsapp ? `<div class="muted" style="font-size:12.5px;margin-top:4px">WhatsApp: ${escapeHtml(t.whatsapp)}</div>` : "";
+        const attHtml = atts.length ? `<div class="tk-att-chips">${atts.map((a) => `<a class="tk-att-chip" href="${escapeHtml(a.url)}" target="_blank" rel="noopener">${escapeHtml(a.name || "Attachment")}${a.size ? " · " + escapeHtml(formatSupportBytes(a.size)) : ""}</a>`).join("")}</div>` : "";
+        const repliesHtml = Array.isArray(t.replies) && t.replies.length
+          ? t.replies.map((r) => `<p class="muted" style="margin-top:6px;font-size:13px"><strong>Desk:</strong> ${escapeHtml(r.body || "")}</p>`).join("")
+          : "";
+        return `<div class="info-card" style="margin:12px 0"><strong>${escapeHtml(t.title)}</strong><p class="muted" style="white-space:pre-wrap">${escapeHtml(t.body || "")}</p>${waLine}${attHtml}${repliesHtml}</div>`;
+      }).join("") : `<div class="ld-empty"><p>No queries yet</p><a class="btn btn-primary" href="/contact">Raise a Ticket</a></div>`}`
   };
   const pane = panes[hash] || panes.edit;
+  if (hash === "tickets" && user?.email) {
+    hydrateMyTicketsFromRemote(user.email);
+  }
 
   root.innerHTML = `<div class="ld-acct">
     <nav>
@@ -10776,30 +10922,380 @@ async function startPublicBoot() {
     if (icall) requestInstructorCallback(icall.dataset.instructorCall);
   });
 
-  document.getElementById("contactForm")?.addEventListener("submit", (e) => {
-    e.preventDefault();
-    const f = e.target;
-    const u = getUser();
-    const list = readList(TICKETS_KEY);
-    list.push({
-      id: "tk-" + Date.now(),
-      title: String(f.message.value || "Support").trim().slice(0, 80),
-      body: String(f.message.value || "").trim(),
-      email: (u?.email || f.email.value).trim().toLowerCase(),
-      name: u?.name || f.name.value.trim(),
-      courseId: "",
-      status: "OPEN",
-      assignee: "",
-      replies: [],
-      at: new Date().toISOString()
-    });
-    writeList(TICKETS_KEY, list);
-    if (u?.email) {
-      pushNote({ key: "ticket:" + list[list.length - 1].id, kind: "ticket", title: "Help note sent", body: "The desk will reply within one working day.", href: "/contact", email: u.email });
+  (function bindContactForm() {
+    const form = document.getElementById("contactForm");
+    if (!form) return;
+
+    const MAX_FILES = 5;
+    const MAX_IMAGE_DOC_BYTES = 10 * 1024 * 1024;
+    const MAX_VIDEO_BYTES = 15 * 1024 * 1024;
+    const MAX_TOTAL_BYTES = 25 * 1024 * 1024;
+    const ALLOWED_EXTS = new Set([
+      "jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "avif",
+      "mp4", "webm", "mov", "3gp", "m4v",
+      "pdf", "doc", "docx", "txt", "csv", "xls", "xlsx"
+    ]);
+    const BLOCKED_EXTS = new Set(["html", "htm", "svg", "svgz", "js", "mjs", "cjs", "exe", "sh", "bat", "cmd", "php"]);
+    const VIDEO_EXTS = new Set(["mp4", "webm", "mov", "3gp", "m4v"]);
+    const IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "avif"]);
+
+    const fileInput = document.getElementById("contactFiles");
+    const attachBtn = document.getElementById("contactAttachBtn");
+    const attachHint = document.getElementById("contactAttachHint");
+    const attachErr = document.getElementById("contactAttachErr");
+    const fileListEl = document.getElementById("contactFileList");
+    const composer = document.getElementById("contactComposer");
+    const msgEl = document.getElementById("contactMsg");
+    const submitBtn = document.getElementById("contactSubmitBtn") || form.querySelector("button[type='submit'], button:not([type])");
+
+    /** @type {Array<{ id: string, file: File, kind: string, ext: string, previewUrl: string }>} */
+    let selectedFiles = [];
+
+    function fileExt(name) {
+      const s = String(name || "").trim();
+      const dot = s.lastIndexOf(".");
+      if (dot < 1 || dot === s.length - 1) return "";
+      return s.slice(dot + 1).toLowerCase().replace(/[^a-z0-9]/g, "");
     }
-    f.reset();
-    document.getElementById("contactMsg").textContent = "Thanks. We’ll reply at your email within 1 working day.";
-  });
+
+    function classifyClientFile(file) {
+      const ext = fileExt(file.name);
+      const mime = String(file.type || "").toLowerCase();
+      if (ext && BLOCKED_EXTS.has(ext)) {
+        return { ok: false, error: `${file.name}: unsupported file type.` };
+      }
+      const isImage = (mime.startsWith("image/") && !mime.includes("svg")) || IMAGE_EXTS.has(ext);
+      const isVideo = mime.startsWith("video/") || VIDEO_EXTS.has(ext);
+      const isAllowedDoc = ALLOWED_EXTS.has(ext)
+        || mime === "application/pdf"
+        || mime === "text/plain"
+        || mime === "text/csv"
+        || mime === "application/msword"
+        || mime === "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        || mime === "application/vnd.ms-excel"
+        || mime === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+      if (!isImage && !isVideo && !isAllowedDoc) {
+        return { ok: false, error: `${file.name}: unsupported file type. Use images, videos, PDF, or docs.` };
+      }
+      const kind = isImage ? "image" : isVideo ? "video" : "doc";
+      const maxBytes = kind === "video" ? MAX_VIDEO_BYTES : MAX_IMAGE_DOC_BYTES;
+      if (file.size > maxBytes) {
+        const capMb = Math.round(maxBytes / (1024 * 1024));
+        return { ok: false, error: `${file.name} is too large (max ${capMb} MB for ${kind === "video" ? "videos" : "images & docs"}).` };
+      }
+      return { ok: true, kind, ext: ext || (kind === "image" ? "img" : kind === "video" ? "vid" : "file") };
+    }
+
+    function setAttachError(text) {
+      if (!attachErr) return;
+      attachErr.textContent = text || "";
+      attachErr.hidden = !text;
+    }
+
+    function setFormMessage(text, isErr) {
+      if (!msgEl) return;
+      msgEl.textContent = text || "";
+      msgEl.classList.toggle("is-error", !!isErr);
+    }
+
+    function totalSelectedBytes() {
+      return selectedFiles.reduce((sum, item) => sum + (item.file?.size || 0), 0);
+    }
+
+    function revokeAllPreviews() {
+      selectedFiles.forEach((item) => {
+        if (item.previewUrl) {
+          try { URL.revokeObjectURL(item.previewUrl); } catch { /* ignore */ }
+        }
+      });
+    }
+
+    function renderFileList() {
+      if (attachBtn) attachBtn.disabled = selectedFiles.length >= MAX_FILES;
+      if (attachHint) {
+        attachHint.textContent = selectedFiles.length
+          ? `${selectedFiles.length}/${MAX_FILES} attached (${formatSupportBytes(totalSelectedBytes())} / 25 MB)`
+          : "Images, videos, PDF or docs · max 5 files (10 MB each, videos 15 MB)";
+      }
+      if (!fileListEl) return;
+      if (!selectedFiles.length) {
+        fileListEl.innerHTML = "";
+        fileListEl.hidden = true;
+        return;
+      }
+      fileListEl.hidden = false;
+      fileListEl.innerHTML = selectedFiles.map((item) => {
+        let thumbHtml = `<span class="contact-file-badge">${escapeHtml((item.ext || "FILE").slice(0, 4).toUpperCase())}</span>`;
+        if (item.kind === "image" && item.previewUrl) {
+          thumbHtml = `<img src="${escapeHtml(item.previewUrl)}" alt="">`;
+        } else if (item.kind === "video" && item.previewUrl) {
+          thumbHtml = `<video src="${escapeHtml(item.previewUrl)}" muted playsinline preload="metadata"></video><span class="contact-file-play" aria-hidden="true">▶</span>`;
+        }
+        return `<li class="contact-file-item">
+          <div class="contact-file-thumb">${thumbHtml}</div>
+          <div class="contact-file-meta">
+            <span class="contact-file-name" title="${escapeHtml(item.file.name)}">${escapeHtml(item.file.name)}</span>
+            <span class="contact-file-size">${escapeHtml(formatSupportBytes(item.file.size))}</span>
+          </div>
+          <button type="button" class="contact-file-remove" data-remove-att="${escapeHtml(item.id)}" aria-label="Remove ${escapeHtml(item.file.name)}">&times;</button>
+        </li>`;
+      }).join("");
+    }
+
+    function addFiles(fileList) {
+      const incoming = Array.from(fileList || []).filter(Boolean);
+      if (!incoming.length) return;
+      const errors = [];
+      let curBytes = totalSelectedBytes();
+
+      for (const file of incoming) {
+        if (selectedFiles.length >= MAX_FILES) {
+          errors.push(`You can attach up to ${MAX_FILES} files per message.`);
+          break;
+        }
+        const isDup = selectedFiles.some(
+          (x) => x.file.name === file.name && x.file.size === file.size && x.file.lastModified === file.lastModified
+        );
+        if (isDup) continue;
+
+        const cls = classifyClientFile(file);
+        if (!cls.ok) {
+          errors.push(cls.error);
+          continue;
+        }
+        if (curBytes + file.size > MAX_TOTAL_BYTES) {
+          errors.push(`Total attachments cannot exceed 25 MB (${file.name} skipped).`);
+          continue;
+        }
+        curBytes += file.size;
+        const previewUrl = (cls.kind === "image" || cls.kind === "video") ? URL.createObjectURL(file) : "";
+        selectedFiles.push({
+          id: "f-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7),
+          file,
+          kind: cls.kind,
+          ext: cls.ext,
+          previewUrl
+        });
+      }
+
+      setAttachError(errors[0] || "");
+      renderFileList();
+    }
+
+    function clearFiles() {
+      revokeAllPreviews();
+      selectedFiles = [];
+      if (fileInput) fileInput.value = "";
+      setAttachError("");
+      renderFileList();
+    }
+
+    function validateWhatsappClient(raw) {
+      const trimmed = String(raw || "").trim();
+      if (!trimmed) return { ok: false, error: "Please enter your WhatsApp number." };
+      if (!/^\+?[\d\s\-()]+$/.test(trimmed)) {
+        return { ok: false, error: "Enter a valid WhatsApp number (digits only, optional +country code)." };
+      }
+      const compact = trimmed.replace(/[\s\-()]/g, "");
+      if (!/^\+?\d{10,15}$/.test(compact)) {
+        return { ok: false, error: "Enter a valid WhatsApp number (10–15 digits, optional +country code)." };
+      }
+      return { ok: true, normalized: compact };
+    }
+
+    function readSmallDataUrl(file) {
+      return new Promise((resolve) => {
+        if (!file || file.size > 350 * 1024) { resolve(""); return; }
+        const r = new FileReader();
+        r.onload = () => resolve(typeof r.result === "string" ? r.result : "");
+        r.onerror = () => resolve("");
+        r.readAsDataURL(file);
+      });
+    }
+
+    attachBtn?.addEventListener("click", () => {
+      if (selectedFiles.length >= MAX_FILES) {
+        setAttachError(`You can attach up to ${MAX_FILES} files per message.`);
+        return;
+      }
+      fileInput?.click();
+    });
+
+    fileInput?.addEventListener("change", () => {
+      if (fileInput.files?.length) addFiles(fileInput.files);
+      fileInput.value = "";
+    });
+
+    fileListEl?.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-remove-att]");
+      if (!btn) return;
+      const id = btn.getAttribute("data-remove-att");
+      const idx = selectedFiles.findIndex((x) => x.id === id);
+      if (idx === -1) return;
+      const [removed] = selectedFiles.splice(idx, 1);
+      if (removed?.previewUrl) {
+        try { URL.revokeObjectURL(removed.previewUrl); } catch { /* ignore */ }
+      }
+      setAttachError("");
+      renderFileList();
+    });
+
+    if (composer) {
+      ["dragenter", "dragover"].forEach((evt) => {
+        composer.addEventListener(evt, (e) => {
+          e.preventDefault();
+          composer.classList.add("is-dragover");
+        });
+      });
+      ["dragleave", "drop"].forEach((evt) => {
+        composer.addEventListener(evt, (e) => {
+          e.preventDefault();
+          composer.classList.remove("is-dragover");
+        });
+      });
+      composer.addEventListener("drop", (e) => {
+        if (e.dataTransfer?.files?.length) addFiles(e.dataTransfer.files);
+      });
+    }
+
+    form.addEventListener("input", () => {
+      if (msgEl?.classList.contains("is-error")) setFormMessage("", false);
+    });
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      setFormMessage("", false);
+      setAttachError("");
+
+      const u = getUser();
+      const name = String(form.name?.value || "").trim() || String(u?.name || "").trim();
+      const email = String(form.email?.value || "").trim().toLowerCase() || String(u?.email || "").trim().toLowerCase();
+      const whatsappRaw = String(form.whatsapp?.value || "").trim();
+      const message = String(form.message?.value || "").trim();
+
+      if (!name) {
+        setFormMessage("Please enter your name.", true);
+        form.name?.focus();
+        return;
+      }
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        setFormMessage("Please enter a valid email address.", true);
+        form.email?.focus();
+        return;
+      }
+      const wa = validateWhatsappClient(whatsappRaw);
+      if (!wa.ok) {
+        setFormMessage(wa.error, true);
+        form.whatsapp?.focus();
+        return;
+      }
+      if (!message) {
+        setFormMessage("Please enter a message.", true);
+        form.message?.focus();
+        return;
+      }
+      if (selectedFiles.length > MAX_FILES) {
+        setAttachError(`You can attach up to ${MAX_FILES} files per message.`);
+        return;
+      }
+      if (totalSelectedBytes() > MAX_TOTAL_BYTES) {
+        setAttachError("Total attachments cannot exceed 25 MB.");
+        return;
+      }
+
+      const prevBtnText = submitBtn ? submitBtn.textContent : "Send message";
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = selectedFiles.length ? "Uploading & sending…" : "Sending…";
+      }
+
+      const isLocalHost = location.hostname === "127.0.0.1" || location.hostname === "localhost";
+      let savedTicket = null;
+
+      try {
+        const fd = new FormData();
+        fd.append("name", name);
+        fd.append("email", email);
+        fd.append("whatsapp", wa.normalized);
+        fd.append("message", message);
+        selectedFiles.forEach((item) => fd.append("attachments", item.file, item.file.name));
+
+        const res = await fetch(SUPPORT_API, {
+          method: "POST",
+          credentials: "same-origin",
+          body: fd
+        });
+        const data = await res.json().catch(() => ({}));
+
+        if (res.ok && data && data.ok && data.ticket) {
+          savedTicket = data.ticket;
+        } else if (res.status >= 400 && res.status < 500 && res.status !== 404 && res.status !== 405) {
+          setFormMessage(data?.error || "Please check your details and attachments.", true);
+          return;
+        } else if (isLocalHost && (res.status === 404 || res.status === 405 || res.status === 501)) {
+          // Local static server without Pages Functions: keep local fallback working.
+          savedTicket = null;
+        } else {
+          setFormMessage(data?.error || "Could not send your message right now. Please try again or email desk@bizgarh.com.", true);
+          return;
+        }
+      } catch {
+        if (!isLocalHost) {
+          setFormMessage("Network error while sending your message. Please try again or email desk@bizgarh.com.", true);
+          return;
+        }
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = prevBtnText;
+        }
+      }
+
+      if (!savedTicket) {
+        const localAtts = await Promise.all(selectedFiles.map(async (item) => {
+          const url = await readSmallDataUrl(item.file);
+          return {
+            id: "local-" + item.id,
+            name: item.file.name,
+            type: item.file.type || "application/octet-stream",
+            kind: item.kind,
+            size: item.file.size,
+            storage: "local",
+            url
+          };
+        }));
+        savedTicket = {
+          id: "tk-" + Date.now(),
+          title: message.slice(0, 80) || "Support",
+          body: message,
+          email,
+          name,
+          whatsapp: wa.normalized,
+          courseId: "",
+          status: "OPEN",
+          assignee: "",
+          attachments: localAtts,
+          replies: [],
+          at: new Date().toISOString()
+        };
+      }
+
+      mergeSupportTicketsLocal([savedTicket]);
+      if (u?.email) {
+        pushNote({
+          key: "ticket:" + savedTicket.id,
+          kind: "ticket",
+          title: "Help note sent",
+          body: "The desk will reply within 3-4 working days.",
+          href: "/contact",
+          email: u.email
+        });
+      }
+      form.reset();
+      clearFiles();
+      setFormMessage("Thanks. We'll reply at your email within 3-4 working days.", false);
+    });
+  })();
 
   (function bindBecomeCreatorForm() {
     const form = document.getElementById("becomeCreatorForm");
@@ -11039,3 +11535,4 @@ else setTimeout(startPublicBoot, 0);
 /* cache-bust desk248: live learner counts from PAID commerce on course cards */
 /* cache-bust desk249: Control saves auto-flush to public KV (courses/videos/webinars/staff/commerce) */
 /* cache-bust desk250: atomic purchase write path (verify-payment + commerce:v1) & always-live Control + CRM sync */
+/* cache-bust desk251: Help/Contact required WhatsApp + multi-file attachments (R2/KV) + Control support inbox + 3-4 working days copy */
