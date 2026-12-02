@@ -9438,6 +9438,70 @@ html[data-theme="dark"] .hdr-avatar.has-photo {
   line-height: 1.4;
 }
 .msg.is-error { color: #b91c1c; font-weight: 650; }
+.wa-input { display: flex; align-items: stretch; gap: 8px; }
+.wa-input > input { flex: 1 1 auto; min-width: 0; }
+.wa-cc { position: relative; flex: 0 0 auto; }
+.wa-cc-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  min-height: 46px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.wa-cc-btn:hover, .wa-cc-btn:focus-visible, .wa-cc-btn[aria-expanded="true"] { border-color: var(--teal); outline: none; }
+.wa-cc-flag { font-size: 20px; line-height: 1; }
+.wa-cc-dial { font-weight: 650; }
+.wa-cc-panel {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 6px);
+  left: 0;
+  width: min(320px, calc(100vw - 48px));
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+  overflow: hidden;
+}
+.wa-cc-panel[hidden] { display: none; }
+.field .wa-cc-search {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  padding: 11px 12px;
+  font-size: 16px;
+}
+.wa-cc-list { list-style: none; margin: 0; padding: 4px 0; max-height: 260px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.wa-cc-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  font-size: 15px;
+  cursor: pointer;
+}
+.wa-cc-list li:hover, .wa-cc-list li:focus, .wa-cc-list li[aria-selected="true"] { background: #eef2ff; outline: none; }
+.wa-cc-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wa-cc-code { color: #64748b; font-variant-numeric: tabular-nums; }
+.wa-cc-list .wa-cc-empty { color: #64748b; cursor: default; }
+.wa-cc-list .wa-cc-empty:hover { background: transparent; }
+@media (max-width: 480px) {
+  .wa-cc-panel { width: calc(100vw - 56px); }
+  .wa-cc-list { max-height: 220px; }
+}
+html[data-theme="dark"] .wa-cc-btn, html[data-theme="dark"] .wa-cc-panel { background: #454b57; border-color: var(--line); }
+html[data-theme="dark"] .wa-cc-list li:hover, html[data-theme="dark"] .wa-cc-list li:focus, html[data-theme="dark"] .wa-cc-list li[aria-selected="true"] { background: #2a3040; }
 .contact-composer {
   border: 1px solid var(--line);
   border-radius: 12px;

@@ -2726,8 +2726,9 @@ function whatsappHref(raw) {
   const clean = String(raw || "").trim();
   if (!clean) return "";
   const digits = clean.replace(/\D/g, "");
+  if (clean.startsWith("+")) return digits.length >= 7 && digits.length <= 15 ? "https://wa.me/" + digits : "";
   if (digits.length < 10) return "";
-  const waNum = (!clean.startsWith("+") && digits.length === 10) ? ("91" + digits) : digits;
+  const waNum = digits.length === 10 ? ("91" + digits) : digits;
   return "https://wa.me/" + waNum;
 }
 
@@ -11090,17 +11091,119 @@ async function startPublicBoot() {
       renderFileList();
     }
 
+    const BZC = window.BZ_COUNTRIES;
+    const waInput = form.whatsapp;
+    const ccWrap = document.getElementById("contactCc");
+    const ccBtn = document.getElementById("contactCcBtn");
+    const ccPanel = document.getElementById("contactCcPanel");
+    const ccSearch = document.getElementById("contactCcSearch");
+    const ccList = document.getElementById("contactCcList");
+    let waCountry = BZC ? BZC.byIso("IN") : null;
+
+    function setCountry(c) {
+      if (!c || !ccBtn) return;
+      waCountry = c;
+      ccBtn.querySelector(".wa-cc-flag").textContent = BZC.flag(c.iso);
+      ccBtn.querySelector(".wa-cc-dial").textContent = "+" + c.dial;
+      ccBtn.setAttribute("aria-label", "Country code: " + c.name + " +" + c.dial);
+    }
+
+    function renderCountryList(q) {
+      if (!ccList || !BZC) return;
+      const term = String(q || "").trim().toLowerCase().replace(/^\+/, "");
+      const rows = BZC.sorted.filter((c) => !term
+        || c.name.toLowerCase().includes(term)
+        || c.iso.toLowerCase() === term
+        || c.dial.indexOf(term) === 0);
+      ccList.innerHTML = rows.length ? rows.map((c) => (
+        '<li role="option" tabindex="-1" data-iso="' + c.iso + '"' + (waCountry && c.iso === waCountry.iso ? ' aria-selected="true"' : "") + ">"
+        + '<span class="wa-cc-flag" aria-hidden="true">' + BZC.flag(c.iso) + "</span>"
+        + '<span class="wa-cc-name">' + escapeHtml(c.name) + "</span>"
+        + '<span class="wa-cc-code">+' + c.dial + "</span></li>"
+      )).join("") : '<li class="wa-cc-empty">No match</li>';
+    }
+
+    function closeCountryPanel(refocus) {
+      if (!ccPanel || ccPanel.hidden) return;
+      ccPanel.hidden = true;
+      ccBtn.setAttribute("aria-expanded", "false");
+      if (refocus) ccBtn.focus();
+    }
+
+    function openCountryPanel() {
+      if (!ccPanel) return;
+      ccPanel.hidden = false;
+      ccBtn.setAttribute("aria-expanded", "true");
+      ccSearch.value = "";
+      renderCountryList("");
+      const sel = ccList.querySelector('[aria-selected="true"]');
+      if (sel) ccList.scrollTop = Math.max(0, sel.offsetTop - 60);
+      ccSearch.focus({ preventScroll: true });
+      ccPanel.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+
+    function pickCountry(iso) {
+      const c = BZC.byIso(iso);
+      if (!c) return;
+      setCountry(c);
+      closeCountryPanel(false);
+      waInput.focus();
+    }
+
+    function absorbInternationalPrefix() {
+      const v = String(waInput.value || "").trim();
+      if (!/^(\+|00)/.test(v)) return;
+      const digits = v.replace(/\D/g, "").replace(/^00/, "");
+      const c = BZC.matchDial(digits);
+      if (!c) return;
+      setCountry(c);
+      waInput.value = digits.slice(c.dial.length);
+    }
+
+    if (BZC && ccBtn && ccPanel) {
+      ccBtn.addEventListener("click", () => { ccPanel.hidden ? openCountryPanel() : closeCountryPanel(false); });
+      ccSearch.addEventListener("input", () => renderCountryList(ccSearch.value));
+      ccSearch.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          const first = ccList.querySelector("[data-iso]");
+          if (first) pickCountry(first.dataset.iso);
+        } else if (e.key === "ArrowDown") {
+          e.preventDefault();
+          const first = ccList.querySelector("[data-iso]");
+          if (first) first.focus();
+        }
+      });
+      ccList.addEventListener("click", (e) => {
+        const li = e.target.closest("[data-iso]");
+        if (li) pickCountry(li.dataset.iso);
+      });
+      ccList.addEventListener("keydown", (e) => {
+        const li = e.target.closest("[data-iso]");
+        if (!li) return;
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pickCountry(li.dataset.iso); }
+        else if (e.key === "ArrowDown" && li.nextElementSibling) { e.preventDefault(); li.nextElementSibling.focus(); }
+        else if (e.key === "ArrowUp") { e.preventDefault(); (li.previousElementSibling || ccSearch).focus(); }
+      });
+      ccWrap.addEventListener("keydown", (e) => { if (e.key === "Escape") closeCountryPanel(true); });
+      document.addEventListener("click", (e) => { if (!ccWrap.contains(e.target)) closeCountryPanel(false); });
+      waInput.addEventListener("input", () => {
+        const v = waInput.value;
+        if (/^\s*(\+|00)/.test(v)) absorbInternationalPrefix();
+        else if (/[^\d\s\-()]/.test(v)) waInput.value = v.replace(/[^\d\s\-()]/g, "");
+      });
+      waInput.addEventListener("paste", () => setTimeout(absorbInternationalPrefix, 0));
+    }
+
     function validateWhatsappClient(raw) {
-      const trimmed = String(raw || "").trim();
-      if (!trimmed) return { ok: false, error: "Please enter your WhatsApp number." };
-      if (!/^\+?[\d\s\-()]+$/.test(trimmed)) {
-        return { ok: false, error: "Enter a valid WhatsApp number (digits only, optional +country code)." };
+      if (!BZC || !waCountry) return { ok: false, error: "Country codes failed to load. Please refresh the page." };
+      let v = String(raw || "").trim();
+      if (/^(\+|00)/.test(v)) {
+        absorbInternationalPrefix();
+        v = String(waInput.value || "");
       }
-      const compact = trimmed.replace(/[\s\-()]/g, "");
-      if (!/^\+?\d{10,15}$/.test(compact)) {
-        return { ok: false, error: "Enter a valid WhatsApp number (10–15 digits, optional +country code)." };
-      }
-      return { ok: true, normalized: compact };
+      const r = BZC.build(waCountry, v);
+      return r.ok ? { ok: true, normalized: r.e164 } : { ok: false, error: r.error };
     }
 
     function readSmallDataUrl(file) {
@@ -11536,3 +11639,4 @@ else setTimeout(startPublicBoot, 0);
 /* cache-bust desk249: Control saves auto-flush to public KV (courses/videos/webinars/staff/commerce) */
 /* cache-bust desk250: atomic purchase write path (verify-payment + commerce:v1) & always-live Control + CRM sync */
 /* cache-bust desk251: Help/Contact required WhatsApp + multi-file attachments (R2/KV) + Control support inbox + 3-4 working days copy */
+/* cache-bust desk252: Help/Contact WhatsApp country-code selector (default India +91) + separate number input, E.164 submit */
