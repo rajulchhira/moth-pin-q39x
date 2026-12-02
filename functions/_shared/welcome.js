@@ -1,6 +1,7 @@
 import { publicOrigin } from "./auth.js";
 import { sendSmtp } from "./mail.js";
 import { flushCompletedDigests, recordCreatorSale } from "./digest.js";
+import { appendCommerceSale } from "./commerce.js";
 
 function corsHeaders(event) {
   const origin = String((event.headers || {}).origin || (event.headers || {}).Origin || "");
@@ -200,6 +201,15 @@ export async function handler(event) {
       amount: body.amount,
       shareType: body.shareType,
       shareRate: body.shareRate
+    }).catch(() => null);
+    // Idempotent atomic mirror into commerce:v1 (covers free/direct enrolls & backup if beacon drops).
+    await appendCommerceSale(event.env, {
+      creatorEmail: body.creatorEmail || "",
+      studentEmail: email,
+      studentName: name,
+      courseId,
+      amount: body.amount,
+      source: body.creatorEmail ? "course_owner" : "welcome"
     }).catch(() => null);
     if (typeof event.waitUntil === "function") {
       event.waitUntil(flushCompletedDigests(event.env).catch(() => {}));

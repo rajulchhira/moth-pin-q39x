@@ -115,8 +115,10 @@ async function handler(event) {
           ...emptyCommerceDoc()
         }, 503);
       }
-      // Scan digests for every creator (any sub-admin), not only Rehan.
-      const imported = await importDigestsIntoCommerce(event.env, { persistSummary: true });
+      // Scan digests for every creator (any sub-admin), throttled to avoid KV writes on live polls.
+      const qs = event.queryStringParameters || {};
+      const forceScan = qs.scan === "1" || qs.force === "1";
+      const imported = await importDigestsIntoCommerce(event.env, { persistSummary: true, forceScan });
       const out = imported.doc || doc;
       return socialJson(event, {
         ok: true,
@@ -130,6 +132,7 @@ async function handler(event) {
         enrolls: out.enrolls || [],
         refunds: out.refunds || [],
         commissions: out.commissions || [],
+        payouts: out.payouts || [],
         users: out.users || [],
         digestSummary: imported.digestSummary || out.digestSummary || null,
         imported: imported.imported || 0
@@ -227,7 +230,9 @@ async function handler(event) {
           updatedAt: doc.updatedAt,
           orders: doc.orders,
           payments: doc.payments,
-          enrolls: doc.enrolls
+          enrolls: doc.enrolls,
+          commissions: doc.commissions,
+          payouts: doc.payouts || []
         });
       }
 
@@ -243,6 +248,7 @@ async function handler(event) {
         enrolls: doc.enrolls,
         refunds: doc.refunds,
         commissions: doc.commissions,
+        payouts: doc.payouts || [],
         users: doc.users,
         digestSummary: doc.digestSummary
       });

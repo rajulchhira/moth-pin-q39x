@@ -4,7 +4,7 @@
  * and merged from Control; digests + sale: keys backfill existing PAID sales.
  */
 
-import { salesKv } from "./catalog.js";
+import { readCatalogDoc, readStaffDoc, salesKv } from "./catalog.js";
 
 export const COMMERCE_KV_KEY = "commerce:v1";
 
@@ -79,6 +79,7 @@ export function emptyCommerceDoc() {
     enrolls: [],
     refunds: [],
     commissions: [],
+    payouts: [],
     users: [],
     digestSummary: null
   };
@@ -174,6 +175,25 @@ function sanitizeCommission(row) {
   };
 }
 
+function sanitizePayout(row) {
+  if (!row || typeof row !== "object" || Array.isArray(row)) return null;
+  const email = normEmail(row.email || row.creatorEmail);
+  if (!validEmail(email)) return null;
+  const id = String(row.id || "").trim().slice(0, 80)
+    || ("po-" + email.replace(/[^a-z0-9]/g, "").slice(0, 14) + "-" + String(row.at || Date.now()).slice(0, 19));
+  return {
+    ...row,
+    id,
+    email,
+    amount: Math.max(0, Number(row.amount) || 0),
+    status: String(row.status || "pending").toLowerCase(),
+    commissionIds: asArray(row.commissionIds).map(String),
+    at: String(row.at || row.created || new Date().toISOString()),
+    paid: row.paid ? String(row.paid) : "",
+    note: row.note ? String(row.note).slice(0, 200) : ""
+  };
+}
+
 function sanitizeUser(row) {
   if (!row || typeof row !== "object" || Array.isArray(row)) return null;
   const email = normEmail(row.email);
@@ -247,6 +267,7 @@ export function normalizeCommerceDoc(body, actorEmail) {
     enrolls: asArray(src.enrolls).map(sanitizeEnroll).filter(Boolean),
     refunds: asArray(src.refunds).map(sanitizeRefund).filter(Boolean),
     commissions: asArray(src.commissions).map(sanitizeCommission).filter(Boolean),
+    payouts: asArray(src.payouts).map(sanitizePayout).filter(Boolean),
     users: asArray(src.users).map(sanitizeUser).filter(Boolean),
     digestSummary: src.digestSummary && typeof src.digestSummary === "object" ? src.digestSummary : null
   };
@@ -261,6 +282,7 @@ export function mergeCommerceDocs(base, incoming, actorEmail) {
     enrolls: mergeEnrolls(a.enrolls, b.enrolls),
     refunds: mergeById(a.refunds, b.refunds, "id"),
     commissions: mergeById(a.commissions, b.commissions, "id"),
+    payouts: mergeById(a.payouts, b.payouts, "id"),
     users: mergeUsers(a.users, b.users),
     digestSummary: b.digestSummary || a.digestSummary || null
   }, actorEmail);
@@ -309,33 +331,145 @@ export async function mergeWriteCommerceDoc(env, body, actorEmail) {
   return writeCommerceDoc(env, merged, actorEmail);
 }
 
-/** Append one PAID sale from welcome / digest path (server-trusted). */
+function canonicalCreatorEmail(email) {
+  const m = normEmail(email);
+  if (m === "rehan@bizgarh.in") return "rrehann3377@gmail.com";
+  return m;
+}
+
+function resolveCourseOwnerEmail(catalogDoc, courseId, explicitEmail) {
+  const direct = canonicalCreatorEmail(explicitEmail);
+  if (validEmail(direct)) return direct;
+  const cid = String(courseId || "").trim();
+  if (!cid) return "";
+  const edits = catalogDoc?.edits && typeof catalogDoc.edits === "object" ? catalogDoc.edits : {};
+  const editOwner = canonicalCreatorEmail(edits[cid]?.ownerEmail);
+  if (validEmail(editOwner)) return editOwner;
+  const extra = asArray(catalogDoc?.extras).find((c) => c && String(c.id || "") === cid);
+  const extraOwner = canonicalCreatorEmail(extra?.ownerEmail);
+  if (validEmail(extraOwner)) return extraOwner;
+  if (cid === "slingshot") return "rrehann3377@gmail.com";
+  return "";
+}
+
+function buildCommissionForOrder({ order, staffRows, existingOrders, existingCommissions }) {
+  if (!order || String(order.status || "").toUpperCase() === "REFUNDED") return null;
+  const creatorEmail = canonicalCreatorEmail(order.creatorEmail);
+  if (!validEmail(creatorEmail)) return null;
+  const net = Math.max(0, Number(order.net != null ? order.net : order.amount) || 0);
+  if (net <= 0) return null;
+  const hasExisting = asArray(existingCommissions).some((c) => {
+    if (!c) return false;
+    if (c.orderId && String(c.orderId) === String(order.id)) return true;
+    return canonicalCreatorEmail(c.creatorEmail) === creatorEmail
+      && normEmail(c.studentEmail) === normEmail(order.email)
+      && String(c.courseId || "") === String(order.courseId || "")
+      && String(c.status || "").toUpperCase() !== "REVERSED";
+  });
+  if (hasExisting) return null;
+  const staff = asArray(staffRows).find((s) => s && canonicalCreatorEmail(s.email) === creatorEmail) || null;
+  const rule = staff?.commission && typeof staff.commission === "object"
+    ? staff.commission
+    : { type: "percent", newSale: 20, renewal: 10 };
+  const priorPaid = asArray(existingOrders).some((o) =>
+    o && o.id !== order.id && normEmail(o.email) === normEmail(order.email)
+    && String(o.status || "").toUpperCase() === "PAID"
+  );
+  const saleKind = priorPaid ? "renewal" : "new";
+  const baseRate = saleKind === "renewal"
+    ? Number(rule.renewal != null ? rule.renewal : 10)
+    : Number(rule.newSale != null ? rule.newSale : 20);
+  const courseRule = asArray(rule.courses).find((x) => x && String(x.courseId || "") === String(order.courseId || ""));
+  const useRate = courseRule ? Number(courseRule.value) : baseRate;
+  const useType = String(courseRule?.type || rule.type || "percent");
+  const atMs = Date.parse(order.at || "") || Date.now();
+  const startOk = !rule.start || atMs >= Date.parse(rule.start);
+  const endOk = !rule.end || atMs <= Date.parse(rule.end);
+  if (!startOk || !endOk) return null;
+  const amount = useType === "fixed"
+    ? Math.max(0, Math.round(Number(useRate || 0)))
+    : Math.max(0, Math.round(net * Number(useRate || 0) / 100));
+  if (amount <= 0) return null;
+  return sanitizeCommission({
+    id: ("cm-kv-" + order.id).slice(0, 80),
+    creatorEmail,
+    student: order.name || "",
+    studentEmail: order.email,
+    courseId: order.courseId,
+    orderId: order.id,
+    transactionId: order.tx || "",
+    gross: Number(order.amount || net),
+    discount: Number(order.discount || 0),
+    tax: Number(order.tax || 0),
+    net,
+    rule: useType,
+    rate: useRate,
+    amount,
+    refundAdj: 0,
+    final: amount,
+    saleKind,
+    status: "PENDING",
+    created: order.at,
+    approved: "",
+    paid: ""
+  });
+}
+
+/**
+ * Atomically append one PAID sale (order + payment + enroll + user + commission)
+ * into commerce:v1 KV. Works identically for learner AND sub-admin purchases.
+ */
 export async function appendCommerceSale(env, raw) {
   const kv = salesKv(env);
   if (!kv) return null;
-  const creatorEmail = normEmail(raw.creatorEmail);
-  const studentEmail = normEmail(raw.studentEmail);
+  const studentEmail = normEmail(raw.studentEmail || raw.email);
   const courseId = String(raw.courseId || "").trim().slice(0, 80);
-  const amount = Math.max(0, Number(raw.amount) || 0);
   if (!validEmail(studentEmail) || !courseId) return null;
-  const at = String(raw.at || new Date().toISOString());
+
+  const [commerceRes, catalogRes, staffRes] = await Promise.all([
+    readCommerceDoc(env),
+    readCatalogDoc(env).catch(() => ({ doc: null })),
+    readStaffDoc(env).catch(() => ({ doc: null }))
+  ]);
+  const current = commerceRes?.doc || emptyCommerceDoc();
+  const staffRows = asArray(staffRes?.doc?.staff);
+  const creatorEmail = resolveCourseOwnerEmail(catalogRes?.doc, courseId, raw.creatorEmail);
+  const creatorStaff = staffRows.find((s) => s && canonicalCreatorEmail(s.email) === creatorEmail) || null;
+
+  const existingOrder = asArray(current.orders).find((o) =>
+    o && normEmail(o.email) === studentEmail
+    && String(o.courseId || "") === courseId
+    && String(o.status || "").toUpperCase() !== "REFUNDED"
+  );
+
+  const at = String(existingOrder?.at || raw.at || new Date().toISOString());
   const day = String(at).slice(0, 10) || istDay();
-  const id = orderIdFor(studentEmail, courseId, day);
-  const tx = String(raw.tx || ("TXN-KV-" + day.replace(/-/g, "") + "-" + courseId)).slice(0, 60);
+  const id = String(existingOrder?.id || raw.id || "").trim().slice(0, 80) || orderIdFor(studentEmail, courseId, day);
+  const incomingAmt = Math.max(0, Number(raw.net != null ? raw.net : raw.amount) || 0);
+  const amount = incomingAmt || Math.max(0, Number(existingOrder?.amount || existingOrder?.net) || 0);
+  const discount = Math.max(0, Number(raw.discount != null ? raw.discount : existingOrder?.discount) || 0);
+  const net = Math.max(0, Number(raw.net != null ? raw.net : (amount - discount)) || amount);
+  const incomingTx = String(raw.tx || raw.paymentId || "").trim().slice(0, 60);
+  const tx = (incomingTx && (!existingOrder?.tx || incomingTx.startsWith("pay_")))
+    ? incomingTx
+    : String(existingOrder?.tx || ("TXN-KV-" + day.replace(/-/g, "") + "-" + courseId)).slice(0, 60);
+  const studentName = String(raw.studentName || raw.name || existingOrder?.name || "").trim();
+
   const order = sanitizeOrder({
+    ...(existingOrder || {}),
     id,
     email: studentEmail,
-    name: String(raw.studentName || raw.name || "").trim(),
+    name: studentName,
     courseId,
     amount,
-    discount: 0,
+    discount,
     tax: 0,
-    net: amount,
+    net,
     status: "PAID",
-    creatorEmail,
-    referralCode: String(raw.referralCode || ""),
-    creatorId: String(raw.creatorId || ""),
-    source: String(raw.source || (creatorEmail ? "course_owner" : "welcome")),
+    creatorEmail: creatorEmail || existingOrder?.creatorEmail || "",
+    referralCode: String(raw.referralCode || existingOrder?.referralCode || creatorStaff?.referralCode || ""),
+    creatorId: String(raw.creatorId || existingOrder?.creatorId || creatorStaff?.creatorId || ""),
+    source: String(raw.source || existingOrder?.source || (creatorEmail ? "course_owner" : "checkout")),
     tx,
     at
   });
@@ -343,9 +477,9 @@ export async function appendCommerceSale(env, raw) {
     id: "pay-" + id,
     orderId: id,
     email: studentEmail,
-    amount,
+    amount: net,
     status: "SUCCESS",
-    method: "upi",
+    method: String(raw.method || "razorpay").slice(0, 20),
     tx,
     at
   });
@@ -360,12 +494,19 @@ export async function appendCommerceSale(env, raw) {
     email: studentEmail,
     created: at
   });
+  const commission = buildCommissionForOrder({
+    order,
+    staffRows,
+    existingOrders: current.orders,
+    existingCommissions: current.commissions
+  });
   return mergeWriteCommerceDoc(env, {
     orders: [order],
     payments: [payment],
     enrolls: [enroll],
-    users: [user]
-  }, creatorEmail || "welcome@bizgarh.com");
+    users: [user],
+    commissions: commission ? [commission] : []
+  }, creatorEmail || studentEmail || "checkout@bizgarh.com");
 }
 
 function isoFromIstDay(ymd, hour) {
@@ -397,6 +538,11 @@ export async function importDigestsIntoCommerce(env, opts) {
     return { imported: 0, digestSummary: null, doc: null };
   }
   const { doc: current } = await readCommerceDoc(env);
+  const scanTtlMs = Number(opts?.scanTtlMs) || 5 * 60 * 1000;
+  const lastScanned = Date.parse(current?.digestSummary?.scannedAt || "");
+  if (!opts?.forceScan && Number.isFinite(lastScanned) && (Date.now() - lastScanned) < scanTtlMs) {
+    return { imported: 0, digestSummary: current.digestSummary, doc: current };
+  }
   const digestKeys = await listAllKeys(kv, "digest:");
   const saleKeys = await listAllKeys(kv, "sale:");
 
@@ -542,12 +688,39 @@ export async function importDigestsIntoCommerce(env, opts) {
     imported
   };
 
+  // Backfill missing commission rows for PAID creator orders (digest or legacy).
+  const staffRes = await readStaffDoc(env).catch(() => ({ doc: null }));
+  const staffRows = asArray(staffRes?.doc?.staff);
+  const allOrders = [...asArray(current.orders), ...newOrders];
+  const accCommissions = [...asArray(current.commissions)];
+  const newCommissions = [];
+  allOrders.forEach((order) => {
+    const cm = buildCommissionForOrder({
+      order,
+      staffRows,
+      existingOrders: allOrders,
+      existingCommissions: accCommissions
+    });
+    if (cm) {
+      newCommissions.push(cm);
+      accCommissions.push(cm);
+    }
+  });
+
+  const prevSum = current?.digestSummary || null;
+  const summaryChanged = !prevSum
+    || prevSum.digestKeyCount !== digestSummary.digestKeyCount
+    || prevSum.saleKeyCount !== digestSummary.saleKeyCount
+    || prevSum.totalSales !== digestSummary.totalSales
+    || prevSum.totalGross !== digestSummary.totalGross;
+
   let doc = current;
-  if (imported > 0 || opts?.persistSummary) {
+  if (imported > 0 || newCommissions.length > 0 || (opts?.persistSummary && summaryChanged)) {
     doc = await mergeWriteCommerceDoc(env, {
       orders: newOrders,
       payments: newPayments.filter(Boolean),
       enrolls: newEnrolls.filter(Boolean),
+      commissions: newCommissions,
       users: newUsers.filter(Boolean),
       digestSummary
     }, "digest-import@bizgarh.com");

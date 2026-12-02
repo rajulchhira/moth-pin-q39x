@@ -1,5 +1,6 @@
 import { pagesHandler } from "../_shared/adapt.js";
 import { razorpayReady, verifyPaymentSignature } from "../_shared/razorpay.js";
+import { appendCommerceSale } from "../_shared/commerce.js";
 
 function cors(origin) {
   const allow = [
@@ -58,7 +59,38 @@ async function handler(event) {
     return json(event, { ok: false, error: "Payment signature mismatch" }, 400);
   }
 
-  return json(event, { ok: true });
+  // Atomic single write path: record verified PAID sale (order + payment + enroll + user + commission)
+  // directly into commerce:v1 KV so both Control and Creator CRM reflect it live — for any learner or sub-admin.
+  let recorded = false;
+  let updatedAt = null;
+  const studentEmail = String(body.email || body.studentEmail || "").trim().toLowerCase();
+  const courseId = String(body.courseId || "").trim().slice(0, 80);
+  if (studentEmail && studentEmail.includes("@") && courseId) {
+    try {
+      const doc = await appendCommerceSale(event.env, {
+        studentEmail,
+        studentName: String(body.name || body.studentName || "").trim(),
+        courseId,
+        amount: body.amount,
+        net: body.net != null ? body.net : body.amount,
+        discount: body.discount || 0,
+        creatorEmail: body.creatorEmail || "",
+        referralCode: body.referralCode || "",
+        creatorId: body.creatorId || "",
+        source: body.source || "razorpay",
+        method: "razorpay",
+        tx: paymentId,
+        paymentId,
+        at: new Date().toISOString()
+      });
+      if (doc) {
+        recorded = true;
+        updatedAt = doc.updatedAt || null;
+      }
+    } catch { /* client beacon + welcome still act as fallback */ }
+  }
+
+  return json(event, { ok: true, recorded, updatedAt });
 }
 
 export const onRequest = pagesHandler(handler);

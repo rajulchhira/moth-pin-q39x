@@ -1694,7 +1694,8 @@ function bindApp() {
       const list = AdminCore.commissions().map((c) => c.id === cm.dataset.cm ? { ...c, status: cm.dataset.st, approved: AdminCore.now() } : c);
       writeList(COMMISSION_KEY, list);
       AdminCore.audit("commission_status", cm.dataset.cm, "", cm.dataset.st);
-      if (typeof scheduleCommercePush === "function") scheduleCommercePush();
+      if (typeof pushCommerceRemote === "function") pushCommerceRemote({ silent: true }).catch(() => {});
+      else if (typeof scheduleCommercePush === "function") scheduleCommercePush();
       paint(); return;
     }
     const po = e.target.closest("[data-po]");
@@ -1707,7 +1708,8 @@ function bindApp() {
         writeList(COMMISSION_KEY, AdminCore.commissions().map((c) => row.commissionIds.includes(c.id) ? { ...c, status: "PAID", paid: AdminCore.now() } : c));
       }
       AdminCore.audit("payout_status", po.dataset.po, "pending", st);
-      if (typeof scheduleCommercePush === "function") scheduleCommercePush();
+      if (typeof pushCommerceRemote === "function") pushCommerceRemote({ silent: true }).catch(() => {});
+      else if (typeof scheduleCommercePush === "function") scheduleCommercePush();
       paint(); return;
     }
     const callBtn = e.target.closest("[data-call]");
@@ -1842,7 +1844,7 @@ function bindApp() {
       if (staffList().some((s)=>s.email===email)) { toast("Email in use"); return; }
       const creatorEnabled = f.creatorEnabled?.type === "checkbox" ? f.creatorEnabled.checked : f.creatorEnabled?.value === "1";
       const code = makeCode(f.name.value.trim().slice(0,5).toUpperCase());
-      const finish = (photo) => {
+      const finish = async (photo) => {
         const name = f.name.value.trim();
         const bio = (f.bio?.value || "").trim();
         const face = staffFaceFromForm(f);
@@ -1855,9 +1857,6 @@ function bindApp() {
         });
         AdminCore.saveStaff(row);
         syncStaffInstructor(row, face);
-        if (typeof pushInstructorsRemote === "function") {
-          pushInstructorsRemote({ silent: true }).catch(() => {});
-        }
         if (creatorEnabled) {
           const aff = affiliates();
           if (!aff.some((a)=>a.email===email)) {
@@ -1866,7 +1865,16 @@ function bindApp() {
           }
         }
         AdminCore.audit("staff_create", email, "", "subadmin");
-        toast("Sub-admin created · public instructor page is ready");
+        const [staffPush] = await Promise.all([
+          typeof pushStaffRemote === "function" ? pushStaffRemote({ silent: true }).catch(() => ({ ok: false })) : Promise.resolve({ ok: true }),
+          typeof pushInstructorsRemote === "function" ? pushInstructorsRemote({ silent: true }).catch(() => ({ ok: false })) : Promise.resolve({ ok: true })
+        ]);
+        if (staffPush && !staffPush.ok && !staffPush.skipped) {
+          toast("Saved locally — CRM sync failed, click Save again");
+        } else {
+          toast("Sub-admin created · live in CRM & public page");
+        }
+        try { window.dispatchEvent(new CustomEvent("bizgarh:staff", { detail: { email } })); } catch { /* ignore */ }
         paint();
       };
       const fallbackPhoto = () => (f.photo?.value || "").trim() || (typeof photoFor === "function" ? photoFor(f.name.value.trim()) : "");
@@ -1897,7 +1905,7 @@ function bindApp() {
         perms[m] = ADMIN_MODULES[m].filter((a) => f["p_"+m+"_"+a]?.checked);
       });
       const creatorEnabled = f.creatorEnabled.value === "1";
-      const saveRow = (photo) => {
+      const saveRow = async (photo) => {
         const name = String((f.name && f.name.value) || row.name || "").trim() || row.name;
         const bio = (f.bio?.value || "").trim();
         const face = staffFaceFromForm(f);
@@ -1927,9 +1935,6 @@ function bindApp() {
         });
         AdminCore.saveStaff(next);
         syncStaffInstructor(next, face);
-        if (typeof pushInstructorsRemote === "function") {
-          pushInstructorsRemote({ silent: true }).catch(() => {});
-        }
         if (creatorEnabled) {
           const aff = affiliates();
           if (!aff.some((a)=>a.email===email)) {
@@ -1938,7 +1943,17 @@ function bindApp() {
           }
         }
         AdminCore.audit("staff_update", email, JSON.stringify({ status: row.status, creator: row.creatorEnabled, newSale: row.commission?.newSale }), JSON.stringify({ status: next.status, creator: next.creatorEnabled, newSale: next.commission.newSale }));
-        toast("Instructor page saved");
+        // Flush staff + instructors immediately to KV so Creator CRM sees the update live.
+        const [staffPush] = await Promise.all([
+          typeof pushStaffRemote === "function" ? pushStaffRemote({ silent: true }).catch(() => ({ ok: false })) : Promise.resolve({ ok: true }),
+          typeof pushInstructorsRemote === "function" ? pushInstructorsRemote({ silent: true }).catch(() => ({ ok: false })) : Promise.resolve({ ok: true })
+        ]);
+        if (staffPush && !staffPush.ok && !staffPush.skipped) {
+          toast("Saved locally — CRM sync failed, click Save again");
+        } else {
+          toast("Saved · live in CRM & public page");
+        }
+        try { window.dispatchEvent(new CustomEvent("bizgarh:staff", { detail: { email } })); } catch { /* ignore */ }
         paint();
       };
       const file = f.photoFile?.files?.[0];
@@ -1980,6 +1995,8 @@ function bindApp() {
       list.unshift({ id, email, amount, status: "pending", commissionIds: payable.map((c)=>c.id), at: AdminCore.now() });
       writeList(PAYOUT_KEY, list);
       AdminCore.audit("payout_create", email, "", String(amount));
+      if (typeof pushCommerceRemote === "function") pushCommerceRemote({ silent: true }).catch(() => {});
+      else if (typeof scheduleCommercePush === "function") scheduleCommercePush();
       paint();
     }
     if (f.id === "addCouponForm") {
@@ -2551,14 +2568,63 @@ function bootAdminUi() {
       if (typeof CourseAdmin !== "undefined") CourseAdmin.bind();
       if (typeof MentorAdmin !== "undefined") MentorAdmin.bind();
       if (typeof WebinarAdmin !== "undefined") WebinarAdmin.bind();
-      // Re-paint Dashboard/Analytics after purchase/refund in another tab or on return.
-      const refreshLive = async () => {
-        if (!AdminCore.session()) return;
-        if (typeof hydrateCommerceFromRemote === "function") {
-          try { await hydrateCommerceFromRemote(); } catch { /* ignore */ }
+      // Always-live Control sync: short-interval polling + focus/visibility/storage/commerce events.
+      // Hydrates commerce, staff, catalog, and webinars from shared KV without disrupting active form edits.
+      const LIVE_ROUTES = new Set([
+        "dashboard", "analytics", "orders", "refunds", "commissions", "payouts",
+        "students", "enrolls", "staff", "performance", "courses", "referrals", "webinars"
+      ]);
+      const controlFingerprint = () => {
+        const cm = typeof getRemoteCommerce === "function" ? getRemoteCommerce() : {};
+        const st = typeof getRemoteStaff === "function" ? getRemoteStaff() : {};
+        const ct = typeof getRemoteCatalog === "function" ? getRemoteCatalog() : {};
+        const wb = typeof getRemoteWebinars === "function" ? getRemoteWebinars() : {};
+        return [
+          cm.updatedAt || "", (cm.orders || []).length, (cm.enrolls || []).length,
+          (cm.commissions || []).length, (cm.payouts || []).length, (cm.refunds || []).length,
+          st.updatedAt || "", (st.staff || []).length,
+          ct.updatedAt || "", Object.keys(ct.edits || {}).length, (ct.extras || []).length, (ct.hidden || []).length,
+          wb.updatedAt || "", (wb.webinars || []).length
+        ].join("|");
+      };
+      const isControlBusyEditing = () => {
+        if (document.querySelector(".overlay.open, .ad-modal, #editCourseOverlay.open, #videosOverlay.open")) return true;
+        const ae = document.activeElement;
+        if (!ae) return false;
+        const tag = String(ae.tagName || "").toUpperCase();
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || ae.isContentEditable) {
+          const view = document.getElementById("adminView");
+          if (view && view.contains(ae)) return true;
         }
-        if (Ad.route === "dashboard" || Ad.route === "analytics" || Ad.route === "orders" || Ad.route === "refunds" || Ad.route === "commissions" || Ad.route === "payouts") {
-          try { paint(); } catch { /* ignore */ }
+        return false;
+      };
+      let __liveBusy = false;
+      let __lastFp = controlFingerprint();
+      let __pendingPaint = false;
+      const refreshLive = async (opts) => {
+        if (!AdminCore.session() || __liveBusy) return;
+        const force = !!(opts && opts.force);
+        __liveBusy = true;
+        try {
+          await Promise.all([
+            typeof hydrateCommerceFromRemote === "function" ? hydrateCommerceFromRemote().catch(() => {}) : Promise.resolve(),
+            typeof hydrateStaffFromRemote === "function" ? hydrateStaffFromRemote().catch(() => {}) : Promise.resolve(),
+            typeof hydrateCatalogFromRemote === "function" ? hydrateCatalogFromRemote().catch(() => {}) : Promise.resolve(),
+            typeof hydrateWebinarsFromRemote === "function" ? hydrateWebinarsFromRemote().catch(() => {}) : Promise.resolve()
+          ]);
+          const nextFp = controlFingerprint();
+          const changed = nextFp !== __lastFp;
+          if (changed) __lastFp = nextFp;
+          if ((changed || force || __pendingPaint) && LIVE_ROUTES.has(Ad.route)) {
+            if (isControlBusyEditing()) {
+              __pendingPaint = true;
+            } else {
+              __pendingPaint = false;
+              try { paint(); } catch { /* ignore */ }
+            }
+          }
+        } finally {
+          __liveBusy = false;
         }
       };
       window.addEventListener("focus", () => { refreshLive(); });
@@ -2567,9 +2633,19 @@ function bootAdminUi() {
       });
       window.addEventListener("storage", (ev) => {
         const key = String(ev.key || "");
-        if (/tradeshala(Orders|Payments|Refunds|Commissions|Payouts|AllEnrolls|Users|Tickets)/i.test(key)) refreshLive();
+        if (/tradeshala(Orders|Payments|Refunds|Commissions|Payouts|AllEnrolls|Users|Tickets|Staff|Courses|Lives)/i.test(key)) {
+          refreshLive({ force: true });
+        }
       });
-      window.addEventListener("bizgarh:commerce", () => { refreshLive(); });
+      window.addEventListener("bizgarh:commerce", () => { refreshLive({ force: true }); });
+      window.addEventListener("bizgarh:staff", () => { refreshLive({ force: true }); });
+      if (!window.__bizgarhControlLiveTimer) {
+        window.__bizgarhControlLiveTimer = setInterval(() => {
+          if (document.visibilityState === "visible" && AdminCore.session()) {
+            refreshLive();
+          }
+        }, 12000);
+      }
     } catch (err) {
       console.error(err);
       const view = document.getElementById("adminView");

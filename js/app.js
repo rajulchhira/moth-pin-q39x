@@ -2309,6 +2309,7 @@ function emptyRemoteCommerce() {
     enrolls: [],
     refunds: [],
     commissions: [],
+    payouts: [],
     users: [],
     digestSummary: null
   };
@@ -2328,6 +2329,7 @@ function getRemoteCommerce() {
         enrolls: Array.isArray(cached.enrolls) ? cached.enrolls : [],
         refunds: Array.isArray(cached.refunds) ? cached.refunds : [],
         commissions: Array.isArray(cached.commissions) ? cached.commissions : [],
+        payouts: Array.isArray(cached.payouts) ? cached.payouts : [],
         users: Array.isArray(cached.users) ? cached.users : [],
         digestSummary: cached.digestSummary || null
       };
@@ -2347,6 +2349,7 @@ function setRemoteCommerce(doc) {
     enrolls: Array.isArray(doc?.enrolls) ? doc.enrolls : [],
     refunds: Array.isArray(doc?.refunds) ? doc.refunds : [],
     commissions: Array.isArray(doc?.commissions) ? doc.commissions : [],
+    payouts: Array.isArray(doc?.payouts) ? doc.payouts : [],
     users: Array.isArray(doc?.users) ? doc.users : [],
     digestSummary: doc?.digestSummary || null
   };
@@ -2405,6 +2408,7 @@ function applyCommerceDocToLocal(data) {
   const payKey = "tradeshalaPayments";
   const refundKey = "tradeshalaRefunds";
   const commissionKey = "tradeshalaCommissions";
+  const payoutKey = typeof PAYOUT_KEY !== "undefined" ? PAYOUT_KEY : "tradeshalaPayouts";
   const enrollKey = typeof ALL_ENROLL_KEY !== "undefined" ? ALL_ENROLL_KEY : "tradeshalaAllEnrolls";
   const usersKey = typeof USERS_KEY !== "undefined" ? USERS_KEY : "tradeshalaUsers";
 
@@ -2433,7 +2437,17 @@ function applyCommerceDocToLocal(data) {
   writeList(payKey, nextPays);
 
   writeList(refundKey, mergeCommerceListsById(readList(refundKey), data.refunds, "id"));
-  writeList(commissionKey, mergeCommerceListsById(readList(commissionKey), data.commissions, "id"));
+  const prevComms = readList(commissionKey);
+  const nextComms = mergeCommerceListsById(prevComms, data.commissions, "id");
+  if (nextComms.length !== prevComms.length) changed = true;
+  writeList(commissionKey, nextComms);
+
+  if (Array.isArray(data.payouts)) {
+    const prevPayouts = readList(payoutKey);
+    const nextPayouts = mergeCommerceListsById(prevPayouts, data.payouts, "id");
+    if (nextPayouts.length !== prevPayouts.length) changed = true;
+    writeList(payoutKey, nextPayouts);
+  }
 
   const prevEnrolls = readList(enrollKey);
   const nextEnrolls = mergeCommerceEnrolls(prevEnrolls, data.enrolls);
@@ -2465,12 +2479,14 @@ function buildCommercePushPayload() {
   const payments = readList("tradeshalaPayments").filter((p) => !demo(p));
   const refunds = readList("tradeshalaRefunds").filter((r) => !demo(r));
   const commissions = readList("tradeshalaCommissions").filter((c) => !demo(c));
+  const payoutKey = typeof PAYOUT_KEY !== "undefined" ? PAYOUT_KEY : "tradeshalaPayouts";
+  const payoutsList = readList(payoutKey).filter((p) => !demo(p));
   const enrolls = readList(typeof ALL_ENROLL_KEY !== "undefined" ? ALL_ENROLL_KEY : "tradeshalaAllEnrolls")
     .filter((e) => !(typeof AdminCore !== "undefined" && AdminCore.isDemoLearnerEmail && AdminCore.isDemoLearnerEmail(e.email)));
   const users = readList(typeof USERS_KEY !== "undefined" ? USERS_KEY : "tradeshalaUsers")
     .filter((u) => !(typeof AdminCore !== "undefined" && AdminCore.isDemoLearnerEmail && AdminCore.isDemoLearnerEmail(u.email)))
     .map((u) => ({ name: u.name, email: u.email, created: u.created, referredBy: u.referredBy || "" }));
-  return { orders, payments, refunds, commissions, enrolls, users };
+  return { orders, payments, refunds, commissions, payouts: payoutsList, enrolls, users };
 }
 
 async function pushCommerceRemote(opts) {
@@ -3844,18 +3860,24 @@ function pendingRefSafe(pendingRef, email) {
   return pendingRef;
 }
 
-function logEnroll(courseId) {
+function logEnroll(courseId, opts = {}) {
   const u = getUser();
   if (!u) return;
   const mail = normEmail(u.email);
+  const paidSale = opts && opts.paidSale && typeof opts.paidSale === "object" ? opts.paidSale : null;
   const list = readList(ALL_ENROLL_KEY);
-  if (list.some((x) => normEmail(x.email) === mail && String(x.courseId) === String(courseId))) return;
-  list.push({ name: u.name, email: mail || u.email, courseId, at: new Date().toISOString() });
-  writeList(ALL_ENROLL_KEY, list);
+  const alreadyLocal = list.some((x) => normEmail(x.email) === mail && String(x.courseId) === String(courseId));
+  if (!alreadyLocal) {
+    list.push({ name: u.name, email: mail || u.email, courseId, at: new Date().toISOString() });
+    writeList(ALL_ENROLL_KEY, list);
+  } else if (!paidSale) {
+    return;
+  }
   const course = allCourses().find((c) => c.id === courseId);
-  if (course && typeof creditReferral === "function") creditReferral(u, course);
-  // Grant-all unlocks are enroll-ledger only — skip fake PAID purchase rows.
-  if (typeof isCourseAccessGrantAllEmail === "function" && isCourseAccessGrantAllEmail(mail)) {
+  if (course && !alreadyLocal && typeof creditReferral === "function") creditReferral(u, course);
+  // Grant-all auto-unlocks are enroll-ledger only — skip fake PAID purchase rows.
+  // Genuine Razorpay checkouts (paidSale) ALWAYS record, even for sub-admin / owner accounts.
+  if (!paidSale && typeof isCourseAccessGrantAllEmail === "function" && isCourseAccessGrantAllEmail(mail)) {
     if (typeof scheduleCommercePush === "function") {
       try {
         const headers = typeof catalogStaffHeaders === "function" ? catalogStaffHeaders() : {};
@@ -3864,7 +3886,35 @@ function logEnroll(courseId) {
     }
     return;
   }
-  if (typeof commerceOnEnroll === "function") commerceOnEnroll(u, courseId);
+  if (typeof commerceOnEnroll === "function") {
+    commerceOnEnroll(u, courseId);
+  } else if (typeof pushCommerceSaleBeacon === "function" && course) {
+    // Public pages (/course) do not load admin-core.js — always mirror PAID sale to commerce:v1 KV.
+    const share = typeof creatorShareFor === "function" ? creatorShareFor(course) : null;
+    const creatorEmail = (paidSale && paidSale.creatorEmail) || share?.creatorEmail || (typeof ownerEmailOf === "function" ? ownerEmailOf(course) : "") || "";
+    const amount = Number(paidSale?.amount != null ? paidSale.amount : (course.price || 0));
+    if (paidSale?.recorded) {
+      try { bumpLearnerCountLocal(courseId, mail); } catch { /* ignore */ }
+      try { hydrateLearnerCountsFromRemote(); } catch { /* ignore */ }
+    } else {
+      pushCommerceSaleBeacon({
+        email: mail || u.email,
+        name: u.name || "",
+        courseId,
+        amount,
+        net: amount,
+        creatorEmail,
+        referralCode: paidSale?.referralCode || u.referredBy || "",
+        creatorId: paidSale?.creatorId || "",
+        source: paidSale ? "razorpay" : (creatorEmail ? "course_owner" : "checkout"),
+        tx: paidSale?.paymentId || paidSale?.tx || "",
+        at: new Date().toISOString()
+      }).catch(() => {});
+    }
+    try {
+      window.dispatchEvent(new CustomEvent("bizgarh:commerce", { detail: { courseId, email: mail } }));
+    } catch { /* ignore */ }
+  }
   sendWelcomeMail(courseId);
 }
 
@@ -7036,10 +7086,15 @@ function requireAuth(next) {
 
 function unlockCourse(id, opts = {}) {
   const ids = enrolled();
-    if (!ids.includes(id)) {
+  const isNew = !ids.includes(id);
+  if (isNew) {
     ids.push(id);
     setEnrolled(ids);
-    logEnroll(id);
+  }
+  if (isNew || opts.paidSale) {
+    logEnroll(id, opts);
+  }
+  if (isNew) {
     const c = allCourses().find((x) => x.id === id);
     pushNote({ key: "course:" + id, kind: "course", title: "Classroom unlocked", body: (c?.title || "Course") + " is now in My Learning.", href: "/course?id=" + encodeURIComponent(id) });
   }
@@ -7159,13 +7214,23 @@ async function startCourseCheckout(id) {
       theme: { color: "#4F46E5" },
       handler: async function (response) {
         try {
+          const share = typeof creatorShareFor === "function" ? creatorShareFor(course) : null;
+          const creatorEmail = share?.creatorEmail || (typeof ownerEmailOf === "function" ? ownerEmailOf(course) : "") || "";
           const verifyRes = await fetch(payApi("/api/verify-payment"), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               razorpay_order_id: response.razorpay_order_id,
               razorpay_payment_id: response.razorpay_payment_id,
-              razorpay_signature: response.razorpay_signature
+              razorpay_signature: response.razorpay_signature,
+              courseId: id,
+              title: course.title,
+              email: u?.email || "",
+              name: u?.name || "",
+              amount: Number(course.price || 0),
+              creatorEmail,
+              referralCode: u?.referredBy || "",
+              source: creatorEmail ? "course_owner" : "razorpay"
             })
           });
           const verify = await verifyRes.json().catch(() => ({}));
@@ -7174,7 +7239,16 @@ async function startCourseCheckout(id) {
             toast(verify.error || "Payment could not be verified");
             return;
           }
-          unlockCourse(id);
+          unlockCourse(id, {
+            paidSale: {
+              orderId: response.razorpay_order_id,
+              paymentId: response.razorpay_payment_id,
+              amount: Number(course.price || 0),
+              creatorEmail,
+              referralCode: u?.referredBy || "",
+              recorded: !!verify.recorded
+            }
+          });
         } catch {
           restoreBuyBtns();
           toast("Payment verification failed");
@@ -10964,3 +11038,4 @@ else setTimeout(startPublicBoot, 0);
 /* cache-bust desk247: My Courses cross-device hydrate via commerce my_enrolls */
 /* cache-bust desk248: live learner counts from PAID commerce on course cards */
 /* cache-bust desk249: Control saves auto-flush to public KV (courses/videos/webinars/staff/commerce) */
+/* cache-bust desk250: atomic purchase write path (verify-payment + commerce:v1) & always-live Control + CRM sync */
