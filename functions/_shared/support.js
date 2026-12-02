@@ -93,17 +93,25 @@ export function validateWhatsapp(raw) {
     return { ok: false, error: "WhatsApp number is required." };
   }
   if (!/^\+?[\d\s\-()]+$/.test(trimmed)) {
-    return { ok: false, error: "Enter a valid WhatsApp number (digits only, optional +country code)." };
+    return { ok: false, error: "Enter a valid WhatsApp number (digits only, with country code)." };
   }
   const compact = trimmed.replace(/[\s\-()]/g, "");
-  if (!/^\+?\d{10,15}$/.test(compact)) {
-    return { ok: false, error: "Enter a valid WhatsApp number (10–15 digits, optional +country code)." };
+  const digits = compact.replace(/^\+/, "");
+  if (compact.startsWith("+")) {
+    // E.164 from the country-code selector: +<country code><6-14 digit number>, max 15 digits total.
+    if (!/^[1-9]\d{6,14}$/.test(digits)) {
+      return { ok: false, error: "Enter a valid WhatsApp number (country code plus 6-14 digits)." };
+    }
+    if (digits.startsWith("91") && digits.length !== 12) {
+      return { ok: false, error: "Enter a valid Indian WhatsApp number (10 digits after +91)." };
+    }
+    return { ok: true, normalized: "+" + digits, digits };
   }
-  return {
-    ok: true,
-    normalized: compact,
-    digits: compact.replace(/^\+/, "")
-  };
+  // Previously stored / legacy values without a leading +.
+  if (!/^\d{10,15}$/.test(compact)) {
+    return { ok: false, error: "Enter a valid WhatsApp number (digits only, with country code)." };
+  }
+  return { ok: true, normalized: compact, digits };
 }
 
 export function isTrustedOriginValue(origin) {

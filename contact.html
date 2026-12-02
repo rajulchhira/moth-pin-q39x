@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 
   <link rel="stylesheet" href="/css/fonts.css?v=hang1">
-  <link rel="stylesheet" href="/css/style.css?v=desk251">
+  <link rel="stylesheet" href="/css/style.css?v=desk252">
 </head>
 <body>
   <div id="bgBoot" aria-busy="true" aria-label="Loading Bizgarh"></div>
@@ -46,8 +46,20 @@
             </div>
             <div class="field">
               <label for="contactWhatsapp">WhatsApp number</label>
-              <input id="contactWhatsapp" name="whatsapp" type="tel" inputmode="tel" autocomplete="tel" placeholder="+91 98765 43210" required>
-              <small class="field-hint">10–15 digits, optional +country code (e.g. +91 98765 43210)</small>
+              <div class="wa-input" id="contactWaRow">
+                <div class="wa-cc" id="contactCc">
+                  <button type="button" class="wa-cc-btn" id="contactCcBtn" aria-haspopup="listbox" aria-expanded="false" aria-controls="contactCcPanel" aria-label="Country code">
+                    <span class="wa-cc-flag" aria-hidden="true">🇮🇳</span>
+                    <span class="wa-cc-dial">+91</span>
+                    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                  <div class="wa-cc-panel" id="contactCcPanel" hidden>
+                    <input type="search" class="wa-cc-search" id="contactCcSearch" placeholder="Search country or code" autocomplete="off" aria-label="Search country or dial code">
+                    <ul class="wa-cc-list" id="contactCcList" role="listbox" aria-label="Country codes"></ul>
+                  </div>
+                </div>
+                <input id="contactWhatsapp" name="whatsapp" type="tel" inputmode="numeric" autocomplete="tel-national" aria-label="WhatsApp number" required>
+              </div>
             </div>
             <div class="field contact-message-field">
               <label for="contactMessage">Message</label>
@@ -73,8 +85,9 @@
     </section>
   </main>
   <div id="site-footer"></div>
-  <script src="/js/help-faqs.js?v=desk251" defer></script>
-  <script src="/js/app.js?v=desk251" defer></script>
+  <script src="/js/country-codes.js?v=desk252" defer></script>
+  <script src="/js/help-faqs.js?v=desk252" defer></script>
+  <script src="/js/app.js?v=desk252" defer></script>
   <script src="/js/lms.js" defer></script>
 </body>
 </html>
