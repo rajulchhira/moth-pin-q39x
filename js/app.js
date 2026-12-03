@@ -3408,18 +3408,162 @@ function webinarBannerHTML(w, i) {
 /** Legacy marketing stub — live catalog comes from KV / local authored rows. */
 const WEBINARS = [];
 
+function safeStorageGet(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function safeStorageRemove(key) {
+  try { localStorage.removeItem(key); } catch { /* ignore */ }
+}
+function safeSessionGet(key) {
+  try { return sessionStorage.getItem(key); } catch { return null; }
+}
+function safeSessionSet(key, val) {
+  try { sessionStorage.setItem(key, val); return true; } catch { return false; }
+}
+function safeSessionRemove(key) {
+  try { sessionStorage.removeItem(key); } catch { /* ignore */ }
+}
+function safeStorageSet(key, val) {
+  try {
+    localStorage.setItem(key, val);
+    return true;
+  } catch (err) {
+    if (isQuotaError(err)) {
+      const expendable = [
+        "tradeshalaCatalogRemote",
+        "tradeshalaInstructorsRemote",
+        "tradeshalaStaffRemote",
+        "tradeshalaWebinarsRemote",
+        "tradeshalaCommerceRemote",
+        "tradeshalaLearnerCountsRemote"
+      ];
+      expendable.forEach((k) => { if (k !== key) safeStorageRemove(k); });
+      try {
+        localStorage.setItem(key, val);
+        return true;
+      } catch { /* fall through */ }
+    }
+    return false;
+  }
+}
+
 function getUser() {
-  try { return JSON.parse(localStorage.getItem(USER_KEY) || "null"); } catch { return null; }
+  let raw = null;
+  let storageBlocked = false;
+  try {
+    raw = localStorage.getItem(USER_KEY);
+  } catch {
+    storageBlocked = true;
+  }
+  if (!raw && typeof sessionStorage !== "undefined") {
+    try { raw = sessionStorage.getItem(USER_KEY); } catch { /* ignore */ }
+  }
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed) {
+        globalThis.__bgMemUser = parsed;
+        return parsed;
+      }
+    } catch { /* ignore */ }
+  }
+  if (storageBlocked || globalThis.__bgMemUserFallback) {
+    return globalThis.__bgMemUser || null;
+  }
+  return null;
 }
 function setUser(user) {
   const prev = getUser();
   if (prev?.email && user?.email && normEmail(prev.email) !== normEmail(user.email)) {
+    globalThis.__bgMemEnrolled = null;
+    globalThis.__bgMemEnrolledFallback = false;
     try { localStorage.removeItem(ENROLL_KEY); } catch { /* ignore */ }
+    if (typeof sessionStorage !== "undefined") {
+      try { sessionStorage.removeItem(ENROLL_KEY); } catch { /* ignore */ }
+    }
   }
-  localStorage.setItem(USER_KEY, JSON.stringify(user));
+  globalThis.__bgMemUser = user || null;
+  const raw = JSON.stringify(user);
+  let saved = false;
+  try {
+    localStorage.setItem(USER_KEY, raw);
+    saved = true;
+  } catch (err) {
+    if (typeof isQuotaError === "function" && isQuotaError(err)) {
+      [
+        "tradeshalaCatalogRemote",
+        "tradeshalaInstructorsRemote",
+        "tradeshalaStaffRemote",
+        "tradeshalaWebinarsRemote",
+        "tradeshalaCommerceRemote",
+        "tradeshalaLearnerCountsRemote"
+      ].forEach((k) => { try { localStorage.removeItem(k); } catch { /* ignore */ } });
+      try {
+        localStorage.setItem(USER_KEY, raw);
+        saved = true;
+      } catch { /* fall through */ }
+    }
+  }
+  let sessionSaved = false;
+  if (typeof sessionStorage !== "undefined") {
+    try {
+      if (!saved) {
+        sessionStorage.setItem(USER_KEY, raw);
+        sessionSaved = true;
+      } else {
+        sessionStorage.removeItem(USER_KEY);
+      }
+    } catch { /* ignore */ }
+  }
+  globalThis.__bgMemUserFallback = !saved && !sessionSaved;
 }
-function enrolled() { try { return JSON.parse(localStorage.getItem(ENROLL_KEY) || "[]"); } catch { return []; } }
-function setEnrolled(ids) { localStorage.setItem(ENROLL_KEY, JSON.stringify(ids)); }
+function enrolled() {
+  let raw = null;
+  let storageBlocked = false;
+  try {
+    raw = localStorage.getItem(ENROLL_KEY);
+  } catch {
+    storageBlocked = true;
+  }
+  if (!raw && typeof sessionStorage !== "undefined") {
+    try { raw = sessionStorage.getItem(ENROLL_KEY); } catch { /* ignore */ }
+  }
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        globalThis.__bgMemEnrolled = parsed;
+        return parsed;
+      }
+    } catch { /* ignore */ }
+  }
+  if ((storageBlocked || globalThis.__bgMemEnrolledFallback) && Array.isArray(globalThis.__bgMemEnrolled)) {
+    return globalThis.__bgMemEnrolled.slice();
+  }
+  return JSON.parse("[]");
+}
+function setEnrolled(ids) {
+  const list = Array.isArray(ids) ? ids : [];
+  globalThis.__bgMemEnrolled = list.slice();
+  const raw = JSON.stringify(list);
+  let saved = false;
+  try {
+    localStorage.setItem(ENROLL_KEY, raw);
+    saved = true;
+  } catch { /* fall through */ }
+  let sessionSaved = false;
+  if (typeof sessionStorage !== "undefined") {
+    try {
+      if (!saved) {
+        sessionStorage.setItem(ENROLL_KEY, raw);
+        sessionSaved = true;
+      } else {
+        sessionStorage.removeItem(ENROLL_KEY);
+      }
+    } catch { /* ignore */ }
+  }
+  globalThis.__bgMemEnrolledFallback = !saved && !sessionSaved;
+}
 function isEnrolled(id) {
   const courseId = String(id || "");
   if (!courseId) return false;
@@ -3638,7 +3782,7 @@ function authIcon(kind) {
   return `<svg class="auth-sico" viewBox="0 0 24 24" aria-hidden="true"><path fill="#229ED9" d="M12 0C5.37 0 0 5.37 0 12s5.37 12 12 12 12-5.37 12-12S18.63 0 12 0zm5.5 8.2l-1.65 7.78c-.12.55-.45.68-.9.42l-2.5-1.84-1.2 1.16c-.14.14-.25.25-.51.25l.18-2.54 4.63-4.18c.2-.18-.05-.28-.31-.1l-5.73 3.6-2.47-.77c-.54-.17-.55-.54.11-.8l9.66-3.72c.45-.16.84.11.7.74z"/></svg>`;
 }
 function referralBits(code) {
-  const cookieRef = localStorage.getItem("tradeshalaPendingRef") || "";
+  const cookieRef = safeStorageGet("tradeshalaPendingRef") || "";
   const codeLooksLikeRef = code && (
     (typeof affiliates === "function" && affiliates().some((a) => a.code.toLowerCase() === code.toLowerCase())) ||
     staffList().some((s) => s.referralCode && s.referralCode.toLowerCase() === code.toLowerCase())
@@ -3708,25 +3852,25 @@ function runPendingAuthNext() {
 }
 
 function afterAuthArrive() {
-  const pending = sessionStorage.getItem("tradeshalaPendingBuy");
-    if (pending) {
+  const pending = safeSessionGet("tradeshalaPendingBuy");
+  if (pending) {
     pendingAuthNext = null;
     location.href = "/course?id=" + encodeURIComponent(pending);
     return;
   }
-  const pendingWeb = sessionStorage.getItem("tradeshalaPendingWebinar");
+  const pendingWeb = safeSessionGet("tradeshalaPendingWebinar");
   if (pendingWeb) {
     pendingAuthNext = null;
     location.href = "/webinar?id=" + encodeURIComponent(pendingWeb);
     return;
   }
-  const pendingMentor = sessionStorage.getItem("tradeshalaPendingMentor");
+  const pendingMentor = safeSessionGet("tradeshalaPendingMentor");
   if (pendingMentor) {
     pendingAuthNext = null;
     location.href = "/program?id=" + encodeURIComponent(pendingMentor);
     return;
   }
-  const pendingCall = sessionStorage.getItem("tradeshalaPendingMentorCall");
+  const pendingCall = safeSessionGet("tradeshalaPendingMentorCall");
   if (pendingCall) {
     pendingAuthNext = null;
     const here = new URLSearchParams(location.search).get("id");
@@ -3734,7 +3878,7 @@ function afterAuthArrive() {
     else location.href = "/program?id=" + encodeURIComponent(pendingCall);
     return;
   }
-  const pendingIns = sessionStorage.getItem("tradeshalaPendingInstructorCall");
+  const pendingIns = safeSessionGet("tradeshalaPendingInstructorCall");
   if (pendingIns) {
     pendingAuthNext = null;
     const here = instructorSlugFromLocation();
@@ -3743,12 +3887,12 @@ function afterAuthArrive() {
     else location.href = typeof instructorHref === "function" ? instructorHref(pendingIns) : "/instructor?id=" + encodeURIComponent(pendingIns);
     return;
   }
-  if (sessionStorage.getItem("tradeshalaPendingReview")) {
+  if (safeSessionGet("tradeshalaPendingReview")) {
     pendingAuthNext = null;
     consumePendingReview();
     return;
   }
-  if (sessionStorage.getItem("tradeshalaPendingCallForm")) {
+  if (safeSessionGet("tradeshalaPendingCallForm")) {
     pendingAuthNext = null;
     consumePendingCallForm();
     return;
@@ -3903,6 +4047,30 @@ function otpDigits() {
 function clearOtpInputs() {
   document.querySelectorAll("#otpInputs input").forEach((i) => { i.value = ""; });
 }
+function setAuthStatus(id, msg, isError) {
+  const el = typeof id === "string" ? document.getElementById(id) : id;
+  if (!el) return;
+  if (!msg) {
+    el.textContent = "";
+    el.className = "auth-status hidden";
+    return;
+  }
+  el.textContent = msg;
+  el.className = "auth-status " + (isError ? "is-error" : "is-info");
+}
+function clearAllAuthStatuses() {
+  ["loginStatus", "emailOtpLoginStatus", "signupStatus", "forgotStatus"].forEach((id) => setAuthStatus(id, "", false));
+}
+function submitFormSafe(form) {
+  if (!form) return;
+  if (typeof form.requestSubmit === "function") {
+    try {
+      form.requestSubmit();
+      return;
+    } catch { /* fall back below */ }
+  }
+  form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+}
 function setOtpStatus(msg, isError) {
   const el = document.getElementById("otpStatus");
   if (!el) return;
@@ -3943,8 +4111,11 @@ function startOtpResendTimer(seconds) {
 }
 async function requestEmailOtp(email, purpose, opts = {}) {
   const cleanEmail = String(email || "").trim().toLowerCase();
+  const statusEl = opts.statusEl || null;
   if (!isValidAuthEmail(cleanEmail)) {
-    toast("Please enter a valid email address.");
+    const errMsg = "Please enter a valid email address.";
+    if (statusEl) setAuthStatus(statusEl, errMsg, true);
+    toast(errMsg);
     return false;
   }
   if (__otpSending) return false;
@@ -3957,11 +4128,13 @@ async function requestEmailOtp(email, purpose, opts = {}) {
     triggerBtn.textContent = opts.isResend ? "Sending…" : "Sending code…";
   }
   if (opts.isResend) setOtpStatus("Sending a new 6-digit code…", false);
+  else if (statusEl) setAuthStatus(statusEl, "Sending verification code…", false);
 
   try {
-    try { sessionStorage.removeItem("tradeshalaEmailOtp"); } catch { /* ignore */ }
+    safeSessionRemove("tradeshalaEmailOtp");
     const res = await fetch("/api/auth/send-otp", {
       method: "POST",
+      credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         email: cleanEmail,
@@ -3974,12 +4147,14 @@ async function requestEmailOtp(email, purpose, opts = {}) {
       if (data.retryAfterSeconds && Number(data.retryAfterSeconds) > 0) {
         startOtpResendTimer(Number(data.retryAfterSeconds));
       }
-      const errMsg = data.error || "Could not send verification email. Please try again.";
+      const errMsg = data.error || "Could not send verification email right now. Please try again shortly or continue with Google.";
       if (opts.isResend) setOtpStatus(errMsg, true);
+      else if (statusEl) setAuthStatus(statusEl, errMsg, true);
       toast(errMsg);
       return false;
     }
 
+    if (statusEl) setAuthStatus(statusEl, "", false);
     const labelEl = document.getElementById("otpEmailLabel");
     if (labelEl) labelEl.textContent = cleanEmail;
     document.getElementById("otpStepCode")?.classList.remove("hidden");
@@ -3994,6 +4169,7 @@ async function requestEmailOtp(email, purpose, opts = {}) {
   } catch {
     const errMsg = "Could not reach verification server. Please check your connection and try again.";
     if (opts.isResend) setOtpStatus(errMsg, true);
+    else if (statusEl) setAuthStatus(statusEl, errMsg, true);
     toast(errMsg);
     return false;
   } finally {
@@ -4035,6 +4211,7 @@ async function verifyOtpCode() {
   try {
     const res = await fetch("/api/auth/verify-otp", {
       method: "POST",
+      credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email, code: typed, purpose })
     });
@@ -4162,7 +4339,10 @@ async function restoreOAuthSession() {
   if (getUser()) return;
   if (!/(?:^|;\s*)(bg_session|oauth_session)=/.test(document.cookie || "")) return;
   try {
-    const res = await fetch("/api/me", { credentials: "same-origin", signal: AbortSignal.timeout(800) });
+    const signal = (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function")
+      ? AbortSignal.timeout(800)
+      : undefined;
+    const res = await fetch("/api/me", { credentials: "same-origin", signal });
     if (!res.ok) return;
     const type = res.headers.get("content-type") || "";
     if (!type.includes("application/json")) return;
@@ -4325,11 +4505,11 @@ function creatorShareFor(course) {
 
 function pingCreatorDigest() {
   const key = "tradeshalaDigestPing";
-  const last = localStorage.getItem(key) || "";
+  const last = safeStorageGet(key) || "";
   const now = Date.now();
   if (last && now - Number(last) < 30 * 60 * 1000) return;
   fetch(mailEndpoint("/api/digest"), { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
-    .then(() => localStorage.setItem(key, String(now)))
+    .then(() => safeStorageSet(key, String(now)))
     .catch(() => {});
 }
 
@@ -4339,7 +4519,7 @@ function sendWelcomeMail(courseId) {
   if (!u?.email || !course) return;
   if (typeof isTestAccessEmail === "function" && isTestAccessEmail(u.email)) return;
   const key = "tradeshalaWelcome:" + String(u.email).toLowerCase() + ":" + courseId;
-  if (localStorage.getItem(key) === "1") return;
+  if (safeStorageGet(key) === "1") return;
   const share = creatorShareFor(course);
   const amount = Number(course.price || 0);
   fetch(mailEndpoint("/api/welcome"), {
@@ -6752,17 +6932,21 @@ function ownerEmailOf(course) {
   });
 })();
 
+let __toastTimer = null;
 function toast(text) {
   let el = document.getElementById("toast");
   if (!el) {
     el = document.createElement("div");
     el.id = "toast";
     el.className = "toast";
+    el.setAttribute("role", "status");
+    el.setAttribute("aria-live", "polite");
     document.body.appendChild(el);
   }
   el.textContent = text;
   el.classList.add("show");
-  setTimeout(() => el.classList.remove("show"), 2200);
+  clearTimeout(__toastTimer);
+  __toastTimer = setTimeout(() => el.classList.remove("show"), 3800);
 }
 
 function savePct(c) {
@@ -6991,13 +7175,14 @@ function authOverlaysHTML() {
       <h3>Welcome back</h3>
       <p class="muted">Login to continue your lessons.</p>
       ${authSocialHTML()}
-      <div class="field"><label>Email</label><input name="email" type="email" required placeholder="you@example.com"></div>
-      <div class="field"><label>Password</label><input name="password" type="password" required minlength="4"></div>
+      <div class="field"><label>Email</label><input name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false" required placeholder="you@example.com"></div>
+      <div class="field"><label>Password</label><input name="password" type="password" autocomplete="current-password" required minlength="4"></div>
       <div class="auth-forgot-row">
         <button type="button" data-open="emailOtpLoginModal">Login with Email OTP</button>
         <button type="button" data-open="forgotModal">Forgot password?</button>
       </div>
-      <button class="btn btn-primary btn-block btn-shine">Login</button>
+      <p class="auth-status hidden" id="loginStatus" role="alert" aria-live="polite"></p>
+      <button class="btn btn-primary btn-block btn-shine" type="submit">Login</button>
       <div class="switch">New here? <button type="button" data-open="signupModal">Create account</button></div>
     </form>
   </div>
@@ -7007,7 +7192,8 @@ function authOverlaysHTML() {
       <h3>Login with Email OTP</h3>
       <p class="muted">We will email a 6-digit verification code to your inbox.</p>
       ${authSocialHTML()}
-      <div class="field"><label>Email</label><input name="email" type="email" required placeholder="you@example.com"></div>
+      <div class="field"><label>Email</label><input name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false" required placeholder="you@example.com"></div>
+      <p class="auth-status hidden" id="emailOtpLoginStatus" role="alert" aria-live="polite"></p>
       <button class="btn btn-primary btn-block btn-shine" type="submit">Send verification code</button>
       <div class="switch"><button type="button" data-open="loginModal">Back to password login</button></div>
     </form>
@@ -7018,11 +7204,12 @@ function authOverlaysHTML() {
       <h3>Join Bizgarh</h3>
       <p class="muted">Create an account to enroll and track progress.</p>
       ${authSocialHTML()}
-      <div class="field"><label>Name</label><input name="name" required></div>
-      <div class="field"><label>Email</label><input name="email" type="email" required placeholder="you@example.com"></div>
-      <div class="field"><label>Password</label><input name="password" type="password" required minlength="4"></div>
-      <div class="field" id="inviteFieldWrap"><label>Invite / affiliate code</label><input name="code" placeholder="Optional unless invite-only"></div>
+      <div class="field"><label>Name</label><input name="name" autocomplete="name" required></div>
+      <div class="field"><label>Email</label><input name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false" required placeholder="you@example.com"></div>
+      <div class="field"><label>Password</label><input name="password" type="password" autocomplete="new-password" required minlength="4"></div>
+      <div class="field" id="inviteFieldWrap"><label>Invite / affiliate code</label><input name="code" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Optional unless invite-only"></div>
       <p class="muted" id="signupNote"></p>
+      <p class="auth-status hidden" id="signupStatus" role="alert" aria-live="polite"></p>
       <button class="btn btn-primary btn-block btn-shine" type="submit">Send verification code</button>
       <div class="switch">Already have an account? <button type="button" data-open="loginModal">Login</button></div>
     </form>
@@ -7032,7 +7219,8 @@ function authOverlaysHTML() {
       <button type="button" class="close-x" data-close>×</button>
       <h3>Forgot password</h3>
       <p class="muted">We will send a 6-digit verification code to your email.</p>
-      <div class="field"><label>Email</label><input name="email" type="email" required placeholder="you@example.com"></div>
+      <div class="field"><label>Email</label><input name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false" required placeholder="you@example.com"></div>
+      <p class="auth-status hidden" id="forgotStatus" role="alert" aria-live="polite"></p>
       <button class="btn btn-primary btn-block" type="submit">Send verification code</button>
       <div class="switch"><button type="button" data-open="loginModal">Back to login</button></div>
     </form>
@@ -7045,12 +7233,12 @@ function authOverlaysHTML() {
         <p class="muted">We sent a 6-digit code to <strong id="otpEmailLabel"></strong></p>
         <p class="otp-hint">Check your inbox (and spam folder if needed). This code expires in 10 minutes.</p>
         <div class="otp-row" id="otpInputs">
-          <input maxlength="1" inputmode="numeric" autocomplete="one-time-code" aria-label="Digit 1">
-          <input maxlength="1" inputmode="numeric" aria-label="Digit 2">
-          <input maxlength="1" inputmode="numeric" aria-label="Digit 3">
-          <input maxlength="1" inputmode="numeric" aria-label="Digit 4">
-          <input maxlength="1" inputmode="numeric" aria-label="Digit 5">
-          <input maxlength="1" inputmode="numeric" aria-label="Digit 6">
+          <input type="text" maxlength="6" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" aria-label="Digit 1">
+          <input type="text" maxlength="6" inputmode="numeric" pattern="[0-9]*" autocomplete="off" aria-label="Digit 2">
+          <input type="text" maxlength="6" inputmode="numeric" pattern="[0-9]*" autocomplete="off" aria-label="Digit 3">
+          <input type="text" maxlength="6" inputmode="numeric" pattern="[0-9]*" autocomplete="off" aria-label="Digit 4">
+          <input type="text" maxlength="6" inputmode="numeric" pattern="[0-9]*" autocomplete="off" aria-label="Digit 5">
+          <input type="text" maxlength="6" inputmode="numeric" pattern="[0-9]*" autocomplete="off" aria-label="Digit 6">
         </div>
         <p class="otp-status hidden" id="otpStatus" role="status" aria-live="polite"></p>
         <button class="btn btn-primary btn-block" id="otpSubmitBtn" type="submit">Verify &amp; continue</button>
@@ -7060,7 +7248,7 @@ function authOverlaysHTML() {
       </div>
       <div id="otpStepReset" class="hidden">
         <h3>Set a new password</h3>
-        <div class="field"><label>New password</label><input name="password" type="password" minlength="4"></div>
+        <div class="field"><label>New password</label><input name="password" type="password" autocomplete="new-password" minlength="4"></div>
         <button class="btn btn-primary btn-block" type="button" id="otpSavePass">Update password</button>
       </div>
     </form>
@@ -7071,10 +7259,10 @@ function authOverlaysHTML() {
       <h3 id="socialTitle">Continue</h3>
       <p class="muted" id="socialEmailHint"></p>
       <input type="hidden" name="provider">
-      <div class="field"><label>Name</label><input name="name" required></div>
-      <div class="field" id="socialEmailWrap"><label>Email</label><input name="email" type="email" placeholder="you@gmail.com"></div>
-      <div class="field hidden" id="socialUserWrap"><label>Telegram username</label><input name="username" placeholder="@yourid"></div>
-      <button class="btn btn-primary btn-block">Continue</button>
+      <div class="field"><label>Name</label><input name="name" autocomplete="name" required></div>
+      <div class="field" id="socialEmailWrap"><label>Email</label><input name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="you@gmail.com"></div>
+      <div class="field hidden" id="socialUserWrap"><label>Telegram username</label><input name="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="@yourid"></div>
+      <button class="btn btn-primary btn-block" type="submit">Continue</button>
     </form>
   </div>`;
 }
@@ -7179,15 +7367,48 @@ function bindChrome() {
     });
     window.addEventListener("resize", () => {
       if (window.innerWidth > 980) setMobileNav(false);
+      syncAuthViewport();
+    });
+    window.addEventListener("pageshow", () => {
+      try { window.BizgarhLoader?.hide?.(); } catch { /* ignore */ }
+      try { window.BizgarhLoader?.done?.(); } catch { /* ignore */ }
+    });
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", syncAuthViewport);
+      window.visualViewport.addEventListener("scroll", syncAuthViewport);
+    }
+    document.addEventListener("focusin", (e) => {
+      if (!document.body.classList.contains("modal-open")) return;
+      const target = e.target;
+      if (!(target instanceof HTMLElement) || !target.closest(".overlay.open .modal")) return;
+      setTimeout(() => {
+        syncAuthViewport();
+        try { target.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch { /* ignore */ }
+      }, 220);
     });
     document.body.addEventListener("click", (e) => {
     const opener = e.target.closest("[data-open]");
-    if (opener) openModal(opener.dataset.open);
-    if (e.target.closest("[data-close]")) dismissAuthModals();
+    if (opener) {
+      e.preventDefault();
+      const targetId = opener.dataset.open;
+      const typedEmail = (opener.closest("form")?.querySelector("input[name=email]")?.value || "").trim();
+      openModal(targetId);
+      if (typedEmail) {
+        const destEmail = document.querySelector(`#${targetId} input[name=email]`);
+        if (destEmail && !destEmail.value.trim()) destEmail.value = typedEmail;
+      }
+      return;
+    }
+    if (e.target.closest("[data-close]")) {
+      e.preventDefault();
+      dismissAuthModals();
+      return;
+    }
     const social = e.target.closest("[data-social]");
     if (social) {
       e.preventDefault();
       startSocial(social.dataset.social);
+      return;
     }
     if (e.target.closest(".js-open-admin")) {
       e.preventDefault();
@@ -7228,8 +7449,14 @@ function bindChrome() {
       closeDeskMenus(null);
     }
     if (e.target.closest(".js-logout")) {
-      localStorage.removeItem(USER_KEY);
-      localStorage.removeItem(ENROLL_KEY);
+      globalThis.__bgMemUser = null;
+      globalThis.__bgMemUserFallback = false;
+      globalThis.__bgMemEnrolled = null;
+      globalThis.__bgMemEnrolledFallback = false;
+      safeStorageRemove(USER_KEY);
+      safeStorageRemove(ENROLL_KEY);
+      safeSessionRemove(USER_KEY);
+      safeSessionRemove(ENROLL_KEY);
       fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }).catch(() => {});
       toast("Logged out");
       location.href = "/";
@@ -7274,25 +7501,45 @@ function bindChrome() {
     document.getElementById("searchResults").innerHTML = rows.join("") || "<span class=\"muted\">No matches</span>";
   });
 
+  bindChromeOnce(document.getElementById("loginForm"), "input", () => setAuthStatus("loginStatus", "", false));
   bindChromeOnce(document.getElementById("loginForm"), "submit", (e) => {
     e.preventDefault();
     const email = e.target.email.value.trim().toLowerCase();
     const password = e.target.password.value;
-    const found = readList(USERS_KEY).find((u) => u.email.toLowerCase() === email && u.password && u.password === password);
+    if (!isValidAuthEmail(email)) {
+      const msg = "Please enter a valid email address.";
+      setAuthStatus("loginStatus", msg, true);
+      toast(msg);
+      return;
+    }
+    const users = readList(USERS_KEY);
+    const emailRow = users.find((u) => String(u.email || "").toLowerCase() === email);
+    const found = users.find((u) => String(u.email || "").toLowerCase() === email && u.password && u.password === password);
     const saved = getUser();
-    const match = found || (saved && saved.email.toLowerCase() === email && saved.password === password ? saved : null);
+    const match = found || (saved && String(saved.email || "").toLowerCase() === email && saved.password === password ? saved : null);
     if (!match) {
-      toast("Wrong email or password");
+      const msg = emailRow
+        ? (emailRow.password
+          ? "Incorrect password. Try again, or use Login with Email OTP below."
+          : "This account does not have a password set on this device. Use Login with Email OTP or Google.")
+        : "No password login saved on this device for this email. Use Login with Email OTP or Continue with Google.";
+      setAuthStatus("loginStatus", msg, true);
+      toast(msg);
       return;
     }
     if (match.status === "pending") {
-      toast("This account is waiting for admin approval");
+      const msg = "This account is waiting for admin approval.";
+      setAuthStatus("loginStatus", msg, true);
+      toast(msg);
       return;
     }
-    if (match.status === "blocked") {
-      toast("This account is blocked");
+    if (match.status === "blocked" || match.status === "suspended") {
+      const msg = "This account is blocked.";
+      setAuthStatus("loginStatus", msg, true);
+      toast(msg);
       return;
     }
+    setAuthStatus("loginStatus", "", false);
     setUser({
       name: match.name,
       email: match.email,
@@ -7309,56 +7556,78 @@ function bindChrome() {
     toast("Logged in");
     afterAuthArrive();
   });
+  bindChromeOnce(document.getElementById("emailOtpLoginForm"), "input", () => setAuthStatus("emailOtpLoginStatus", "", false));
   bindChromeOnce(document.getElementById("emailOtpLoginForm"), "submit", async (e) => {
     e.preventDefault();
     const email = e.target.email.value.trim().toLowerCase();
     if (!isValidAuthEmail(email)) {
-      toast("Please enter a valid email address.");
+      const msg = "Please enter a valid email address.";
+      setAuthStatus("emailOtpLoginStatus", msg, true);
+      toast(msg);
       return;
     }
     const existing = findStudent(email);
     if (existing?.status === "pending") {
-      toast("This account is waiting for admin approval");
+      const msg = "This account is waiting for admin approval.";
+      setAuthStatus("emailOtpLoginStatus", msg, true);
+      toast(msg);
       return;
     }
     if (existing?.status === "blocked" || existing?.status === "suspended") {
-      toast("This account is blocked");
+      const msg = "This account is blocked.";
+      setAuthStatus("emailOtpLoginStatus", msg, true);
+      toast(msg);
       return;
     }
     const submitBtn = e.target.querySelector("button[type=submit]");
     AuthPending = { kind: "login", email };
-    const sent = await requestEmailOtp(email, "login", { name: existing?.name || "", triggerBtn: submitBtn });
+    const sent = await requestEmailOtp(email, "login", {
+      name: existing?.name || "",
+      triggerBtn: submitBtn,
+      statusEl: "emailOtpLoginStatus"
+    });
     if (!sent) AuthPending = null;
   });
 
+  bindChromeOnce(document.getElementById("signupForm"), "input", () => setAuthStatus("signupStatus", "", false));
   bindChromeOnce(document.getElementById("signupForm"), "submit", async (e) => {
     e.preventDefault();
     const st = typeof platformSettings === "function" ? platformSettings() : { publicSignup: true };
     const code = (e.target.code?.value || "").trim();
     if (!st.publicSignup && !st.inviteOnly) {
-      toast("Public registration is closed. Ask an admin for an invite.");
+      const msg = "Public registration is closed. Ask an admin for an invite.";
+      setAuthStatus("signupStatus", msg, true);
+      toast(msg);
       return;
     }
     let invite = null;
     if (st.inviteOnly || (!st.publicSignup)) {
       invite = typeof invites === "function" ? invites().find((i) => i.code.toLowerCase() === code.toLowerCase() && !i.used) : null;
       if (!invite) {
-        toast("A valid invite code is required");
+        const msg = "A valid invite code is required.";
+        setAuthStatus("signupStatus", msg, true);
+        toast(msg);
         return;
       }
       if (invite.email && invite.email !== e.target.email.value.trim().toLowerCase()) {
-        toast("This invite is locked to another email");
+        const msg = "This invite is locked to another email.";
+        setAuthStatus("signupStatus", msg, true);
+        toast(msg);
         return;
       }
     }
     const email = e.target.email.value.trim().toLowerCase();
     if (!isValidAuthEmail(email)) {
-      toast("Please enter a valid email address.");
+      const msg = "Please enter a valid email address.";
+      setAuthStatus("signupStatus", msg, true);
+      toast(msg);
       return;
     }
     if (findStudent(email)) {
       toast("This email already has an account. Login instead.");
       openModal("loginModal");
+      const loginEmail = document.querySelector("#loginForm input[name=email]");
+      if (loginEmail) loginEmail.value = email;
       return;
     }
     const name = e.target.name.value.trim();
@@ -7382,19 +7651,27 @@ function bindChrome() {
       }
     };
     const submitBtn = e.target.querySelector("button[type=submit]");
-    const sent = await requestEmailOtp(email, "signup", { name, triggerBtn: submitBtn });
+    const sent = await requestEmailOtp(email, "signup", { name, triggerBtn: submitBtn, statusEl: "signupStatus" });
     if (!sent) AuthPending = null;
   });
 
+  bindChromeOnce(document.getElementById("forgotForm"), "input", () => setAuthStatus("forgotStatus", "", false));
   bindChromeOnce(document.getElementById("forgotForm"), "submit", async (e) => {
     e.preventDefault();
     const email = e.target.email.value.trim().toLowerCase();
     if (!isValidAuthEmail(email)) {
-      toast("Please enter a valid email address.");
+      const msg = "Please enter a valid email address.";
+      setAuthStatus("forgotStatus", msg, true);
+      toast(msg);
       return;
     }
     const user = findStudent(email);
-    if (!user) { toast("No account found for this email"); return; }
+    if (!user) {
+      const msg = "No password account found on this device. Try Login with Email OTP instead.";
+      setAuthStatus("forgotStatus", msg, true);
+      toast(msg);
+      return;
+    }
     if (!user.password) {
       toast("This account uses Google / Facebook / Telegram. Continue with that instead.");
       openModal("loginModal");
@@ -7402,7 +7679,7 @@ function bindChrome() {
     }
     AuthPending = { kind: "reset", email };
     const submitBtn = e.target.querySelector("button[type=submit]");
-    const sent = await requestEmailOtp(email, "reset", { name: user.name || "", triggerBtn: submitBtn });
+    const sent = await requestEmailOtp(email, "reset", { name: user.name || "", triggerBtn: submitBtn, statusEl: "forgotStatus" });
     if (!sent) AuthPending = null;
   });
 
@@ -7474,12 +7751,33 @@ function bindChrome() {
   });
 
   const otpBox = document.getElementById("otpInputs");
+  const fillOtpFromIndex = (startIdx, digits) => {
+    const inputs = [...otpBox.querySelectorAll("input")];
+    if (!inputs.length) return;
+    const base = digits.length >= inputs.length ? 0 : Math.max(0, startIdx);
+    digits.slice(0, inputs.length - base).split("").forEach((ch, offset) => {
+      inputs[base + offset].value = ch;
+    });
+    const nextIdx = Math.min(inputs.length - 1, base + digits.length);
+    if (otpDigits().length === inputs.length) {
+      submitFormSafe(document.getElementById("otpForm"));
+    } else if (inputs[nextIdx]) {
+      inputs[nextIdx].focus();
+    }
+  };
   bindChromeOnce(otpBox, "input", (e) => {
     const input = e.target;
     if (!(input instanceof HTMLInputElement)) return;
-    input.value = input.value.replace(/\D/g, "").slice(0, 1);
+    const inputs = [...otpBox.querySelectorAll("input")];
+    const idx = inputs.indexOf(input);
+    const digits = input.value.replace(/\D/g, "");
+    if (digits.length > 1) {
+      fillOtpFromIndex(idx, digits.slice(0, inputs.length));
+      return;
+    }
+    input.value = digits.slice(0, 1);
     if (input.value && input.nextElementSibling) input.nextElementSibling.focus();
-    if (otpDigits().length === 6) document.getElementById("otpForm")?.requestSubmit();
+    if (otpDigits().length === inputs.length) submitFormSafe(document.getElementById("otpForm"));
   });
   bindChromeOnce(otpBox, "keydown", (e) => {
     const input = e.target;
@@ -7491,8 +7789,7 @@ function bindChrome() {
     const text = (e.clipboardData?.getData("text") || "").replace(/\D/g, "").slice(0, 6);
     if (!text) return;
     e.preventDefault();
-    [...otpBox.querySelectorAll("input")].forEach((el, i) => { el.value = text[i] || ""; });
-    if (text.length === 6) document.getElementById("otpForm")?.requestSubmit();
+    fillOtpFromIndex(0, text);
   });
 
   bindChromeOnce(document.getElementById("socialForm"), "submit", (e) => {
@@ -7509,26 +7806,43 @@ function bindChrome() {
   bindChromeOnce(document.getElementById("toTop"), "click", () => window.scrollTo({ top: 0, behavior: "smooth" }));
 }
 
+function syncAuthViewport() {
+  const root = document.documentElement;
+  if (!document.body.classList.contains("modal-open")) {
+    root.style.removeProperty("--vv-height");
+    root.style.removeProperty("--vv-top");
+    return;
+  }
+  const vv = window.visualViewport;
+  const h = Math.round(vv?.height || window.innerHeight || 0);
+  const top = Math.max(0, Math.round(vv?.offsetTop || 0));
+  if (h > 0) root.style.setProperty("--vv-height", h + "px");
+  root.style.setProperty("--vv-top", top + "px");
+}
+
 function openModal(id) {
   closeModals();
   setMobileNav(false);
+  clearAllAuthStatuses();
   document.getElementById(id)?.classList.add("open");
   document.body.classList.add("modal-open");
+  syncAuthViewport();
 }
 function clearPendingEnroll() {
-  sessionStorage.removeItem("tradeshalaPendingBuy");
-  sessionStorage.removeItem("tradeshalaPendingWebinar");
-  sessionStorage.removeItem("tradeshalaPendingMentor");
-  sessionStorage.removeItem("tradeshalaPendingMentorCall");
-  sessionStorage.removeItem("tradeshalaPendingInstructorCall");
-  sessionStorage.removeItem("tradeshalaPendingReview");
-  sessionStorage.removeItem("tradeshalaPendingCallForm");
-  try { sessionStorage.removeItem(OAUTH_NEXT_KEY); } catch { /* ignore */ }
+  safeSessionRemove("tradeshalaPendingBuy");
+  safeSessionRemove("tradeshalaPendingWebinar");
+  safeSessionRemove("tradeshalaPendingMentor");
+  safeSessionRemove("tradeshalaPendingMentorCall");
+  safeSessionRemove("tradeshalaPendingInstructorCall");
+  safeSessionRemove("tradeshalaPendingReview");
+  safeSessionRemove("tradeshalaPendingCallForm");
+  safeSessionRemove(OAUTH_NEXT_KEY);
 }
 function closeModals() {
   stopOtpResendTimer();
   document.querySelectorAll(".overlay").forEach((o) => o.classList.remove("open"));
   document.body.classList.remove("modal-open");
+  syncAuthViewport();
 }
 function dismissAuthModals() {
   closeModals();
@@ -7786,7 +8100,7 @@ function defaultNextCourseId(fromId) {
   const pool = catalog.filter((c) => c.id !== fromId && !own.has(c.id));
   if (!pool.length) return null;
   const related = pool.filter((c) => from && c.cat === from.cat && Number(c.price) >= Number(from.price || 0));
-  const pick = (related.length ? related : pool).toSorted((a, b) => Number(a.price) - Number(b.price))[0];
+  const pick = (related.length ? related : pool).slice().sort((a, b) => Number(a.price) - Number(b.price))[0];
   return pick ? { kind: "course", id: pick.id } : null;
 }
 
@@ -7804,7 +8118,7 @@ function nextOffer(kind, fromId) {
       : allMentorPrograms().find((p) => p.id === fromId)?.by;
     const pool = allCourses().filter((c) => !enrolled().includes(c.id));
     const same = pool.find((c) => c.instructor === host);
-    const fallback = same || pool.toSorted((a, b) => Number(a.price) - Number(b.price))[0];
+    const fallback = same || pool.slice().sort((a, b) => Number(a.price) - Number(b.price))[0];
     return fallback ? resolveNextTarget("course", fallback.id) : null;
   }
   return null;
@@ -7954,7 +8268,7 @@ function bindCourseNudge(root = document) {
 function dashboardPathNudgeHTML(user) {
   const mine = ownedCourses(user.email);
   if (!mine.length) return "";
-  const cheapest = mine.toSorted((a, b) => Number(a.c.price) - Number(b.c.price))[0];
+  const cheapest = mine.slice().sort((a, b) => Number(a.c.price) - Number(b.c.price))[0];
   const onlyStarter = mine.length === 1 || mine.every((x) => Number(x.c.price) <= 499);
   if (!onlyStarter && mine.length > 2) return "";
   return courseNudgeHTML(cheapest.c, "dash");
@@ -10983,7 +11297,7 @@ async function startPublicBoot() {
   stripHtmlUrl();
   const ref = new URLSearchParams(location.search).get("ref");
   if (ref) {
-    localStorage.setItem("tradeshalaPendingRef", ref);
+    safeStorageSet("tradeshalaPendingRef", ref);
     if (typeof AdminCore !== "undefined") AdminCore.trackRefClick(ref);
     else {
       try {
@@ -12027,4 +12341,4 @@ else setTimeout(startPublicBoot, 0);
 /* cache-bust desk256: all-course unlocked test access for saurabh.rajak.9@gmail.com with zero count/KV pollution */
 /* cache-bust desk257: server-side email OTP delivery & anti-spam hardening (no browser OTP display) */
 /* cache-bust desk258: fix mobile VdoCipher double-iframe race, clean single moving watermark, add 5-button classroom playback & lesson controls */
-/* cache-bust desk260: fix mobile account dropdown z-index/clipping over DRM video portal & replace duplicate controls with unified YouTube-style in-video overlay */
+/* cache-bust desk261: fix iOS Safari login & Email OTP modal stacking, virtual keyboard viewport, autofill, inline error feedback, bfcache loader cleanup & private storage safety */

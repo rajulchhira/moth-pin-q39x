@@ -129,17 +129,27 @@ export function isTrustedOriginValue(origin) {
 }
 
 export function isTrustedRequest(request) {
-  const origin = String(request.headers.get("Origin") || "");
-  if (origin && isTrustedOriginValue(origin)) return true;
-  const referer = String(request.headers.get("Referer") || "");
+  const rawOrigin = String(request.headers.get("Origin") || "").trim();
+  const origin = rawOrigin.toLowerCase() === "null" ? "" : rawOrigin;
+  const secFetchSite = String(request.headers.get("Sec-Fetch-Site") || "").trim().toLowerCase();
+  if (origin) {
+    if (isTrustedOriginValue(origin)) return true;
+    return false;
+  }
+  const referer = String(request.headers.get("Referer") || "").trim();
   if (referer) {
     try {
       if (isTrustedOriginValue(new URL(referer).origin)) return true;
     } catch { /* ignore */ }
   }
-  // Same-origin fetch without Origin header (some GETs / local dev).
+  if (secFetchSite === "cross-site") return false;
+  // Same-origin fetch without Origin header or with Origin: null (iOS Safari / WKWebView / local dev).
   try {
-    if (!origin && isTrustedOriginValue(new URL(request.url).origin)) return true;
+    if (isTrustedOriginValue(new URL(request.url).origin)) {
+      if (!rawOrigin || secFetchSite === "same-origin" || secFetchSite === "none" || !secFetchSite) {
+        return true;
+      }
+    }
   } catch { /* ignore */ }
   return false;
 }

@@ -94,6 +94,11 @@
     }, 420);
   }
 
+  window.addEventListener("pageshow", function () {
+    hideWait();
+    stripBoot();
+  });
+
   window.BizgarhLoader = {
     html: html,
     svg: svg,
