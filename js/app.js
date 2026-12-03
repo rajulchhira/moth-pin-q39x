@@ -3735,7 +3735,8 @@ function syncNotesFromAccount() {
 }
 function upsertUser(user) {
   const list = readList(USERS_KEY);
-  const i = list.findIndex((x) => x.email === user.email);
+  const norm = String(user?.email || "").trim().toLowerCase();
+  const i = list.findIndex((x) => String(x?.email || "").trim().toLowerCase() === norm);
   const prev = i >= 0 ? list[i] : {};
   const row = {
     name: user.name || prev.name,
@@ -4096,6 +4097,7 @@ async function syncLocalPasswordToServer(user, passwordOverride) {
     const res = await fetch("/api/auth/migrate-local", {
       method: "POST",
       credentials: "same-origin",
+      keepalive: true,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         email,
@@ -4112,18 +4114,33 @@ async function syncLocalPasswordToServer(user, passwordOverride) {
   return false;
 }
 function maybeMigrateLocalPasswordAccount() {
+  const seen = new Set();
+  const candidates = [];
   const u = getUser();
-  if (!u?.email) return;
-  const localRow = typeof findStudent === "function" ? findStudent(u.email) : null;
-  const pass = String(u.password || localRow?.password || "");
-  if (pass.length >= 4) {
-    syncLocalPasswordToServer(u, pass).catch(() => {});
-  }
+  if (u?.email) candidates.push(u);
+  try {
+    readList(USERS_KEY).forEach((row) => {
+      if (row && row.email) candidates.push(row);
+    });
+  } catch { /* ignore */ }
+  candidates.forEach((row) => {
+    const email = normEmail(row.email);
+    if (!isValidAuthEmail(email) || seen.has(email)) return;
+    seen.add(email);
+    if (row.demo || email.endsWith("@bizgarh.in")) return;
+    if (typeof isDemoMentorEmail === "function" && isDemoMentorEmail(email)) return;
+    if (typeof AdminCore !== "undefined" && typeof AdminCore.isDemoLearnerEmail === "function" && AdminCore.isDemoLearnerEmail(email)) return;
+    const localRow = typeof findStudent === "function" ? findStudent(email) : null;
+    const pass = String(row.password || localRow?.password || "");
+    if (pass.length >= 4) {
+      syncLocalPasswordToServer(row, pass).catch(() => {});
+    }
+  });
 }
 async function registerServerAuthAccount(user) {
   const email = normEmail(user?.email || "");
   const password = String(user?.password || "");
-  if (!isValidAuthEmail(email) || password.length < 4) return { ok: false };
+  if (!isValidAuthEmail(email) || password.length < 4) return { ok: false, status: 400, data: {} };
   try {
     const res = await fetch("/api/auth/register", {
       method: "POST",
@@ -4138,7 +4155,7 @@ async function registerServerAuthAccount(user) {
       })
     });
     const data = await res.json().catch(() => ({}));
-    if (res.status === 201 || res.status === 200 || res.status === 409) {
+    if (res.status === 201 || res.status === 200) {
       safeStorageSet("tradeshalaAuthSynced:" + email, "1");
       return { ok: true, status: res.status, data };
     }
@@ -7274,7 +7291,7 @@ function authOverlaysHTML() {
       <div class="field" id="inviteFieldWrap"><label>Invite / affiliate code</label><input name="code" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Optional unless invite-only"></div>
       <p class="muted" id="signupNote"></p>
       <p class="auth-status hidden" id="signupStatus" role="alert" aria-live="polite"></p>
-      <button class="btn btn-primary btn-block btn-shine" type="submit">Send verification code</button>
+      <button class="btn btn-primary btn-block btn-shine" type="submit">Create account</button>
       <div class="switch">Already have an account? <button type="button" data-open="loginModal">Login</button></div>
     </form>
   </div>
@@ -7641,11 +7658,9 @@ function bindChrome() {
       const match = found || (saved && String(saved.email || "").toLowerCase() === email && saved.password === password ? saved : null);
 
       if (!match) {
-        const msg = emailRow
-          ? (emailRow.password
-            ? "Incorrect password. Try again, or use Login with Email OTP below."
-            : "This account does not have a password set yet. Use Login with Email OTP or Continue with Google.")
-          : "No synced password found for this email yet. Open Bizgarh once on the device where you signed up, or use Login with Email OTP / Continue with Google.";
+        const msg = emailRow && emailRow.password
+          ? "Incorrect email or password."
+          : "No account found for this email. Please create an account.";
         setAuthStatus("loginStatus", msg, true);
         return;
       }
@@ -7658,8 +7673,13 @@ function bindChrome() {
         return;
       }
 
-      // Local-only legacy account matched: log in & silently sync password to server KV once.
-      syncLocalPasswordToServer(match, password).catch(() => {});
+      // Local-only legacy account matched: sync password to server KV BEFORE navigating away.
+      try {
+        await Promise.race([
+          syncLocalPasswordToServer(match, password),
+          new Promise((resolve) => setTimeout(resolve, 2500))
+        ]);
+      } catch { /* retry on next boot */ }
       completeStudentSession({
         ...match,
         password: match.password || password,
@@ -7702,8 +7722,9 @@ function bindChrome() {
   bindChromeOnce(document.getElementById("signupForm"), "input", () => setAuthStatus("signupStatus", "", false));
   bindChromeOnce(document.getElementById("signupForm"), "submit", async (e) => {
     e.preventDefault();
+    const form = e.target;
     const st = typeof platformSettings === "function" ? platformSettings() : { publicSignup: true };
-    const code = (e.target.code?.value || "").trim();
+    const code = (form.code?.value || "").trim();
     if (!st.publicSignup && !st.inviteOnly) {
       setAuthStatus("signupStatus", "Public registration is closed. Ask an admin for an invite.", true);
       return;
@@ -7715,46 +7736,83 @@ function bindChrome() {
         setAuthStatus("signupStatus", "A valid invite code is required.", true);
         return;
       }
-      if (invite.email && invite.email !== e.target.email.value.trim().toLowerCase()) {
+      if (invite.email && invite.email.toLowerCase() !== form.email.value.trim().toLowerCase()) {
         setAuthStatus("signupStatus", "This invite is locked to another email.", true);
         return;
       }
     }
-    const email = e.target.email.value.trim().toLowerCase();
+    const name = (form.name?.value || "").trim();
+    const email = (form.email?.value || "").trim().toLowerCase();
+    const password = form.password?.value || "";
+    if (!name) {
+      setAuthStatus("signupStatus", "Please enter your name.", true);
+      return;
+    }
     if (!isValidAuthEmail(email)) {
       setAuthStatus("signupStatus", "Please enter a valid email address.", true);
       return;
     }
-    if (findStudent(email)) {
-      openModal("loginModal");
-      const loginEmail = document.querySelector("#loginForm input[name=email]");
-      if (loginEmail) loginEmail.value = email;
-      setAuthStatus("loginStatus", "This email already has an account. Log in below.", false);
+    if (password.length < 4) {
+      setAuthStatus("signupStatus", "Password must be at least 4 characters.", true);
       return;
     }
-    const name = e.target.name.value.trim();
-    const pendingRef = pendingRefSafe(referralBits(code), email);
-    AuthPending = {
-      kind: "signup",
-      email,
-      invite,
-      user: {
-        name,
+
+    const submitBtn = form.querySelector("button[type=submit]");
+    const origLabel = submitBtn ? submitBtn.textContent : "";
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Creating account…";
+    }
+    setAuthStatus("signupStatus", "", false);
+
+    try {
+      const existingLocal = findStudent(email) || {};
+      const pendingRef = pendingRefSafe(referralBits(code), email);
+      const draftUser = {
+        ...existingLocal,
+        name: name || existingLocal.name || email.split("@")[0],
         email,
-        password: e.target.password.value,
-        referredBy: pendingRef,
-        referredAt: pendingRef ? new Date().toISOString() : "",
-        referralSource: pendingRef ? "signup" : "direct",
-        inviteCode: invite?.code || "",
-        invitedBy: invite?.createdBy || "",
-        providers: ["email"],
-        emailVerified: false,
-        status: st.requireApproval ? "pending" : "active"
+        password,
+        referredBy: existingLocal.referredBy || pendingRef,
+        referredAt: existingLocal.referredAt || (pendingRef ? new Date().toISOString() : ""),
+        referralSource: existingLocal.referralSource || (pendingRef ? "signup" : "direct"),
+        inviteCode: invite?.code || existingLocal.inviteCode || "",
+        invitedBy: invite?.createdBy || existingLocal.invitedBy || "",
+        providers: Array.from(new Set([...(existingLocal.providers || []), "email"])),
+        emailVerified: Boolean(existingLocal.emailVerified),
+        status: st.requireApproval ? "pending" : (existingLocal.status || "active"),
+        profile: { ...(existingLocal.profile || {}) }
+      };
+
+      const reg = await registerServerAuthAccount(draftUser);
+      if (reg.status === 409) {
+        openModal("loginModal");
+        const loginEmail = document.querySelector("#loginForm input[name=email]");
+        if (loginEmail) loginEmail.value = email;
+        setAuthStatus("loginStatus", "An account with this email already exists. Please log in.", false);
+        return;
       }
-    };
-    const submitBtn = e.target.querySelector("button[type=submit]");
-    const sent = await requestEmailOtp(email, "signup", { name, triggerBtn: submitBtn, statusEl: "signupStatus" });
-    if (!sent) AuthPending = null;
+      if (!reg.ok) {
+        setAuthStatus("signupStatus", reg.data?.error || "Could not create account. Please try again.", true);
+        return;
+      }
+
+      if (invite && typeof invites === "function") {
+        writeList(INVITE_KEY, invites().map((i) => i.code === invite.code ? { ...i, used: true } : i));
+      }
+      const createdUser = {
+        ...draftUser,
+        name: reg.data?.user?.name || draftUser.name,
+        email: reg.data?.user?.email || email,
+        status: reg.data?.user?.status || draftUser.status
+      };
+      completeStudentSession(createdUser, "Welcome to Bizgarh");
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = origLabel;
+      }
+    }
   });
 
   bindChromeOnce(document.getElementById("forgotForm"), "input", () => setAuthStatus("forgotStatus", "", false));
@@ -11479,6 +11537,9 @@ function purchaseDetailHTML(row) {
 
 async function startPublicBoot() {
   const adminPage = isAdminPage();
+  // Immediately sync any legacy local-only password accounts to server KV (non-blocking, keepalive)
+  // so Android/desktop accounts are available cross-device without waiting for catalog fetches.
+  try { maybeMigrateLocalPasswordAccount(); } catch { /* ignore */ }
   if (!adminPage) pingCreatorDigest();
   stripHtmlUrl();
   const ref = new URLSearchParams(location.search).get("ref");
@@ -11503,8 +11564,6 @@ async function startPublicBoot() {
   try { bindControlSyncFlush(); } catch { /* ignore */ }
   // Grant-all enrolls (bizgarh@gmail.com → every public + Control catalog course).
   try { if (typeof ensureCourseAccessGrants === "function") ensureCourseAccessGrants(); } catch { /* ignore */ }
-  // Silently sync existing browser-local password account to server KV once for cross-device login.
-  try { maybeMigrateLocalPasswordAccount(); } catch { /* ignore */ }
   // Cross-device My Courses: hydrate this login's enrolls from commerce KV.
   try { await hydrateMyEnrollsFromRemote(); } catch { /* local enrolls fallback */ }
   // Public learner counts from PAID sales / enrolls (course cards + buy box).
@@ -12530,3 +12589,4 @@ else setTimeout(startPublicBoot, 0);
 /* cache-bust desk257: server-side email OTP delivery & anti-spam hardening (no browser OTP display) */
 /* cache-bust desk258: fix mobile VdoCipher double-iframe race, clean single moving watermark, add 5-button classroom playback & lesson controls */
 /* cache-bust desk262: cross-device server-side PBKDF2 password auth in SALES KV, safe one-time local password migration, and remove duplicate overlapping toast in auth modals */
+/* cache-bust desk263: direct Create account without forced Email OTP, standard login error copy, and eager keepalive legacy local password migration */
