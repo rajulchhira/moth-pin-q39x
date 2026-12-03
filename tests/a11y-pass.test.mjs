@@ -33,7 +33,7 @@ test("design-skill audit CSS: readable grey, tap areas, footer headings in order
   assert.match(css, /\.footer h2,\n\.footer h4 \{/);
   assert.match(app, /<h2>Classroom<\/h2>/);
   const index = fs.readFileSync(path.join(REPO_ROOT, "index.html"), "utf8");
-  assert.match(index, /\/css\/style\.css\?v=desk280/);
+  assert.match(index, /\/css\/style\.css\?v=desk281/);
 });
 
 test("JS-rendered pages show the brand loader instead of their SEO fallback while app.js loads", () => {
@@ -45,7 +45,7 @@ test("JS-rendered pages show the brand loader instead of their SEO fallback whil
     const html = fs.readFileSync(path.join(REPO_ROOT, page), "utf8");
     assert.match(html, /data-seo-fallback/, page);
     assert.match(html, /class="bg-loader bg-loader--md bg-seo-loader"/, page);
-    assert.match(html, /\/js\/boot\.js\?v=desk273/, page);
+    assert.match(html, /\/js\/boot\.js\?v=desk281/, page);
   }
 });
 
@@ -108,4 +108,15 @@ test("phone login/sign-up sheet keeps its main button pinned and visible", () =>
   assert.match(block, /\.auth-modal \.btn-primary\.btn-block \{\n    position: sticky;/);
   assert.match(block, /\.auth-modal \.auth-sbtn \{\n    flex-direction: row;/);
   assert.match(block, /\.auth-modal \.switch \{ position: relative; z-index: 3;/);
+});
+
+test("every page waits behind one loader and appears all at once", () => {
+  const boot = fs.readFileSync(path.join(REPO_ROOT, "js/boot.js"), "utf8");
+  const css = fs.readFileSync(path.join(REPO_ROOT, "css/style.css"), "utf8");
+  assert.match(boot, /document\.documentElement\.classList\.add\("bg-loading"\);/);
+  assert.match(boot, /if \(document\.documentElement\.classList\.contains\("bg-loading"\)\) return;/);
+  assert.match(boot, /setTimeout\(reveal, MAX_WAIT\);/);
+  assert.ok(boot.includes(String.raw`var curtain = !/^\/live-room/.test(location.pathname);`));
+  assert.match(app, /\.finally\(\(\) => \{ try \{ window\.BizgarhLoader\?\.ready\?\.\(\); \} catch/);
+  assert.match(css, /html\.bg-loading body > :not\(#bgWait\) \{ opacity: 0 !important; \}/);
 });

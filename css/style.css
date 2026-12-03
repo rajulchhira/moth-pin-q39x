@@ -11146,3 +11146,13 @@ html.bg-js [data-seo-fallback] > .bg-seo-loader {
 @media (max-width: 640px) and (prefers-reduced-motion: reduce) {
   .auth-modal { animation: none; }
 }
+
+/* desk281: one loader until the whole page is ready (boot.js adds .bg-loading, reveal() removes it).
+   The page underneath stays invisible so nothing pops in piece by piece. */
+html.bg-loading { overflow: hidden; }
+html.bg-loading body > :not(#bgWait) { opacity: 0 !important; }
+#bgWait.is-boot {
+  background: #fff;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}

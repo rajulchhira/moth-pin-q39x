@@ -2363,6 +2363,11 @@ function courseLearnersDisplay(c) {
 /** Count the "Learners Enrolled" figure up from 0, once per course per page load. */
 const __countedUp = new Set();
 function animateLearnerCounts(root) {
+  // Count up only once the page loader is gone, so learners see it happen.
+  if (window.BizgarhLoader?.revealed && !window.BizgarhLoader.revealed()) {
+    window.addEventListener("bizgarh:revealed", () => animateLearnerCounts(root), { once: true });
+    return;
+  }
   const els = root ? root.querySelectorAll("[data-count-up]") : [];
   const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   els.forEach((el) => {
@@ -13078,8 +13083,15 @@ function startA11y() {
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startA11y);
 else setTimeout(startA11y, 0);
 
-if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startPublicBoot);
-else setTimeout(startPublicBoot, 0);
+// desk281: the page loader stays up until boot has rendered everything, then all of it appears at once.
+function startPublicBootThenReveal() {
+  Promise.resolve()
+    .then(startPublicBoot)
+    .catch((err) => { try { console.error(err); } catch { /* ignore */ } })
+    .finally(() => { try { window.BizgarhLoader?.ready?.(); } catch { /* ignore */ } });
+}
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startPublicBootThenReveal);
+else setTimeout(startPublicBootThenReveal, 0);
 /* cache-bust desk200: Creator CRM finance/learning/support + pic4 mesh + profile API connect */
 /* cache-bust desk201: Creator CRM full-bleed pastel mesh (no circle blobs) */
 /* cache-bust desk201: Creator CRM full-bleed pastel mesh (no circle blobs) */

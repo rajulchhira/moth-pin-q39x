@@ -87,6 +87,8 @@
   }
 
   function hideWait() {
+    // While the page is still booting only reveal() may take the loader down.
+    if (document.documentElement.classList.contains("bg-loading")) return;
     document.documentElement.classList.remove("bg-waiting");
     var el = document.getElementById(WAIT);
     if (!el) return;
@@ -96,7 +98,81 @@
     }, 420);
   }
 
-  window.addEventListener("pageshow", function () {
+  /* desk281: one loader until the whole page is ready, then everything appears together.
+     Waits for app.js to finish rendering (catalog, header, footer, page body), the web fonts
+     and the images in the first screen. Never longer than MAX_WAIT. */
+  var MAX_WAIT = 10000;
+  var MEDIA_WAIT = 4000;
+  var revealed = false;
+  var appReady = false;
+  var curtain = !/^\/live-room/.test(location.pathname);
+
+  function mountCurtain() {
+    if (revealed) return;
+    mountWait();
+    var el = document.getElementById(WAIT);
+    if (el) el.classList.add("is-boot");
+  }
+
+  function reveal() {
+    if (revealed) return;
+    revealed = true;
+    document.documentElement.classList.remove("bg-loading");
+    var el = document.getElementById(WAIT);
+    if (el) el.classList.remove("is-boot");
+    hideWait();
+    try { window.dispatchEvent(new Event("bizgarh:revealed")); } catch (e) { /* old browsers */ }
+  }
+
+  function firstScreenImages() {
+    var vh = window.innerHeight || 800;
+    var vw = window.innerWidth || 400;
+    return [].slice.call(document.images).filter(function (img) {
+      if (img.complete) return false;
+      var r = img.getBoundingClientRect();
+      if (!r.width && !r.height) return false;
+      return r.top < vh * 1.2 && r.bottom > -40 && r.left < vw * 1.05 && r.right > -10;
+    });
+  }
+
+  function whenMediaReady(cb) {
+    var finished = false;
+    function finish() { if (!finished) { finished = true; cb(); } }
+    var imgs = firstScreenImages();
+    var left = imgs.length + 1;
+    function one() { left -= 1; if (left <= 0) finish(); }
+    imgs.forEach(function (img) {
+      img.addEventListener("load", one, { once: true });
+      img.addEventListener("error", one, { once: true });
+    });
+    var fonts = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
+    fonts.then(one, one);
+    setTimeout(finish, MEDIA_WAIT);
+  }
+
+  function ready() {
+    if (appReady || revealed) return;
+    appReady = true;
+    // Let the last render lay out before measuring which images are on the first screen.
+    setTimeout(function () { whenMediaReady(reveal); }, 30);
+  }
+
+  if (curtain) {
+    document.documentElement.classList.add("bg-loading");
+    if (document.body) mountCurtain();
+    else {
+      try {
+        var mo = new MutationObserver(function () {
+          if (document.body) { mo.disconnect(); mountCurtain(); }
+        });
+        mo.observe(document.documentElement, { childList: true });
+      } catch (e) { document.addEventListener("DOMContentLoaded", mountCurtain); }
+    }
+    setTimeout(reveal, MAX_WAIT);
+  }
+
+  window.addEventListener("pageshow", function (e) {
+    if (e && e.persisted) reveal();
     hideWait();
     stripBoot();
   });
@@ -106,6 +182,8 @@
     svg: svg,
     done: stripBoot,
     show: mountWait,
-    hide: hideWait
+    hide: hideWait,
+    ready: curtain ? ready : function () {},
+    revealed: function () { return revealed || !curtain; }
   };
 })();
