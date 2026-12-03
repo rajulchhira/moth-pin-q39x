@@ -16,6 +16,8 @@
 
   var WAIT = "bgWait";
   document.documentElement.classList.remove("bg-booting");
+  // JS is running: pages swap their SEO fallback text for the brand loader until app.js renders.
+  document.documentElement.classList.add("bg-js");
 
   function svg() {
     var n = "bl" + Math.random().toString(36).slice(2, 8);

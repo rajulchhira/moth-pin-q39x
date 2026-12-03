@@ -10472,3 +10472,19 @@ html:not([data-theme="dark"]) .review-stars { color: #d97706; }
 .ip-crumb a,
 .cd-ov-meta a { display: inline-block; padding: 13px 4px; margin: -13px -4px; }
 html:not([data-theme="dark"]) .cd-stars span { color: #d97706; }
+
+/* desk273: while app.js loads, JS-rendered pages show the brand loader instead of their SEO fallback text.
+   If the page never renders (script blocked), the text comes back after 12 s. */
+.bg-seo-loader { display: none; }
+html.bg-js [data-seo-fallback] { position: relative; min-height: 60vh; }
+html.bg-js [data-seo-fallback] > :not(.bg-seo-loader) { visibility: hidden; animation: bgSeoReveal 0s linear 12s forwards; }
+html.bg-js [data-seo-fallback] > .bg-seo-loader {
+  display: grid;
+  position: absolute;
+  left: 50%;
+  top: 24vh;
+  margin-left: -28px;
+  animation: bgBreathe 1.7s ease-in-out infinite, bgSeoGone 0s linear 12s forwards;
+}
+@keyframes bgSeoReveal { to { visibility: visible; } }
+@keyframes bgSeoGone { to { visibility: hidden; } }

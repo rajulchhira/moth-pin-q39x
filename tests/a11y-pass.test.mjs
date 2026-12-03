@@ -33,5 +33,18 @@ test("design-skill audit CSS: readable grey, tap areas, footer headings in order
   assert.match(css, /\.footer h2,\n\.footer h4 \{/);
   assert.match(app, /<h2>Classroom<\/h2>/);
   const index = fs.readFileSync(path.join(REPO_ROOT, "index.html"), "utf8");
-  assert.match(index, /\/css\/style\.css\?v=desk272/);
+  assert.match(index, /\/css\/style\.css\?v=desk273/);
+});
+
+test("JS-rendered pages show the brand loader instead of their SEO fallback while app.js loads", () => {
+  const boot = fs.readFileSync(path.join(REPO_ROOT, "js/boot.js"), "utf8");
+  const css = fs.readFileSync(path.join(REPO_ROOT, "css/style.css"), "utf8");
+  assert.match(boot, /classList\.add\("bg-js"\)/);
+  assert.match(css, /html\.bg-js \[data-seo-fallback\] > :not\(\.bg-seo-loader\) \{ visibility: hidden; animation: bgSeoReveal 0s linear 12s forwards; \}/);
+  for (const page of ["course.html", "instructor.html", "program.html", "dashboard.html", "webinar.html", "mentorship.html", "live.html"]) {
+    const html = fs.readFileSync(path.join(REPO_ROOT, page), "utf8");
+    assert.match(html, /data-seo-fallback/, page);
+    assert.match(html, /class="bg-loader bg-loader--md bg-seo-loader"/, page);
+    assert.match(html, /\/js\/boot\.js\?v=desk273/, page);
+  }
 });

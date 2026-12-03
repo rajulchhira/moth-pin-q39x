@@ -347,7 +347,7 @@ test("course.html cache-busts drm.js and app.js to desk265 and drm.js has no con
   const courseHtml = fs.readFileSync(path.join(REPO_ROOT, "course.html"), "utf8");
   assert.match(courseHtml, /\/js\/drm\.js\?v=desk267/);
   assert.match(courseHtml, /\/js\/app\.js\?v=desk272/);
-  assert.match(courseHtml, /\/css\/style\.css\?v=desk272/);
+  assert.match(courseHtml, /\/css\/style\.css\?v=desk273/);
 
   const drmSrc = fs.readFileSync(path.join(REPO_ROOT, "js/drm.js"), "utf8");
   assert.doesNotMatch(drmSrc, /Open in browser \/ Open in Chrome/);

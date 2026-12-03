@@ -549,8 +549,8 @@ test("Frontend js/app.js & css/style.css remove all browser OTP generation/displ
 
   // Cache-bust updated to desk265
   assert.match(indexHtml, /\/js\/app\.js\?v=desk272/);
-  assert.match(indexHtml, /\/css\/style\.css\?v=desk272/);
-  assert.match(indexHtml, /\/js\/boot\.js\?v=desk265/);
+  assert.match(indexHtml, /\/css\/style\.css\?v=desk273/);
+  assert.match(indexHtml, /\/js\/boot\.js\?v=desk273/);
   assert.match(indexHtml, /\/js\/lms\.js\?v=desk270/);
 });
 
