@@ -62,6 +62,6 @@ test("lessons with an unknown section join the last section; hidden slots stay h
 test("course pages load the reconciling app.js build", () => {
   for (const page of ["course.html", "learning.html", "control.html"]) {
     const html = fs.readFileSync(path.join(REPO_ROOT, page), "utf8");
-    assert.match(html, /js\/app\.js\?v=desk277/, page);
+    assert.match(html, /js\/app\.js\?v=desk278/, page);
   }
 });

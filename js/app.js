@@ -3235,7 +3235,7 @@ function instructorHref(name) {
 }
 function instructorSlugFromLocation() {
   const qs = new URLSearchParams(location.search);
-  const q = qs.get("id") || qs.get("slug") || "";
+  const q = qs.get("id") || qs.get("slug") || qs.get("name") || "";
   if (q) return instructorSlug(q);
   const parts = String(location.pathname || "").replace(/\.html$/i, "").split("/").filter(Boolean);
   if (parts[0] === "instructor" && parts[1]) return instructorSlug(decodeURIComponent(parts[1]));
@@ -3617,6 +3617,14 @@ function courseMatchesFilter(c, filter) {
     return c.cat === "trending" || (typeof isPublicKeepCourse === "function" && isPublicKeepCourse(c));
   }
   return c.cat === filter;
+}
+
+/** Friendly empty-list card (instead of a bare grey line) — links somewhere useful. */
+function emptyCardHTML(title, sub, href, cta) {
+  const inner = `<span class="hle-pulse" aria-hidden="true"></span><span class="hle-copy"><b>${escapeHtml(title)}</b><em>${escapeHtml(sub)}</em></span>${href ? `<span class="hle-go" aria-hidden="true">→</span>` : ""}`;
+  return href
+    ? `<a class="home-live-empty bg-empty-card" href="${escapeHtml(href)}"${cta ? ` aria-label="${escapeHtml(cta)}"` : ""}>${inner}</a>`
+    : `<div class="home-live-empty bg-empty-card">${inner}</div>`;
 }
 
 function categoryCardsHTML(active) {
@@ -6794,7 +6802,7 @@ function renderInstructorPage() {
   const root = document.getElementById("instructorRoot");
   if (!root) return;
   const slug = instructorSlugFromLocation();
-  if (!slug) return;
+  if (!slug) { location.replace("/instructors"); return; } // no instructor in the link: never leave the loader spinning
   const mentor = instructorBySlug(slug);
   if (!mentor) {
     root.innerHTML = `<div class="container"><div class="empty"><h3>Instructor not found</h3><a class="btn btn-primary" href="/instructors" style="margin-top:12px">All instructors</a></div></div>`;
@@ -7070,7 +7078,7 @@ function renderMentorListing() {
   const programs = allMentorPrograms();
   const upcoming = programs.filter((p) => mentorPhase(p) === "upcoming");
   const ongoing = programs.filter((p) => mentorPhase(p) === "ongoing");
-  const listHTML = (rows) => rows.map(mentorCardHTML).join("") || `<p class="muted">None in this list right now.</p>`;
+  const listHTML = (rows, none) => rows.map(mentorCardHTML).join("") || emptyCardHTML(none, "New desks are announced here first. Book a 1:1 call meanwhile.", "/live#call", "Book a 1:1 call");
   if (root) {
     if (window.BizgarhSeo) window.BizgarhSeo.apply();
     else document.title = `Mentorship Programs | ${BRAND}`;
@@ -7082,15 +7090,19 @@ function renderMentorListing() {
         <small>Education only. Bizgarh does not give investment advice or manage portfolios.</small>
       </div>
       <h2 class="wb-list-kicker" data-wb>Upcoming Mentorship Programs</h2>
-      <div class="mp-grid">${listHTML(upcoming)}</div>
+      <div class="mp-grid">${listHTML(upcoming, "No upcoming programs right now")}</div>
       <h2 class="wb-list-kicker" data-wb>Ongoing Mentorship Programs</h2>
-      <div class="mp-grid">${listHTML(ongoing)}</div>
+      <div class="mp-grid">${listHTML(ongoing, "No programs running right now")}</div>
       ${faqSectionHTML(FAQ_SETS.mentorList)}
     </div>`;
     bindWbMotion(root);
     bindFaqs(root);
   }
   if (strip) {
+    const stripRows = upcoming.concat(ongoing);
+    // Nothing to show: drop the whole block instead of leaving a heading over a blank gap.
+    const stripSec = strip.closest("section");
+    if (stripSec) stripSec.hidden = !stripRows.length;
     strip.innerHTML = `<div class="row-between">
       <div><h2>Mentorship programs</h2><p class="muted">Guided desks with working traders. Enroll, then join live inside Bizgarh.</p></div>
       <a class="btn btn-ghost" href="/mentorship">View all →</a>
@@ -7104,7 +7116,7 @@ function renderMentorProgramPage() {
   if (!root) return;
   const id = new URLSearchParams(location.search).get("id");
   const preview = typeof staffMentorPreview === "function" ? staffMentorPreview() : "";
-  if (!id && !preview) return;
+  if (!id && !preview) { location.replace("/mentorship"); return; }
   const p = (typeof mentorProgramById === "function" ? mentorProgramById(id) : null)
     || allMentorPrograms().find((x) => x.id === id)
     || (preview ? allMentorPrograms()[0] : null);
@@ -9328,7 +9340,8 @@ function renderHomeExtras() {
   document.querySelectorAll("[data-cat-grid]").forEach((el) => { el.innerHTML = categoryCardsHTML(); });
   const pageWeb = document.getElementById("courseWebinars");
   if (pageWeb) {
-    pageWeb.innerHTML = (typeof listedWebinars === "function" ? listedWebinars() : allWebinars()).filter((w) => w.status !== "ended").slice(0, 3).map((w, i) => webinarCardHTML(w, i)).join("");
+    const pageWebs = (typeof listedWebinars === "function" ? listedWebinars() : allWebinars()).filter((w) => w.status !== "ended").slice(0, 3);
+    pageWeb.innerHTML = pageWebs.length ? pageWebs.map((w, i) => webinarCardHTML(w, i)).join("") : emptyCardHTML("New live classes coming soon", "Open the live room to see the schedule", "/live", "Open the live room");
   }
 }
 
@@ -9932,11 +9945,30 @@ function courseBuyBoxHTML(c, langs, watchers, extraClass) {
       </aside>`;
 }
 
+/** Phones: once the Buy button scrolls away, a slim bar keeps price + Buy one tap away. Same button underneath. */
+function mountCourseBuyBar(box, c) {
+  document.querySelectorAll(".cd-mbar").forEach((el) => el.remove());
+  const buy = box.querySelector(".cd-buy");
+  const cta = buy && buy.querySelector(".cd-cta.js-enroll");
+  if (!cta || !("IntersectionObserver" in window)) return;
+  const price = (buy.querySelector(".cd-price")?.textContent || "").trim();
+  const oldN = Number(c.old) || 0;
+  const old = oldN > (Number(c.price) || 0) ? `<s>₹${oldN.toLocaleString("en-IN")}</s>` : "";
+  const bar = document.createElement("div");
+  bar.className = "cd-mbar";
+  bar.innerHTML = `<div class="cd-mbar-price"><b>${escapeHtml(price)}</b>${old}</div><button class="btn btn-primary cd-mbar-cta" type="button">${escapeHtml(cta.textContent.trim())}</button>`;
+  bar.querySelector("button").addEventListener("click", () => cta.click());
+  document.body.appendChild(bar);
+  new IntersectionObserver(([e]) => {
+    bar.classList.toggle("show", !e.isIntersecting && e.boundingClientRect.top < 0);
+  }).observe(cta);
+}
+
 function renderCoursePage() {
   const box = document.getElementById("courseDetail");
   if (!box) return;
   const id = new URLSearchParams(location.search).get("id");
-  if (!id) return;
+  if (!id) { location.replace("/courses"); return; }
   const c = allCourses().find((x) => x.id === id);
   if (!c) {
     box.innerHTML = `<div class="empty"><h3>Classroom not found</h3><a class="btn btn-primary" href="/courses" style="margin-top:12px">All courses</a></div>`;
@@ -10112,6 +10144,7 @@ function renderCoursePage() {
   bindOverviewExtras(box);
   if (typeof bindWbMotion === "function") bindWbMotion(box);
   animateLearnerCounts(box);
+  mountCourseBuyBar(box, c);
 }
 
 function courseThumbHTML(c) {
@@ -10820,7 +10853,7 @@ function renderLive() {
           <p>${iconSvg("wifi")} ${upcoming.length} webinar${upcoming.length === 1 ? "" : "s"}</p>
         </div>
         <h2 class="wb-list-kicker wb-in" data-wb>Upcoming Webinars</h2>
-        <div class="wb-grid">${upcoming.length ? upcoming.map((w, i) => webinarCardHTML(w, i)).join("") : `<p class="muted">No webinars scheduled.</p>`}</div>
+        <div class="wb-grid">${upcoming.length ? upcoming.map((w, i) => webinarCardHTML(w, i)).join("") : emptyCardHTML("No webinars scheduled right now", "Book a 1:1 call while the next one is planned.", "/live#call", "Book a 1:1 call")}</div>
         ${faqSectionHTML(FAQ_SETS.webinarList)}
       </div>
     </section>`;
@@ -10914,7 +10947,7 @@ function renderWebinarPage() {
   if (!root) return;
   const id = new URLSearchParams(location.search).get("id");
   const preview = typeof staffWebinarPreview === "function" ? staffWebinarPreview() : "";
-  if (!id && !preview) return;
+  if (!id && !preview) { location.replace("/live#webinars"); return; }
   const list = typeof webinarCatalogAll === "function" ? webinarCatalogAll() : allWebinars().filter((x) => x.kind !== "class");
   const w = (id && list.find((x) => x.id === id))
     || (preview ? list.find((x) => !x.unpublished) || list[0] : null);

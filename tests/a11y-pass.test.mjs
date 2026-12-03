@@ -33,7 +33,7 @@ test("design-skill audit CSS: readable grey, tap areas, footer headings in order
   assert.match(css, /\.footer h2,\n\.footer h4 \{/);
   assert.match(app, /<h2>Classroom<\/h2>/);
   const index = fs.readFileSync(path.join(REPO_ROOT, "index.html"), "utf8");
-  assert.match(index, /\/css\/style\.css\?v=desk277/);
+  assert.match(index, /\/css\/style\.css\?v=desk278/);
 });
 
 test("JS-rendered pages show the brand loader instead of their SEO fallback while app.js loads", () => {
@@ -86,4 +86,16 @@ test("homepage phone layout: scoped to the home page, All Courses copy stays whi
   assert.match(css, /\.bg-home \.explore-tile:not\(\.t-courses\) \.ex-top \{ display: contents; \}/);
   assert.match(css, /\.footer-nav \{ grid-template-columns: 1fr 1fr; gap: 0 18px; padding-top: 0; \}/);
   assert.match(app, /class="home-live-empty" href="\/live"/);
+});
+
+test("every page on phones: no stuck loader without an id, friendly empty lists, course buy bar", () => {
+  const css = fs.readFileSync(path.join(REPO_ROOT, "css/style.css"), "utf8");
+  assert.match(app, /if \(!id\) \{ location\.replace\("\/courses"\); return; \}/);
+  assert.match(app, /if \(!id && !preview\) \{ location\.replace\("\/live#webinars"\); return; \}/);
+  assert.match(app, /if \(!id && !preview\) \{ location\.replace\("\/mentorship"\); return; \}/);
+  assert.match(app, /if \(!slug\) \{ location\.replace\("\/instructors"\); return; \}/);
+  assert.match(app, /function emptyCardHTML\(title, sub, href, cta\)/);
+  assert.match(app, /function mountCourseBuyBar\(box, c\)/);
+  assert.match(css, /\.cd-mbar \{ display: none; \}/);
+  assert.match(css, /\.field \.radios label \{/);
 });
