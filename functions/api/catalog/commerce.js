@@ -19,10 +19,13 @@ import {
   socialCors,
   socialJson
 } from "../../_shared/social-auth.js";
+import { readCatalogDoc } from "../../_shared/catalog.js";
 import {
   appendCommerceSale,
+  catalogCourseIdsForTestAccess,
   emptyCommerceDoc,
   importDigestsIntoCommerce,
+  isTestAccessEmail,
   learnerCountsFromDoc,
   mergeWriteCommerceDoc,
   readCommerceDoc,
@@ -182,6 +185,24 @@ async function handler(event) {
         if (!email || !email.includes("@")) {
           return socialJson(event, { ok: false, error: "Email required", code: "bad_email" }, 400);
         }
+        if (isTestAccessEmail(email)) {
+          const catalogRes = await readCatalogDoc(event.env).catch(() => ({ doc: null }));
+          const courseIds = catalogCourseIdsForTestAccess(catalogRes?.doc);
+          const enrolls = courseIds.map((courseId) => ({
+            email,
+            courseId,
+            source: "test_access"
+          }));
+          return socialJson(event, {
+            ok: true,
+            email,
+            source: "test_access",
+            grantAll: true,
+            parseError: null,
+            enrolls,
+            courseIds
+          });
+        }
         const { ok, missing, doc, error } = await readCommerceDoc(event.env);
         if (!ok && missing === "kv") {
           return socialJson(event, {
@@ -210,6 +231,13 @@ async function handler(event) {
           return socialJson(event, { ok: false, error: "Forbidden", code: "forbidden" }, 403);
         }
         const sale = body.sale;
+        if (isTestAccessEmail(sale.studentEmail || sale.email)) {
+          return socialJson(event, {
+            ok: true,
+            appended: false,
+            skipped: "test_access"
+          });
+        }
         const doc = await appendCommerceSale(event.env, {
           creatorEmail: sale.creatorEmail,
           studentEmail: sale.studentEmail || sale.email,

@@ -202,9 +202,18 @@ const DEMO_LEARNER_EMAILS = new Set([
   "rahulm@gmail.com", "tanvi@gmail.com"
 ]);
 
+/** Internal QA / test-access accounts: all courses unlocked, strictly excluded from every count & table. */
+const TEST_ACCESS_EMAILS = new Set([
+  "saurabh.rajak.9@gmail.com"
+]);
+
 AdminCore.TZ = "Asia/Kolkata";
 
-AdminCore.isDemoLearnerEmail = (email) => DEMO_LEARNER_EMAILS.has(String(email || "").trim().toLowerCase());
+AdminCore.isTestAccessEmail = (email) => TEST_ACCESS_EMAILS.has(String(email || "").trim().toLowerCase());
+AdminCore.isDemoLearnerEmail = (email) => {
+  const e = String(email || "").trim().toLowerCase();
+  return DEMO_LEARNER_EMAILS.has(e) || TEST_ACCESS_EMAILS.has(e);
+};
 
 AdminCore.isDemoCommerceRecord = (row) => {
   if (!row || typeof row !== "object") return false;
@@ -272,6 +281,7 @@ AdminCore.dedupeOrders = (list) => {
   const byId = new Map();
   (Array.isArray(list) ? list : []).forEach((raw) => {
     if (!raw || !raw.id) return;
+    if (AdminCore.isTestAccessEmail(raw.email)) return;
     const id = String(raw.id);
     const prev = byId.get(id);
     byId.set(id, prev ? { ...prev, ...raw } : raw);
@@ -348,6 +358,7 @@ AdminCore.dedupeCommissions = (list, orders) => {
       || (String(raw.student || "").includes("@") ? raw.student : "")
       || (remappedOrderId ? (orderEmailById.get(remappedOrderId) || "") : "")
     ).trim().toLowerCase();
+    if (AdminCore.isTestAccessEmail(studentEmail) || AdminCore.isTestAccessEmail(raw.email || raw.studentEmail || raw.student)) return;
     const row = {
       ...raw,
       creatorEmail: AdminCore.canonicalEmail(raw.creatorEmail || ""),
@@ -419,6 +430,7 @@ AdminCore.dedupePayments = (list, orders) => {
   const byId = new Map();
   (Array.isArray(list) ? list : []).forEach((raw) => {
     if (!raw || !raw.id) return;
+    if (AdminCore.isTestAccessEmail(raw.email)) return;
     const orderId = raw.orderId && idRemap.has(String(raw.orderId))
       ? idRemap.get(String(raw.orderId))
       : String(raw.orderId || "").trim();
@@ -978,7 +990,7 @@ AdminCore.migrateStaff = () => {
 
 AdminCore.orders = () => AdminCore.dedupeOrders(storeList(ORDER_KEY));
 AdminCore.payments = () => AdminCore.dedupePayments(storeList(PAYMENT_KEY), AdminCore.orders());
-AdminCore.refunds = () => storeList(REFUND_KEY);
+AdminCore.refunds = () => storeList(REFUND_KEY).filter((r) => !AdminCore.isTestAccessEmail(r?.email));
 AdminCore.coupons = () => storeList(COUPON_KEY);
 AdminCore.leads = () => storeList(LEAD_KEY);
 AdminCore.tickets = () => storeList(TICKET_KEY).slice().sort((a, b) => Date.parse(b?.at || 0) - Date.parse(a?.at || 0));
@@ -1461,18 +1473,20 @@ AdminCore.scope = {
     return clean.filter((e) => mine.has(e.courseId) || AdminCore.studentIsMine(e.email, s));
   },
   orders(rows) {
+    const clean = (Array.isArray(rows) ? rows : []).filter((o) => o && !AdminCore.isTestAccessEmail(o.email));
     const s = AdminCore.session();
-    if (!s || AdminCore.isOwner()) return rows;
+    if (!s || AdminCore.isOwner()) return clean;
     if (s.creatorEnabled && !AdminCore.can("orders", "view")) return [];
     const mine = new Set(AdminCore.ownedCourseIds(s));
     const me = AdminCore.canonicalEmail(s.email);
-    return rows.filter((o) => AdminCore.canonicalEmail(o.creatorEmail) === me || mine.has(o.courseId));
+    return clean.filter((o) => AdminCore.canonicalEmail(o.creatorEmail) === me || mine.has(o.courseId));
   },
   leads(rows) {
+    const clean = (Array.isArray(rows) ? rows : []).filter((l) => l && !AdminCore.isTestAccessEmail(l.email));
     const s = AdminCore.session();
-    if (!s || AdminCore.isOwner() || s.studentScope === "all") return rows;
+    if (!s || AdminCore.isOwner() || s.studentScope === "all") return clean;
     const me = AdminCore.canonicalEmail(s.email);
-    return rows.filter((l) => AdminCore.canonicalEmail(l.creatorEmail) === me);
+    return clean.filter((l) => AdminCore.canonicalEmail(l.creatorEmail) === me);
   },
   tickets(rows) {
     const s = AdminCore.session();
@@ -1481,22 +1495,25 @@ AdminCore.scope = {
     return rows.filter((t) => t.assignee === s.email || mine.has(t.courseId));
   },
   commissions(rows) {
+    const clean = (Array.isArray(rows) ? rows : []).filter((c) => c && !AdminCore.isTestAccessEmail(c.studentEmail || c.email || c.student));
     const s = AdminCore.session();
-    if (!s || AdminCore.isOwner()) return rows;
+    if (!s || AdminCore.isOwner()) return clean;
     const me = AdminCore.canonicalEmail(s.email);
-    return rows.filter((c) => AdminCore.canonicalEmail(c.creatorEmail) === me);
+    return clean.filter((c) => AdminCore.canonicalEmail(c.creatorEmail) === me);
   },
   refunds(rows) {
+    const clean = (Array.isArray(rows) ? rows : []).filter((r) => r && !AdminCore.isTestAccessEmail(r.email));
     const s = AdminCore.session();
-    if (!s || AdminCore.isOwner()) return rows;
+    if (!s || AdminCore.isOwner()) return clean;
     const mine = new Set(AdminCore.scope.orders(AdminCore.orders()).map((o) => o.id));
-    return rows.filter((r) => mine.has(r.orderId) || r.email && AdminCore.studentIsMine(r.email, s));
+    return clean.filter((r) => mine.has(r.orderId) || r.email && AdminCore.studentIsMine(r.email, s));
   },
   payments(rows) {
+    const clean = (Array.isArray(rows) ? rows : []).filter((p) => p && !AdminCore.isTestAccessEmail(p.email));
     const s = AdminCore.session();
-    if (!s || AdminCore.isOwner()) return rows;
+    if (!s || AdminCore.isOwner()) return clean;
     const mine = new Set(AdminCore.scope.orders(AdminCore.orders()).map((o) => o.id));
-    return rows.filter((p) => mine.has(p.orderId));
+    return clean.filter((p) => mine.has(p.orderId));
   }
 };
 

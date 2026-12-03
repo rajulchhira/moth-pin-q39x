@@ -1,5 +1,5 @@
 import { publicOrigin } from "./auth.js";
-import { appendCommerceSale } from "./commerce.js";
+import { appendCommerceSale, isTestAccessEmail } from "./commerce.js";
 import { sendSmtp } from "./mail.js";
 
 function esc(s) {
@@ -133,6 +133,7 @@ export async function recordCreatorSale(env, raw) {
   const shareType = String(raw.shareType || "percent").toLowerCase() === "fixed" ? "fixed" : "percent";
   const shareRate = Number(raw.shareRate);
   if (!validEmail(creatorEmail) || !validEmail(studentEmail) || !/^[a-z0-9-]+$/i.test(courseId)) return null;
+  if (isTestAccessEmail(studentEmail)) return null;
   const date = istDay();
   const dupe = saleKey(date, creatorEmail, courseId, studentEmail);
   if (await kv.get(dupe)) return null;
