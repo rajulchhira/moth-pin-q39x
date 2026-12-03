@@ -249,7 +249,7 @@ test("js/admin-core.js does not redeclare js/app.js top-level TEST_ACCESS_EMAILS
 
   const controlHtml = fs.readFileSync(path.join(ROOT, "control.html"), "utf8");
   assert.match(controlHtml, /\/js\/admin-core\.js\?v=desk267/);
-  assert.match(controlHtml, /\/js\/app\.js\?v=desk266/);
+  assert.match(controlHtml, /\/js\/app\.js\?v=desk269/);
   assert.match(controlHtml, /\/js\/admin-course\.js\?v=desk265/);
   assert.match(controlHtml, /\/js\/admin-app\.js\?v=desk267/);
 

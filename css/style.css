@@ -2863,7 +2863,9 @@ body.nav-dim::before {
 @keyframes floatIn { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
 @media (max-width: 980px) {
   .cd-layout {
-    grid-template-columns: 1fr;
+    /* minmax(0, …): a long one-line breadcrumb must scroll inside the column, not widen
+       the page past a 360px Android screen. */
+    grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
       "head"
       "player"
@@ -3144,7 +3146,9 @@ body.nav-dim::before {
 @keyframes floatIn { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
 @media (max-width: 980px) {
   .cd-layout {
-    grid-template-columns: 1fr;
+    /* minmax(0, …): a long one-line breadcrumb must scroll inside the column, not widen
+       the page past a 360px Android screen. */
+    grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
       "head"
       "player"
@@ -10438,3 +10442,6 @@ html.sm-modal-open body {
   .cr-study-btns,
   .cr-study-dl { width: 100%; justify-content: center; }
 }
+
+/* desk269: course columns never grow past the screen on narrow Android phones. */
+.cd-layout > * { min-width: 0; }

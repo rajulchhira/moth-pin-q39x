@@ -826,9 +826,56 @@ function syllabusDocForCourse(courseId) {
   if (usable(local)) return local;
   return null;
 }
+/**
+ * A saved syllabus can point at lesson ids that no longer exist (e.g. a lesson re-uploaded
+ * to VdoCipher gets a new id). Re-attach those lessons by their own sectionId so every
+ * lesson still shows in its section: a stale slot takes the section's next unlisted lesson
+ * of the same kind, and any lesson left over joins its section (or the last one).
+ */
+function reconcileSyllabus(courseId, sy) {
+  if (!sy || !Array.isArray(sy.sections) || !sy.sections.length) return sy;
+  if (!Array.isArray(lessonsListForCourse(courseId))) return sy;
+  const all = lessonsAll(courseId);
+  if (!all.length) return sy;
+  const known = new Set(all.map((l) => l.id));
+  const used = new Set();
+  sy.sections.forEach((sec) => (sec.items || []).forEach((it) => {
+    if (it && known.has(it.lessonId)) used.add(it.lessonId);
+  }));
+  if (used.size >= all.length) return sy;
+  const spare = all.filter((l) => !used.has(l.id));
+  const take = (pred) => {
+    const i = spare.findIndex(pred);
+    return i < 0 ? null : spare.splice(i, 1)[0];
+  };
+  const asItem = (l, it) => ({
+    ...(it || {}),
+    lessonId: l.id,
+    kind: l.kind || (it && it.kind) || "video",
+    published: it && it.published === false ? false : l.published !== false
+  });
+  const sections = sy.sections.map((sec) => {
+    const items = [];
+    (sec.items || []).forEach((it) => {
+      if (!it) return;
+      if (known.has(it.lessonId)) { items.push(it); return; }
+      const kind = it.kind || "video";
+      const l = take((x) => x.sectionId === sec.id && (x.kind || "video") === kind);
+      if (l) items.push(asItem(l, it));
+    });
+    let l;
+    while ((l = take((x) => x.sectionId === sec.id))) items.push(asItem(l));
+    return { ...sec, items };
+  });
+  if (spare.length) {
+    const last = sections[sections.length - 1];
+    last.items = last.items.concat(spare.map((x) => asItem(x)));
+  }
+  return { ...sy, sections };
+}
 function syllabusFor(courseId) {
   const stored = syllabusDocForCourse(courseId);
-  if (stored) return stored;
+  if (stored) return reconcileSyllabus(courseId, stored);
   return derivedSyllabus(courseId);
 }
 function syncLessonsFromSyllabus(courseId, syllabus) {

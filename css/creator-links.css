@@ -114,9 +114,11 @@ img { display: block; max-width: 100%; }
   transform: rotate(3deg) scale(1.04);
 }
 
-.cl-chips { position: absolute; inset: 0; pointer-events: none; }
+/* Chips sit in a row under the photo so they never cover the creator's face. */
+.cl-chips { position: relative; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 20px; pointer-events: none; }
+.cl-chips:empty { display: none; }
 .cl-chip {
-  position: absolute;
+  position: relative;
   display: inline-flex;
   align-items: baseline;
   gap: 6px;
@@ -138,9 +140,9 @@ img { display: block; max-width: 100%; }
 .cl-chip em { font-style: normal; font-family: var(--head); font-size: 15px; color: var(--up); }
 .cl-chip.c2 em { color: var(--indigo); }
 .cl-chip.c3 em { color: var(--pink); }
-.cl-chip.c1 { left: 0; top: 16%; animation-delay: 0.45s, 0.95s; }
-.cl-chip.c2 { right: 0; top: 46%; animation-delay: 0.6s, -1.8s; }
-.cl-chip.c3 { left: 4%; bottom: 8%; animation-delay: 0.75s, -3.4s; }
+.cl-chip.c1 { animation-delay: 0.45s, 0.95s; }
+.cl-chip.c2 { animation-delay: 0.6s, -1.8s; }
+.cl-chip.c3 { animation-delay: 0.75s, -3.4s; }
 @keyframes cl-chip-in { from { opacity: 0; transform: translateY(10px) scale(0.92); } to { opacity: 1; transform: none; } }
 @keyframes cl-float { 0%, 100% { translate: 0 0; } 50% { translate: 0 -6px; } }
 
@@ -381,8 +383,6 @@ img { display: block; max-width: 100%; }
 
 @media (min-width: 560px) {
   .cl-page { padding-top: 40px; }
-  .cl-chip.c1 { left: -6%; }
-  .cl-chip.c2 { right: -6%; }
 }
 
 @media (prefers-reduced-motion: reduce) {
