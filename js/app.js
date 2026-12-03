@@ -12027,3 +12027,4 @@ else setTimeout(startPublicBoot, 0);
 /* cache-bust desk256: all-course unlocked test access for saurabh.rajak.9@gmail.com with zero count/KV pollution */
 /* cache-bust desk257: server-side email OTP delivery & anti-spam hardening (no browser OTP display) */
 /* cache-bust desk258: fix mobile VdoCipher double-iframe race, clean single moving watermark, add 5-button classroom playback & lesson controls */
+/* cache-bust desk259: fix mobile account dropdown z-index/clipping over DRM video portal & replace duplicate controls with unified YouTube-style in-video overlay */
