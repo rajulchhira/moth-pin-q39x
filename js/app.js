@@ -4057,9 +4057,10 @@ function setAuthStatus(id, msg, isError) {
   }
   el.textContent = msg;
   el.className = "auth-status " + (isError ? "is-error" : "is-info");
+  document.getElementById("toast")?.classList.remove("show");
 }
 function clearAllAuthStatuses() {
-  ["loginStatus", "emailOtpLoginStatus", "signupStatus", "forgotStatus"].forEach((id) => setAuthStatus(id, "", false));
+  ["loginStatus", "emailOtpLoginStatus", "signupStatus", "forgotStatus", "otpResetStatus"].forEach((id) => setAuthStatus(id, "", false));
 }
 function submitFormSafe(form) {
   if (!form) return;
@@ -4081,6 +4082,70 @@ function setOtpStatus(msg, isError) {
   }
   el.textContent = msg;
   el.className = "otp-status " + (isError ? "is-error" : "is-info");
+  document.getElementById("toast")?.classList.remove("show");
+}
+async function syncLocalPasswordToServer(user, passwordOverride) {
+  const email = normEmail(user?.email || "");
+  if (!isValidAuthEmail(email)) return false;
+  const syncKey = "tradeshalaAuthSynced:" + email;
+  if (safeStorageGet(syncKey) === "1") return true;
+  const localRow = typeof findStudent === "function" ? findStudent(email) : null;
+  const password = String(passwordOverride || user?.password || localRow?.password || "");
+  if (password.length < 4) return false;
+  try {
+    const res = await fetch("/api/auth/migrate-local", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email,
+        password,
+        name: String(user?.name || localRow?.name || "").trim(),
+        phone: String(user?.profile?.phone || localRow?.profile?.phone || "").trim()
+      })
+    });
+    if (res.status === 201 || res.status === 200 || res.status === 409) {
+      safeStorageSet(syncKey, "1");
+      return true;
+    }
+  } catch { /* retry on a later boot */ }
+  return false;
+}
+function maybeMigrateLocalPasswordAccount() {
+  const u = getUser();
+  if (!u?.email) return;
+  const localRow = typeof findStudent === "function" ? findStudent(u.email) : null;
+  const pass = String(u.password || localRow?.password || "");
+  if (pass.length >= 4) {
+    syncLocalPasswordToServer(u, pass).catch(() => {});
+  }
+}
+async function registerServerAuthAccount(user) {
+  const email = normEmail(user?.email || "");
+  const password = String(user?.password || "");
+  if (!isValidAuthEmail(email) || password.length < 4) return { ok: false };
+  try {
+    const res = await fetch("/api/auth/register", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email,
+        password,
+        name: String(user?.name || "").trim(),
+        phone: String(user?.profile?.phone || "").trim(),
+        emailVerified: Boolean(user?.emailVerified)
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 201 || res.status === 200 || res.status === 409) {
+      safeStorageSet("tradeshalaAuthSynced:" + email, "1");
+      return { ok: true, status: res.status, data };
+    }
+    return { ok: false, status: res.status, data };
+  } catch {
+    return { ok: false, status: 0, data: {} };
+  }
 }
 function stopOtpResendTimer() {
   if (__otpResendTimer) {
@@ -4115,7 +4180,7 @@ async function requestEmailOtp(email, purpose, opts = {}) {
   if (!isValidAuthEmail(cleanEmail)) {
     const errMsg = "Please enter a valid email address.";
     if (statusEl) setAuthStatus(statusEl, errMsg, true);
-    toast(errMsg);
+    else toast(errMsg);
     return false;
   }
   if (__otpSending) return false;
@@ -4150,7 +4215,7 @@ async function requestEmailOtp(email, purpose, opts = {}) {
       const errMsg = data.error || "Could not send verification email right now. Please try again shortly or continue with Google.";
       if (opts.isResend) setOtpStatus(errMsg, true);
       else if (statusEl) setAuthStatus(statusEl, errMsg, true);
-      toast(errMsg);
+      else toast(errMsg);
       return false;
     }
 
@@ -4161,16 +4226,15 @@ async function requestEmailOtp(email, purpose, opts = {}) {
     document.getElementById("otpStepReset")?.classList.add("hidden");
     clearOtpInputs();
     if (!opts.isResend) openModal("otpModal");
-    setOtpStatus(`We sent a 6-digit code to ${cleanEmail}.`, false);
+    setOtpStatus(opts.isResend ? `New 6-digit code sent to ${cleanEmail}.` : `We sent a 6-digit code to ${cleanEmail}.`, false);
     startOtpResendTimer(data.cooldownSeconds || 45);
-    toast(opts.isResend ? "New verification code emailed" : `Verification code sent to ${cleanEmail}`);
     setTimeout(() => document.querySelector("#otpInputs input")?.focus(), 80);
     return true;
   } catch {
     const errMsg = "Could not reach verification server. Please check your connection and try again.";
     if (opts.isResend) setOtpStatus(errMsg, true);
     else if (statusEl) setAuthStatus(statusEl, errMsg, true);
-    toast(errMsg);
+    else toast(errMsg);
     return false;
   } finally {
     __otpSending = false;
@@ -4189,12 +4253,11 @@ async function verifyOtpCode() {
   const purpose = AuthPending?.kind || "signup";
   const typed = otpDigits();
   if (!email) {
-    toast("Start again");
+    setOtpStatus("Session expired. Please start again.", true);
     return false;
   }
   if (!/^\d{6}$/.test(typed)) {
     setOtpStatus("Enter all 6 digits from the email.", true);
-    toast("Enter the 6-digit verification code");
     return false;
   }
   if (__otpVerifying) return false;
@@ -4219,10 +4282,12 @@ async function verifyOtpCode() {
     if (!res.ok || !data.ok || !data.verified) {
       const errMsg = data.error || "Incorrect or expired verification code.";
       setOtpStatus(errMsg, true);
-      toast(errMsg);
       clearOtpInputs();
       setTimeout(() => document.querySelector("#otpInputs input")?.focus(), 40);
       return false;
+    }
+    if (data.resetToken && AuthPending) {
+      AuthPending.resetToken = String(data.resetToken);
     }
     stopOtpResendTimer();
     setOtpStatus("", false);
@@ -4230,7 +4295,6 @@ async function verifyOtpCode() {
   } catch {
     const errMsg = "Could not verify code right now. Please try again.";
     setOtpStatus(errMsg, true);
-    toast(errMsg);
     return false;
   } finally {
     __otpVerifying = false;
@@ -7249,6 +7313,7 @@ function authOverlaysHTML() {
       <div id="otpStepReset" class="hidden">
         <h3>Set a new password</h3>
         <div class="field"><label>New password</label><input name="password" type="password" autocomplete="new-password" minlength="4"></div>
+        <p class="auth-status hidden" id="otpResetStatus" role="alert" aria-live="polite"></p>
         <button class="btn btn-primary btn-block" type="button" id="otpSavePass">Update password</button>
       </div>
     </form>
@@ -7502,81 +7567,126 @@ function bindChrome() {
   });
 
   bindChromeOnce(document.getElementById("loginForm"), "input", () => setAuthStatus("loginStatus", "", false));
-  bindChromeOnce(document.getElementById("loginForm"), "submit", (e) => {
+  bindChromeOnce(document.getElementById("loginForm"), "submit", async (e) => {
     e.preventDefault();
-    const email = e.target.email.value.trim().toLowerCase();
-    const password = e.target.password.value;
+    const form = e.target;
+    const email = form.email.value.trim().toLowerCase();
+    const password = form.password.value;
     if (!isValidAuthEmail(email)) {
-      const msg = "Please enter a valid email address.";
-      setAuthStatus("loginStatus", msg, true);
-      toast(msg);
+      setAuthStatus("loginStatus", "Please enter a valid email address.", true);
       return;
     }
-    const users = readList(USERS_KEY);
-    const emailRow = users.find((u) => String(u.email || "").toLowerCase() === email);
-    const found = users.find((u) => String(u.email || "").toLowerCase() === email && u.password && u.password === password);
-    const saved = getUser();
-    const match = found || (saved && String(saved.email || "").toLowerCase() === email && saved.password === password ? saved : null);
-    if (!match) {
-      const msg = emailRow
-        ? (emailRow.password
-          ? "Incorrect password. Try again, or use Login with Email OTP below."
-          : "This account does not have a password set on this device. Use Login with Email OTP or Google.")
-        : "No password login saved on this device for this email. Use Login with Email OTP or Continue with Google.";
-      setAuthStatus("loginStatus", msg, true);
-      toast(msg);
+    if (!password || password.length < 4) {
+      setAuthStatus("loginStatus", "Password must be at least 4 characters.", true);
       return;
     }
-    if (match.status === "pending") {
-      const msg = "This account is waiting for admin approval.";
-      setAuthStatus("loginStatus", msg, true);
-      toast(msg);
-      return;
-    }
-    if (match.status === "blocked" || match.status === "suspended") {
-      const msg = "This account is blocked.";
-      setAuthStatus("loginStatus", msg, true);
-      toast(msg);
-      return;
+
+    const submitBtn = form.querySelector("button[type=submit]");
+    const origLabel = submitBtn ? submitBtn.textContent : "";
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Signing in…";
     }
     setAuthStatus("loginStatus", "", false);
-    setUser({
-      name: match.name,
-      email: match.email,
-      password: match.password || password,
-      referredBy: match.referredBy,
-      photo: match.profile?.photo || match.photo || ""
-    });
-    upsertUser(match);
+
     try {
-      if (typeof ensureCourseAccessGrants === "function") ensureCourseAccessGrants();
-      else if (typeof rebuildEnrolledForCurrentUser === "function") rebuildEnrolledForCurrentUser();
-    } catch { /* ignore */ }
-    closeModals();
-    toast("Logged in");
-    afterAuthArrive();
+      let serverStatus = 0;
+      let serverData = {};
+      try {
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password })
+        });
+        serverStatus = res.status;
+        serverData = await res.json().catch(() => ({}));
+      } catch {
+        serverStatus = 0;
+        serverData = {};
+      }
+
+      if (serverStatus === 200 && serverData.ok && serverData.user) {
+        safeStorageSet("tradeshalaAuthSynced:" + email, "1");
+        const localRow = findStudent(email) || {};
+        const merged = {
+          ...localRow,
+          name: serverData.user.name || localRow.name || email.split("@")[0],
+          email: serverData.user.email || email,
+          password,
+          referredBy: localRow.referredBy || "",
+          providers: Array.from(new Set([...(localRow.providers || []), ...(serverData.user.providers || ["email"])])),
+          emailVerified: Boolean(serverData.user.emailVerified ?? true),
+          status: serverData.user.status || localRow.status || "active",
+          profile: {
+            ...(localRow.profile || {}),
+            ...(serverData.user.phone ? { phone: serverData.user.phone } : {})
+          },
+          photo: localRow.profile?.photo || localRow.photo || ""
+        };
+        completeStudentSession(merged, "Logged in");
+        return;
+      }
+
+      if (serverStatus === 401 || serverStatus === 403 || serverStatus === 429) {
+        setAuthStatus("loginStatus", serverData.error || "Incorrect email or password.", true);
+        return;
+      }
+
+      // 404 account_not_found or offline fallback: check legacy browser-local password account.
+      const users = readList(USERS_KEY);
+      const emailRow = users.find((u) => String(u.email || "").toLowerCase() === email);
+      const found = users.find((u) => String(u.email || "").toLowerCase() === email && u.password && u.password === password);
+      const saved = getUser();
+      const match = found || (saved && String(saved.email || "").toLowerCase() === email && saved.password === password ? saved : null);
+
+      if (!match) {
+        const msg = emailRow
+          ? (emailRow.password
+            ? "Incorrect password. Try again, or use Login with Email OTP below."
+            : "This account does not have a password set yet. Use Login with Email OTP or Continue with Google.")
+          : "No synced password found for this email yet. Open Bizgarh once on the device where you signed up, or use Login with Email OTP / Continue with Google.";
+        setAuthStatus("loginStatus", msg, true);
+        return;
+      }
+      if (match.status === "pending") {
+        setAuthStatus("loginStatus", "This account is waiting for admin approval.", true);
+        return;
+      }
+      if (match.status === "blocked" || match.status === "suspended") {
+        setAuthStatus("loginStatus", "This account is blocked.", true);
+        return;
+      }
+
+      // Local-only legacy account matched: log in & silently sync password to server KV once.
+      syncLocalPasswordToServer(match, password).catch(() => {});
+      completeStudentSession({
+        ...match,
+        password: match.password || password,
+        photo: match.profile?.photo || match.photo || ""
+      }, "Logged in");
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = origLabel;
+      }
+    }
   });
   bindChromeOnce(document.getElementById("emailOtpLoginForm"), "input", () => setAuthStatus("emailOtpLoginStatus", "", false));
   bindChromeOnce(document.getElementById("emailOtpLoginForm"), "submit", async (e) => {
     e.preventDefault();
     const email = e.target.email.value.trim().toLowerCase();
     if (!isValidAuthEmail(email)) {
-      const msg = "Please enter a valid email address.";
-      setAuthStatus("emailOtpLoginStatus", msg, true);
-      toast(msg);
+      setAuthStatus("emailOtpLoginStatus", "Please enter a valid email address.", true);
       return;
     }
     const existing = findStudent(email);
     if (existing?.status === "pending") {
-      const msg = "This account is waiting for admin approval.";
-      setAuthStatus("emailOtpLoginStatus", msg, true);
-      toast(msg);
+      setAuthStatus("emailOtpLoginStatus", "This account is waiting for admin approval.", true);
       return;
     }
     if (existing?.status === "blocked" || existing?.status === "suspended") {
-      const msg = "This account is blocked.";
-      setAuthStatus("emailOtpLoginStatus", msg, true);
-      toast(msg);
+      setAuthStatus("emailOtpLoginStatus", "This account is blocked.", true);
       return;
     }
     const submitBtn = e.target.querySelector("button[type=submit]");
@@ -7595,39 +7705,31 @@ function bindChrome() {
     const st = typeof platformSettings === "function" ? platformSettings() : { publicSignup: true };
     const code = (e.target.code?.value || "").trim();
     if (!st.publicSignup && !st.inviteOnly) {
-      const msg = "Public registration is closed. Ask an admin for an invite.";
-      setAuthStatus("signupStatus", msg, true);
-      toast(msg);
+      setAuthStatus("signupStatus", "Public registration is closed. Ask an admin for an invite.", true);
       return;
     }
     let invite = null;
     if (st.inviteOnly || (!st.publicSignup)) {
       invite = typeof invites === "function" ? invites().find((i) => i.code.toLowerCase() === code.toLowerCase() && !i.used) : null;
       if (!invite) {
-        const msg = "A valid invite code is required.";
-        setAuthStatus("signupStatus", msg, true);
-        toast(msg);
+        setAuthStatus("signupStatus", "A valid invite code is required.", true);
         return;
       }
       if (invite.email && invite.email !== e.target.email.value.trim().toLowerCase()) {
-        const msg = "This invite is locked to another email.";
-        setAuthStatus("signupStatus", msg, true);
-        toast(msg);
+        setAuthStatus("signupStatus", "This invite is locked to another email.", true);
         return;
       }
     }
     const email = e.target.email.value.trim().toLowerCase();
     if (!isValidAuthEmail(email)) {
-      const msg = "Please enter a valid email address.";
-      setAuthStatus("signupStatus", msg, true);
-      toast(msg);
+      setAuthStatus("signupStatus", "Please enter a valid email address.", true);
       return;
     }
     if (findStudent(email)) {
-      toast("This email already has an account. Login instead.");
       openModal("loginModal");
       const loginEmail = document.querySelector("#loginForm input[name=email]");
       if (loginEmail) loginEmail.value = email;
+      setAuthStatus("loginStatus", "This email already has an account. Log in below.", false);
       return;
     }
     const name = e.target.name.value.trim();
@@ -7660,26 +7762,13 @@ function bindChrome() {
     e.preventDefault();
     const email = e.target.email.value.trim().toLowerCase();
     if (!isValidAuthEmail(email)) {
-      const msg = "Please enter a valid email address.";
-      setAuthStatus("forgotStatus", msg, true);
-      toast(msg);
+      setAuthStatus("forgotStatus", "Please enter a valid email address.", true);
       return;
     }
     const user = findStudent(email);
-    if (!user) {
-      const msg = "No password account found on this device. Try Login with Email OTP instead.";
-      setAuthStatus("forgotStatus", msg, true);
-      toast(msg);
-      return;
-    }
-    if (!user.password) {
-      toast("This account uses Google / Facebook / Telegram. Continue with that instead.");
-      openModal("loginModal");
-      return;
-    }
-    AuthPending = { kind: "reset", email };
+    AuthPending = { kind: "reset", email, resetToken: "" };
     const submitBtn = e.target.querySelector("button[type=submit]");
-    const sent = await requestEmailOtp(email, "reset", { name: user.name || "", triggerBtn: submitBtn, statusEl: "forgotStatus" });
+    const sent = await requestEmailOtp(email, "reset", { name: user?.name || "", triggerBtn: submitBtn, statusEl: "forgotStatus" });
     if (!sent) AuthPending = null;
   });
 
@@ -7689,13 +7778,14 @@ function bindChrome() {
       document.getElementById("otpSavePass")?.click();
       return;
     }
-    if (!AuthPending) { toast("Start again"); return; }
+    if (!AuthPending) { setOtpStatus("Session expired. Please start again.", true); return; }
     const ok = await verifyOtpCode();
     if (!ok) return;
-    if (!AuthPending) { toast("Start again"); return; }
+    if (!AuthPending) { setOtpStatus("Session expired. Please start again.", true); return; }
     if (AuthPending.kind === "reset") {
       document.getElementById("otpStepCode").classList.add("hidden");
       document.getElementById("otpStepReset").classList.remove("hidden");
+      setAuthStatus("otpResetStatus", "", false);
       document.querySelector("#otpStepReset [name=password]")?.focus();
       return;
     }
@@ -7724,6 +7814,7 @@ function bindChrome() {
       return;
     }
     const user = { ...AuthPending.user, emailVerified: true };
+    await registerServerAuthAccount(user);
     if (AuthPending.invite && typeof invites === "function") {
       writeList(INVITE_KEY, invites().map((i) => i.code === AuthPending.invite.code ? { ...i, used: true } : i));
     }
@@ -7731,15 +7822,56 @@ function bindChrome() {
     completeStudentSession(user, user.providers?.includes("google") ? "Google account verified" : "Welcome to Bizgarh");
   });
 
-  bindChromeOnce(document.getElementById("otpSavePass"), "click", () => {
+  bindChromeOnce(document.getElementById("otpSavePass"), "click", async (e) => {
     const pass = document.querySelector("#otpStepReset [name=password]")?.value || "";
-    if (pass.length < 4) { toast("Password must be at least 4 characters"); return; }
-    const email = AuthPending?.email;
-    const user = findStudent(email);
-    if (!user) { toast("Account not found"); return; }
-    upsertUser({ ...user, password: pass });
-    AuthPending = null;
-    completeStudentSession({ ...user, password: pass }, "Password updated");
+    if (pass.length < 4) {
+      setAuthStatus("otpResetStatus", "Password must be at least 4 characters.", true);
+      return;
+    }
+    const email = normEmail(AuthPending?.email || "");
+    const resetToken = String(AuthPending?.resetToken || "");
+    if (!email || !resetToken) {
+      setAuthStatus("otpResetStatus", "Reset session expired. Please request a new code.", true);
+      return;
+    }
+    const btn = e.currentTarget;
+    const origLabel = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Updating…";
+    setAuthStatus("otpResetStatus", "", false);
+    try {
+      const res = await fetch("/api/auth/reset-password", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, resetToken, password: pass, name: findStudent(email)?.name || "" })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        setAuthStatus("otpResetStatus", data.error || "Could not update password. Please request a new code.", true);
+        return;
+      }
+      safeStorageSet("tradeshalaAuthSynced:" + email, "1");
+      const existing = findStudent(email);
+      const fallbackName = email.split("@")[0].replace(/[._-]+/g, " ").trim() || "Learner";
+      const nextUser = {
+        ...(existing || {}),
+        name: data.user?.name || existing?.name || fallbackName,
+        email,
+        password: pass,
+        providers: Array.from(new Set([...(existing?.providers || []), "email"])),
+        emailVerified: true,
+        status: data.user?.status || existing?.status || "active"
+      };
+      upsertUser(nextUser);
+      AuthPending = null;
+      completeStudentSession(nextUser, "Password updated");
+    } catch {
+      setAuthStatus("otpResetStatus", "Could not reach server. Please check your connection and try again.", true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = origLabel;
+    }
   });
 
   bindChromeOnce(document.getElementById("otpResend"), "click", async (e) => {
@@ -7824,6 +7956,7 @@ function openModal(id) {
   closeModals();
   setMobileNav(false);
   clearAllAuthStatuses();
+  document.getElementById("toast")?.classList.remove("show");
   document.getElementById(id)?.classList.add("open");
   document.body.classList.add("modal-open");
   syncAuthViewport();
@@ -7857,11 +7990,11 @@ function requireAuth(next) {
   const st = typeof platformSettings === "function" ? platformSettings() : { publicSignup: true };
   if (!st.publicSignup) {
     openModal("loginModal");
-    toast("Registration is invite-only. Login if you already have an account.");
+    setAuthStatus("loginStatus", "Registration is invite-only. Log in if you already have an account.", false);
     return;
   }
   openModal("signupModal");
-  toast("Create an account to continue");
+  setAuthStatus("signupStatus", "Create an account or log in to continue.", false);
 }
 
 function unlockCourse(id, opts = {}) {
@@ -9886,7 +10019,17 @@ function renderAccountPage() {
         <div class="field"><label>City</label><input name="city" value="${escapeHtml(p.city || "")}"></div>
         <div class="field"><label>Pin code</label><input name="pin" value="${escapeHtml(p.pin || "")}"></div>
         <button class="btn btn-primary btn-block">Save changes</button>
-      </form>`,
+      </form>
+      <div class="info-card" style="margin-top:20px">
+        <h3 style="margin:0 0 6px;font-size:17px">Password &amp; cross-device login</h3>
+        <p class="muted" style="margin:0 0 12px;font-size:13px">Set or update your password so you can sign in with email + password on iPhone, Android, and desktop.</p>
+        <form id="accountPasswordForm" style="display:grid;gap:10px">
+          <div class="field" style="margin:0"><label>Current password <span class="muted">(leave blank if setting for the first time)</span></label><input name="currentPassword" type="password" autocomplete="current-password"></div>
+          <div class="field" style="margin:0"><label>New password</label><input name="newPassword" type="password" autocomplete="new-password" required minlength="4" placeholder="At least 4 characters"></div>
+          <p class="auth-status hidden" id="accountPasswordStatus" role="alert" aria-live="polite"></p>
+          <button class="btn btn-primary" type="submit">Save password</button>
+        </form>
+      </div>`,
     certs: `<h2>My certificates</h2>${certRows.length ? certRows.map((x) => `<div class="info-card" style="margin-bottom:12px"><strong>${escapeHtml(x.c.title)}</strong><div class="cert-mini-links" style="margin-top:8px"><a href="/certificate?course=${x.c.id}">View certificate</a> <button type="button" class="btn btn-primary" data-cert-download="${x.c.id}">Download</button></div></div>`).join("") : `<div class="ld-empty"><p>Finish a classroom to earn a certificate.</p><a class="btn btn-primary" href="/learning">My Learning</a></div>`}`,
     purchases: `<h2>My purchases</h2>${purchaseRows.length ? purchaseRows.map((b) => {
       const open = openPurchase === b.key;
@@ -9973,6 +10116,49 @@ function renderAccountPage() {
     toast("Profile saved");
     paintHeaderAvatar();
     renderAccountPage();
+  });
+  const accPassForm = document.getElementById("accountPasswordForm");
+  accPassForm?.addEventListener("input", () => setAuthStatus("accountPasswordStatus", "", false));
+  accPassForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const currentPassword = f.currentPassword?.value || "";
+    const newPassword = f.newPassword?.value || "";
+    if (newPassword.length < 4) {
+      setAuthStatus("accountPasswordStatus", "New password must be at least 4 characters.", true);
+      return;
+    }
+    const btn = f.querySelector("button[type=submit]");
+    const orig = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
+    try {
+      const res = await fetch("/api/auth/change-password", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: user.email,
+          currentPassword,
+          newPassword,
+          name: row.name || user.name || "",
+          phone: p.phone || ""
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        setAuthStatus("accountPasswordStatus", data.error || "Could not update password.", true);
+        return;
+      }
+      safeStorageSet("tradeshalaAuthSynced:" + normEmail(user.email), "1");
+      upsertUser({ ...row, password: newPassword });
+      setUser({ ...getUser(), password: newPassword });
+      f.reset();
+      setAuthStatus("accountPasswordStatus", "Password saved. You can now log in with this email and password on any device.", false);
+    } catch {
+      setAuthStatus("accountPasswordStatus", "Could not reach server. Please try again.", true);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = orig; }
+    }
   });
   const dpBtn = document.getElementById("profileDpBtn");
   const dpInput = document.getElementById("profileDpInput");
@@ -11317,6 +11503,8 @@ async function startPublicBoot() {
   try { bindControlSyncFlush(); } catch { /* ignore */ }
   // Grant-all enrolls (bizgarh@gmail.com → every public + Control catalog course).
   try { if (typeof ensureCourseAccessGrants === "function") ensureCourseAccessGrants(); } catch { /* ignore */ }
+  // Silently sync existing browser-local password account to server KV once for cross-device login.
+  try { maybeMigrateLocalPasswordAccount(); } catch { /* ignore */ }
   // Cross-device My Courses: hydrate this login's enrolls from commerce KV.
   try { await hydrateMyEnrollsFromRemote(); } catch { /* local enrolls fallback */ }
   // Public learner counts from PAID sales / enrolls (course cards + buy box).
@@ -12341,4 +12529,4 @@ else setTimeout(startPublicBoot, 0);
 /* cache-bust desk256: all-course unlocked test access for saurabh.rajak.9@gmail.com with zero count/KV pollution */
 /* cache-bust desk257: server-side email OTP delivery & anti-spam hardening (no browser OTP display) */
 /* cache-bust desk258: fix mobile VdoCipher double-iframe race, clean single moving watermark, add 5-button classroom playback & lesson controls */
-/* cache-bust desk261: fix iOS Safari login & Email OTP modal stacking, virtual keyboard viewport, autofill, inline error feedback, bfcache loader cleanup & private storage safety */
+/* cache-bust desk262: cross-device server-side PBKDF2 password auth in SALES KV, safe one-time local password migration, and remove duplicate overlapping toast in auth modals */
