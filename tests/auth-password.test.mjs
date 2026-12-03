@@ -171,7 +171,7 @@ test("Cross-device register -> login works, rejects duplicate register (409), an
   assert.equal(loginData.user.name, "Aarav Sharma");
   assertNoSecretLeaks(loginData, "Password@123");
 
-  // Wrong password -> 401 invalid_credentials
+  // Wrong password -> 401 invalid_credentials with clean standard copy
   const badPassRes = await loginHandler({
     request: makeJsonReq("https://www.bizgarh.com/api/auth/login", {
       email: "aarav.crossdevice@example.com",
@@ -183,8 +183,9 @@ test("Cross-device register -> login works, rejects duplicate register (409), an
   const badPassData = await badPassRes.json();
   assert.equal(badPassData.ok, false);
   assert.equal(badPassData.code, "invalid_credentials");
+  assert.equal(badPassData.error, "Incorrect email or password.");
 
-  // Unknown email -> 404 account_not_found
+  // Unknown email -> 404 account_not_found with clean standard copy
   const missingRes = await loginHandler({
     request: makeJsonReq("https://www.bizgarh.com/api/auth/login", {
       email: "nobody.yet@example.com",
@@ -196,6 +197,7 @@ test("Cross-device register -> login works, rejects duplicate register (409), an
   const missingData = await missingRes.json();
   assert.equal(missingData.ok, false);
   assert.equal(missingData.code, "account_not_found");
+  assert.equal(missingData.error, "No account found for this email. Please create an account.");
 });
 
 test("Login rate limiting triggers 429 with Retry-After after repeated failures", async () => {
@@ -556,8 +558,52 @@ test("Isolation invariant: storing auth_user:saurabh.rajak.9@gmail.com causes ZE
   assert.deepEqual(countsData.counts || {}, {});
 });
 
-test("Frontend js/app.js wires cross-device password endpoints, suppresses duplicate auth modal toasts, and cache-busts to desk262", () => {
+test("Direct Create Account (register) for saurabh.rajak.9@gmail.com logs in cross-device on iOS/Android with ZERO commerce/learner pollution", async () => {
+  const kv = createMemoryKv();
+  const env = makeEnv(kv);
+
+  const regRes = await registerHandler({
+    request: new Request("https://www.bizgarh.com/api/auth/register", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: "null",
+        "Sec-Fetch-Site": "same-origin"
+      },
+      body: JSON.stringify({
+        name: "Saurabh Rajak",
+        email: "saurabh.rajak.9@gmail.com",
+        password: "SaurabhDirectPassword1",
+        emailVerified: false
+      })
+    }),
+    env
+  });
+  assert.equal(regRes.status, 201);
+  const regData = await regRes.json();
+  assert.equal(regData.ok, true);
+  assert.equal(regData.user.email, "saurabh.rajak.9@gmail.com");
+  assertNoSecretLeaks(regData, "SaurabhDirectPassword1");
+
+  // Immediately works on second device (Android Chrome / iPhone Safari)
+  const loginRes = await loginHandler({
+    request: makeJsonReq("https://www.bizgarh.com/api/auth/login", {
+      email: "saurabh.rajak.9@gmail.com",
+      password: "SaurabhDirectPassword1"
+    }),
+    env
+  });
+  assert.equal(loginRes.status, 200);
+
+  // Zero commerce:v1 / learner_counts pollution
+  assert.deepEqual(Array.from(kv.store.keys()), ["auth_user:saurabh.rajak.9@gmail.com"]);
+  const commerce = await readCommerceDoc(env);
+  assert.deepEqual(learnerCountsFromDoc(commerce), { counts: {}, courseCount: 0, totalLearners: 0 });
+});
+
+test("Frontend js/app.js supports direct Create account without OTP, clean standard login copy, keepalive migration, and desk263 cache-bust", () => {
   const appSrc = fs.readFileSync(path.join(REPO_ROOT, "js/app.js"), "utf8");
+  const authUsersSrc = fs.readFileSync(path.join(REPO_ROOT, "functions/_shared/auth-users.js"), "utf8");
   const cssSrc = fs.readFileSync(path.join(REPO_ROOT, "css/style.css"), "utf8");
   const indexHtml = fs.readFileSync(path.join(REPO_ROOT, "index.html"), "utf8");
 
@@ -569,6 +615,44 @@ test("Frontend js/app.js wires cross-device password endpoints, suppresses dupli
   assert.match(appSrc, /\/api\/auth\/change-password/);
   assert.match(appSrc, /maybeMigrateLocalPasswordAccount\(\)/);
 
+  // Direct Create Account modal: normal "Create account" submit button, NO forced Email OTP
+  const signupModalStart = appSrc.indexOf('<div class="overlay" id="signupModal">');
+  const signupModalEnd = appSrc.indexOf('<div class="overlay" id="forgotModal">');
+  assert.ok(signupModalStart > 0 && signupModalEnd > signupModalStart);
+  const signupModalHtml = appSrc.slice(signupModalStart, signupModalEnd);
+  assert.match(signupModalHtml, /<button[^>]*type="submit"[^>]*>Create account<\/button>/);
+  assert.doesNotMatch(signupModalHtml, /Send verification code/i);
+
+  const signupHandlerStart = appSrc.indexOf('bindChromeOnce(document.getElementById("signupForm")');
+  const signupHandlerEnd = appSrc.indexOf('bindChromeOnce(document.getElementById("forgotForm")');
+  assert.ok(signupHandlerStart > 0 && signupHandlerEnd > signupHandlerStart);
+  const signupHandler = appSrc.slice(signupHandlerStart, signupHandlerEnd);
+  assert.match(signupHandler, /registerServerAuthAccount\(/);
+  assert.match(signupHandler, /completeStudentSession\(/);
+  assert.doesNotMatch(signupHandler, /requestEmailOtp\(/, "Create account must NOT force Email OTP verification");
+
+  // Optional Login with Email OTP remains strictly inside Login modal
+  const loginModalStart = appSrc.indexOf('<div class="overlay" id="loginModal">');
+  const loginModalEnd = appSrc.indexOf('<div class="overlay" id="emailOtpLoginModal">');
+  assert.ok(loginModalStart > 0 && loginModalEnd > loginModalStart);
+  assert.match(appSrc.slice(loginModalStart, loginModalEnd), /data-open="emailOtpLoginModal">Login with Email OTP</);
+
+  // Zero confusing "No synced password" / "saved on this device" copy anywhere
+  assert.doesNotMatch(appSrc, /No synced password/i);
+  assert.doesNotMatch(appSrc, /saved on this device/i);
+  assert.doesNotMatch(authUsersSrc, /No synced password/i);
+  assert.doesNotMatch(authUsersSrc, /saved on this device/i);
+  assert.match(appSrc, /No account found for this email\. Please create an account\./);
+  assert.match(appSrc, /Incorrect email or password\./);
+
+  // Legacy migration uses keepalive: true, scans USERS_KEY as well as getUser(), and awaits sync before login redirect
+  const syncFnStart = appSrc.indexOf("async function syncLocalPasswordToServer(");
+  const syncFnEnd = appSrc.indexOf("async function registerServerAuthAccount(");
+  assert.ok(syncFnStart > 0 && syncFnEnd > syncFnStart);
+  const syncBlock = appSrc.slice(syncFnStart, syncFnEnd);
+  assert.match(syncBlock, /keepalive:\s*true/);
+  assert.match(syncBlock, /readList\(USERS_KEY\)/);
+
   // Duplicate toast suppression: setAuthStatus, setOtpStatus, openModal hide #toast
   const setAuthStatusStart = appSrc.indexOf("function setAuthStatus(");
   const setAuthStatusBlock = appSrc.slice(setAuthStatusStart, setAuthStatusStart + 500);
@@ -578,19 +662,20 @@ test("Frontend js/app.js wires cross-device password endpoints, suppresses dupli
   const setOtpStatusBlock = appSrc.slice(setOtpStatusStart, setOtpStatusStart + 500);
   assert.match(setOtpStatusBlock, /getElementById\("toast"\)\?\.classList\.remove\("show"\)/);
 
-  // Login form must NOT call toast(...) alongside inline #loginStatus errors
+  // Login form must NOT call toast(...) alongside inline #loginStatus errors, and awaits legacy KV sync
   const loginHandlerStart = appSrc.indexOf('bindChromeOnce(document.getElementById("loginForm")');
   const loginHandlerEnd = appSrc.indexOf('bindChromeOnce(document.getElementById("emailOtpLoginForm")');
   assert.ok(loginHandlerStart > 0 && loginHandlerEnd > loginHandlerStart);
   const loginHandler = appSrc.slice(loginHandlerStart, loginHandlerEnd);
   assert.match(loginHandler, /setAuthStatus\("loginStatus"/);
+  assert.match(loginHandler, /await Promise\.race\(\[\s*syncLocalPasswordToServer\(/);
   assert.doesNotMatch(loginHandler, /\btoast\(/, "loginForm must not fire floating toast over Welcome back heading");
 
   // Mobile modal top padding protects headings from top toast
   assert.match(cssSrc, /padding:\s*calc\(env\(safe-area-inset-top,\s*0px\)\s*\+\s*52px\)\s*0\s*0/);
 
-  // Cache-bust bumped to desk262 everywhere
-  assert.match(indexHtml, /\/js\/app\.js\?v=desk262/);
-  assert.match(indexHtml, /\/css\/style\.css\?v=desk262/);
-  assert.match(appSrc, /desk262/);
+  // Cache-bust bumped to desk263 everywhere
+  assert.match(indexHtml, /\/js\/app\.js\?v=desk263/);
+  assert.match(indexHtml, /\/css\/style\.css\?v=desk263/);
+  assert.match(appSrc, /desk263/);
 });

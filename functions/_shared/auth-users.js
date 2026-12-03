@@ -378,7 +378,7 @@ export async function loginAuthUser({ env, email, password, now }) {
       status: 429,
       code: "rate_limited",
       retryAfterSeconds: rl.retryAfterSeconds,
-      error: `Too many failed login attempts. Please try again in ${Math.max(1, Math.ceil(rl.retryAfterSeconds / 60))} minute(s) or use Email OTP / Google.`
+      error: `Too many failed login attempts. Please try again in ${Math.max(1, Math.ceil(rl.retryAfterSeconds / 60))} minute(s).`
     };
   }
 
@@ -389,7 +389,7 @@ export async function loginAuthUser({ env, email, password, now }) {
       ok: false,
       status: 404,
       code: "account_not_found",
-      error: "No password account found for this email yet."
+      error: "No account found for this email. Please create an account."
     };
   }
 
@@ -409,14 +409,14 @@ export async function loginAuthUser({ env, email, password, now }) {
         status: 429,
         code: "rate_limited",
         retryAfterSeconds: nextRl.retryAfterSeconds,
-        error: `Too many failed login attempts. Please try again in ${Math.max(1, Math.ceil(nextRl.retryAfterSeconds / 60))} minute(s) or use Email OTP / Google.`
+        error: `Too many failed login attempts. Please try again in ${Math.max(1, Math.ceil(nextRl.retryAfterSeconds / 60))} minute(s).`
       };
     }
     return {
       ok: false,
       status: 401,
       code: "invalid_credentials",
-      error: "Incorrect password. Try again, or use Login with Email OTP or Forgot password."
+      error: "Incorrect email or password."
     };
   }
 
