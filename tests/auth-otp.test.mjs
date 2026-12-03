@@ -547,7 +547,7 @@ test("Frontend js/app.js & css/style.css remove all browser OTP generation/displ
   assert.match(appSrc, /\/auth\/" \+ encodeURIComponent\(provider\)/);
   assert.match(appSrc, /saurabh\.rajak\.9@gmail\.com/);
 
-  // Cache-bust updated to desk257
-  assert.match(indexHtml, /\/js\/app\.js\?v=desk257/);
-  assert.match(indexHtml, /\/css\/style\.css\?v=desk257/);
+  // Cache-bust updated to desk258
+  assert.match(indexHtml, /\/js\/app\.js\?v=desk258/);
+  assert.match(indexHtml, /\/css\/style\.css\?v=desk258/);
 });

@@ -50,6 +50,8 @@ function loadDrmModule() {
     Math,
     JSON,
     Array,
+    Set,
+    Map,
     Object,
     String,
     Number,
@@ -341,13 +343,217 @@ test("Desktop Chrome with Widevine plays while desktop browser without CDM stays
   assert.match(copy.toastText, /Chrome, Safari, Edge, or Firefox/);
 });
 
-test("course.html cache-busts drm.js and app.js to desk257 and drm.js has no contradictory hardcoded toast", () => {
+test("course.html cache-busts drm.js and app.js to desk258 and drm.js has no contradictory hardcoded toast", () => {
   const courseHtml = fs.readFileSync(path.join(REPO_ROOT, "course.html"), "utf8");
-  assert.match(courseHtml, /\/js\/drm\.js\?v=desk257/);
-  assert.match(courseHtml, /\/js\/app\.js\?v=desk257/);
-  assert.match(courseHtml, /\/css\/style\.css\?v=desk257/);
+  assert.match(courseHtml, /\/js\/drm\.js\?v=desk258/);
+  assert.match(courseHtml, /\/js\/app\.js\?v=desk258/);
+  assert.match(courseHtml, /\/css\/style\.css\?v=desk258/);
 
   const drmSrc = fs.readFileSync(path.join(REPO_ROOT, "js/drm.js"), "utf8");
   assert.doesNotMatch(drmSrc, /Open in browser \/ Open in Chrome/);
   assert.match(drmSrc, /toast\(copy\.toastText\)/);
+});
+
+test("5-button player control bar renders in exact requested sequence: Prev | 10s Back | Play/Pause | 10s Forward | Next", () => {
+  const Drm = loadDrmModule();
+  assert.deepEqual(
+    Array.from(Drm.PLAYER_CONTROL_SEQUENCE),
+    ["prev-lesson", "back-10", "play-pause", "fwd-10", "next-lesson"]
+  );
+
+  const html = Drm.buildPlayerControlBarHTML();
+  const order = [...html.matchAll(/data-ctrl="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(order, ["prev-lesson", "back-10", "play-pause", "fwd-10", "next-lesson"]);
+
+  const ids = [...html.matchAll(/id="(ctrl(?:PrevLesson|Back10|PlayPause|Fwd10|NextLesson))"/g)].map((m) => m[1]);
+  assert.deepEqual(ids, ["ctrlPrevLesson", "ctrlBack10", "ctrlPlayPause", "ctrlFwd10", "ctrlNextLesson"]);
+});
+
+test("Previous/Next lesson navigation spans modules/sections in exact syllabus order and disables at boundaries", () => {
+  const Drm = loadDrmModule();
+  const lessons = [
+    { t: "Intro Video", kind: "video", vdoId: "a".repeat(32) },
+    { t: "Cheat Sheet PDF", kind: "pdf" },
+    { t: "Module 1 Setup", kind: "video", vdoId: "b".repeat(32) },
+    { t: "Module 2 Entries", kind: "video", vdoId: "c".repeat(32) },
+    { t: "Module 2 Exits", kind: "video", vdoId: "d".repeat(32) }
+  ];
+  const sections = [
+    { title: "Module 1", items: [{ lesson: 0, kind: "video" }, { lesson: 1, kind: "pdf" }, { lesson: 2, kind: "video" }] },
+    { title: "Module 2", items: [{ lesson: 4, kind: "video" }, { lesson: 3, kind: "video" }] }
+  ];
+
+  const seq = Drm.buildOrderedVideoSequence(lessons, sections);
+  assert.deepEqual(Array.from(seq), [0, 2, 4, 3]);
+
+  // First lesson: Previous disabled (-1), Next -> 2
+  assert.equal(Drm.getAdjacentLessonIndex(seq, 0, -1), -1);
+  assert.equal(Drm.getAdjacentLessonIndex(seq, 0, 1), 2);
+
+  // Cross-section transition: Module 1 last (2) -> Module 2 first (4)
+  assert.equal(Drm.getAdjacentLessonIndex(seq, 2, -1), 0);
+  assert.equal(Drm.getAdjacentLessonIndex(seq, 2, 1), 4);
+  assert.equal(Drm.getAdjacentLessonIndex(seq, 4, -1), 2);
+  assert.equal(Drm.getAdjacentLessonIndex(seq, 4, 1), 3);
+
+  // Last lesson: Previous -> 4, Next disabled (-1)
+  assert.equal(Drm.getAdjacentLessonIndex(seq, 3, -1), 4);
+  assert.equal(Drm.getAdjacentLessonIndex(seq, 3, 1), -1);
+
+  // Fallback without custom sections keeps sequential order of playable videos
+  const fallbackSeq = Drm.buildOrderedVideoSequence(lessons, []);
+  assert.deepEqual(Array.from(fallbackSeq), [0, 2, 3, 4]);
+});
+
+test("10s seek clamping and VdoCipher / HTML5 playback bridge work seamlessly", () => {
+  const Drm = loadDrmModule();
+  assert.equal(Drm.computeSeekTarget(4, 120, -10), 0);
+  assert.equal(Drm.computeSeekTarget(25, 120, -10), 15);
+  assert.equal(Drm.computeSeekTarget(25, 120, 10), 35);
+  assert.equal(Drm.computeSeekTarget(115, 120, 10), 120);
+  assert.equal(Drm.computeSeekTarget(0, 0, 10), 10);
+  assert.equal(Drm.computeSeekTarget(0, 0, -10), 0);
+
+  // Simulate VdoCipher VdoPlayer API
+  const listeners = new Map();
+  let playCalls = 0;
+  let pauseCalls = 0;
+  const fakeVdoVideo = {
+    currentTime: 20,
+    duration: 100,
+    paused: true,
+    play() {
+      playCalls++;
+      this.paused = false;
+      (listeners.get("play") || []).forEach((fn) => fn());
+      return Promise.resolve();
+    },
+    pause() {
+      pauseCalls++;
+      this.paused = true;
+      (listeners.get("pause") || []).forEach((fn) => fn());
+    },
+    addEventListener(ev, fn) {
+      if (!listeners.has(ev)) listeners.set(ev, []);
+      listeners.get(ev).push(fn);
+    },
+    removeEventListener(ev, fn) {
+      listeners.set(ev, (listeners.get(ev) || []).filter((x) => x !== fn));
+    }
+  };
+  const fakePlayer = { video: fakeVdoVideo };
+
+  let lastState = null;
+  let vdoMode = true;
+  const fakeHtmlVideo = {
+    currentTime: 50,
+    duration: 200,
+    paused: true,
+    ended: false,
+    play() { this.paused = false; return Promise.resolve(); },
+    pause() { this.paused = true; }
+  };
+
+  const bridge = Drm.createVdoPlaybackBridge({
+    getPlayer: () => fakePlayer,
+    getVideo: () => fakeHtmlVideo,
+    isVdoMode: () => vdoMode,
+    onStateChange: (st) => { lastState = st; }
+  });
+
+  bridge.attachVdoPlayer(fakePlayer);
+  assert.equal(lastState.playing, false);
+  assert.equal(lastState.currentTime, 20);
+  assert.equal(lastState.duration, 100);
+
+  // Play / Pause toggle via VdoPlayer
+  bridge.togglePlay();
+  assert.equal(playCalls, 1);
+  assert.equal(lastState.playing, true);
+
+  bridge.togglePlay();
+  assert.equal(pauseCalls, 1);
+  assert.equal(lastState.playing, false);
+
+  // 10s forward and double-tap 10s backward
+  assert.equal(bridge.seekBy(10), 30);
+  assert.equal(fakeVdoVideo.currentTime, 30);
+  assert.equal(bridge.seekBy(-10), 20);
+  assert.equal(bridge.seekBy(-10), 10);
+  assert.equal(bridge.seekBy(-10), 0);
+  assert.equal(bridge.seekBy(-10), 0);
+
+  // Seek near end clamps to duration
+  fakeVdoVideo.currentTime = 95;
+  assert.equal(bridge.seekBy(10), 100);
+  assert.equal(fakeVdoVideo.currentTime, 100);
+
+  // Ended event updates state and next togglePlay restarts from 0
+  (listeners.get("ended") || []).forEach((fn) => fn());
+  assert.equal(lastState.ended, true);
+  assert.equal(lastState.playing, false);
+  bridge.togglePlay();
+  assert.equal(fakeVdoVideo.currentTime, 0);
+  assert.equal(playCalls, 2);
+
+  // HTML5 non-DRM fallback
+  vdoMode = false;
+  bridge.togglePlay();
+  assert.equal(fakeHtmlVideo.paused, false);
+  assert.equal(bridge.seekBy(-10), 40);
+  assert.equal(fakeHtmlVideo.currentTime, 40);
+  assert.equal(bridge.seekBy(10), 50);
+  assert.equal(fakeHtmlVideo.currentTime, 50);
+  bridge.togglePlay();
+  assert.equal(fakeHtmlVideo.paused, true);
+});
+
+test("single-iframe portal guards, non-blocking overlays, and clean single moving server watermark", async () => {
+  const drmSrc = fs.readFileSync(path.join(REPO_ROOT, "js/drm.js"), "utf8");
+  const appSrc = fs.readFileSync(path.join(REPO_ROOT, "js/app.js"), "utf8");
+  const cssSrc = fs.readFileSync(path.join(REPO_ROOT, "css/style.css"), "utf8");
+
+  // Single-iframe purge + fresh iframe + stale async cancellation
+  assert.match(drmSrc, /function purgeVdoPortalFrames\(keepFrame\)/);
+  assert.match(drmSrc, /function createFreshVdoFrame\(\)/);
+  assert.match(drmSrc, /allow", "encrypted-media; autoplay; fullscreen"/);
+  assert.match(drmSrc, /drmCtl\.signal\.aborted \|\| mySeq !== vdoLoadSeq/);
+
+  // app.js must not re-render courseDetail mid-boot or destroy an active classroom (#drmStage)
+  assert.match(appSrc, /window\.__bizgarhPublicBooted && typeof renderCoursePage === "function" && document\.getElementById\("courseDetail"\) && !document\.getElementById\("drmStage"\)/);
+  assert.match(appSrc, /document\.getElementById\("courseDetail"\) && !document\.getElementById\("drmStage"\) && typeof renderCoursePage === "function"/);
+
+  // Overlay badge must never block touch/clicks and must sit cleanly at top-right
+  assert.match(cssSrc, /\.vdo-drm-badge\s*\{[^}]*top:\s*10px;[^}]*right:\s*10px;[^}]*pointer-events:\s*none;/s);
+
+  // Server-side VdoCipher watermark must be a single clean moving rtext (no triple overlapping annotations)
+  const { issueOtp } = await import("../functions/_shared/vdocipher.js");
+  let capturedBody = null;
+  const origFetch = globalThis.fetch;
+  const origSecret = process.env.VDOCIPHER_API_SECRET;
+  process.env.VDOCIPHER_API_SECRET = "secret_test";
+  globalThis.fetch = async (url, init) => {
+    capturedBody = JSON.parse(init.body);
+    return {
+      ok: true,
+      status: 200,
+      async json() { return { otp: "otp_test", playbackInfo: "pb_test" }; }
+    };
+  };
+  try {
+    await issueOtp({
+      videoId: "a".repeat(32),
+      email: "saurabh.rajak.9@gmail.com",
+      name: "Saurabh Rajak"
+    });
+  } finally {
+    globalThis.fetch = origFetch;
+    if (origSecret === undefined) delete process.env.VDOCIPHER_API_SECRET;
+    else process.env.VDOCIPHER_API_SECRET = origSecret;
+  }
+  assert.ok(capturedBody?.annotate, "VdoCipher OTP payload must include annotate watermark");
+  const marks = JSON.parse(capturedBody.annotate);
+  assert.equal(marks.length, 1, "Must send 1 clean dynamic watermark instead of overlapping stacked annotations");
+  assert.equal(marks[0].type, "rtext");
+  assert.match(marks[0].text, /saurabh\.rajak\.9@gmail\.com/);
 });

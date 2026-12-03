@@ -259,6 +259,299 @@ function drmBadgeLabel(result) {
   return "Protected";
 }
 
+const PLAYER_CONTROL_SEQUENCE = Object.freeze([
+  "prev-lesson",
+  "back-10",
+  "play-pause",
+  "fwd-10",
+  "next-lesson"
+]);
+
+function isPlayableVideoLesson(lesson) {
+  if (!lesson || typeof lesson !== "object") return false;
+  const kind = String(lesson.kind || "video").toLowerCase();
+  return kind !== "pdf" && kind !== "article";
+}
+
+function buildOrderedVideoSequence(lessons, sections) {
+  const list = Array.isArray(lessons) ? lessons : [];
+  if (!list.length) return [];
+  const seen = new Set();
+  const out = [];
+  const pushIdx = (rawIdx) => {
+    const idx = Number(rawIdx);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= list.length) return;
+    if (seen.has(idx)) return;
+    if (!isPlayableVideoLesson(list[idx])) return;
+    seen.add(idx);
+    out.push(idx);
+  };
+  if (Array.isArray(sections)) {
+    for (const sec of sections) {
+      const items = Array.isArray(sec?.items) ? sec.items : [];
+      for (const item of items) {
+        if (item && (item.kind === "pdf" || item.kind === "article")) continue;
+        pushIdx(item?.lesson);
+      }
+    }
+  }
+  for (let i = 0; i < list.length; i++) pushIdx(i);
+  if (!out.length) {
+    for (let i = 0; i < list.length; i++) out.push(i);
+  }
+  return out;
+}
+
+function getAdjacentLessonIndex(sequence, currentLessonIdx, delta) {
+  const seq = Array.isArray(sequence) ? sequence : [];
+  const step = Number(delta) || 0;
+  if (!seq.length || !step) return -1;
+  const pos = seq.indexOf(Number(currentLessonIdx));
+  if (pos < 0) return -1;
+  const nextPos = pos + step;
+  if (nextPos < 0 || nextPos >= seq.length) return -1;
+  return seq[nextPos];
+}
+
+function computeSeekTarget(currentTime, duration, deltaSec) {
+  const cur = Number.isFinite(Number(currentTime)) && Number(currentTime) > 0 ? Number(currentTime) : 0;
+  const dur = Number.isFinite(Number(duration)) && Number(duration) > 0 ? Number(duration) : 0;
+  const raw = cur + (Number(deltaSec) || 0);
+  if (raw <= 0) return 0;
+  if (dur > 0 && raw > dur) return dur;
+  return raw;
+}
+
+function createVdoPlaybackBridge({ getPlayer, getVideo, isVdoMode, onStateChange } = {}) {
+  const state = {
+    playing: false,
+    ended: false,
+    currentTime: 0,
+    duration: 0,
+    ready: false
+  };
+  let boundVideo = null;
+  let boundHandlers = [];
+
+  const emit = () => {
+    if (typeof onStateChange === "function") onStateChange({ ...state });
+  };
+  const detachVdoListeners = () => {
+    if (boundVideo && boundHandlers.length) {
+      for (const [ev, fn] of boundHandlers) {
+        try { boundVideo.removeEventListener?.(ev, fn); } catch { /* ignore */ }
+      }
+    }
+    boundVideo = null;
+    boundHandlers = [];
+  };
+  const readVdoMetrics = (v) => {
+    if (!v) return;
+    try {
+      const t = Number(v.currentTime);
+      if (Number.isFinite(t) && t >= 0) state.currentTime = t;
+    } catch { /* ignore */ }
+    try {
+      const d = Number(v.duration);
+      if (Number.isFinite(d) && d > 0) state.duration = d;
+    } catch { /* ignore */ }
+  };
+  const activeVdoVideo = () => {
+    if (typeof isVdoMode === "function" && !isVdoMode()) return null;
+    const player = typeof getPlayer === "function" ? getPlayer() : null;
+    return player?.video || null;
+  };
+  const activeHtmlVideo = () => (typeof getVideo === "function" ? getVideo() : null);
+
+  return {
+    getState() {
+      return { ...state };
+    },
+    reset() {
+      detachVdoListeners();
+      state.playing = false;
+      state.ended = false;
+      state.currentTime = 0;
+      state.duration = 0;
+      state.ready = false;
+      emit();
+    },
+    syncFromHtmlVideo(v) {
+      if (!v) return;
+      state.playing = !v.paused && !v.ended;
+      state.ended = Boolean(v.ended);
+      state.currentTime = Number.isFinite(v.currentTime) ? v.currentTime : 0;
+      state.duration = Number.isFinite(v.duration) ? v.duration : 0;
+      state.ready = true;
+      emit();
+    },
+    attachVdoPlayer(player) {
+      detachVdoListeners();
+      const v = player?.video;
+      if (!v) return;
+      boundVideo = v;
+      state.ready = true;
+      const bind = (ev, fn) => {
+        try {
+          v.addEventListener?.(ev, fn);
+          boundHandlers.push([ev, fn]);
+        } catch { /* ignore */ }
+      };
+      bind("play", () => {
+        state.playing = true;
+        state.ended = false;
+        readVdoMetrics(v);
+        emit();
+      });
+      bind("playing", () => {
+        state.playing = true;
+        state.ended = false;
+        readVdoMetrics(v);
+        emit();
+      });
+      bind("pause", () => {
+        state.playing = false;
+        readVdoMetrics(v);
+        emit();
+      });
+      bind("ended", () => {
+        state.playing = false;
+        state.ended = true;
+        readVdoMetrics(v);
+        emit();
+      });
+      bind("timeupdate", () => {
+        readVdoMetrics(v);
+        emit();
+      });
+      bind("seeked", () => {
+        readVdoMetrics(v);
+        emit();
+      });
+      bind("loadedmetadata", () => {
+        readVdoMetrics(v);
+        emit();
+      });
+      bind("durationchange", () => {
+        readVdoMetrics(v);
+        emit();
+      });
+      readVdoMetrics(v);
+      try {
+        if (typeof v.paused === "boolean") state.playing = !v.paused;
+      } catch { /* ignore */ }
+      emit();
+    },
+    play() {
+      const vdo = activeVdoVideo();
+      if (vdo) {
+        if (state.ended) {
+          try { vdo.currentTime = 0; } catch { /* ignore */ }
+          state.currentTime = 0;
+          state.ended = false;
+        }
+        try {
+          const p = vdo.play?.();
+          if (p && typeof p.catch === "function") p.catch(() => {});
+        } catch { /* ignore */ }
+        state.playing = true;
+        emit();
+        return true;
+      }
+      const hv = activeHtmlVideo();
+      if (!hv) return false;
+      if (hv.ended || state.ended) {
+        hv.currentTime = 0;
+        state.ended = false;
+      }
+      try {
+        const p = hv.play?.();
+        if (p && typeof p.catch === "function") p.catch(() => {});
+      } catch { /* ignore */ }
+      return true;
+    },
+    pause() {
+      const vdo = activeVdoVideo();
+      if (vdo) {
+        try { vdo.pause?.(); } catch { /* ignore */ }
+        state.playing = false;
+        emit();
+        return true;
+      }
+      const hv = activeHtmlVideo();
+      if (!hv) return false;
+      try { hv.pause?.(); } catch { /* ignore */ }
+      return true;
+    },
+    togglePlay() {
+      const vdo = activeVdoVideo();
+      if (vdo) {
+        let isPaused = !state.playing || state.ended;
+        try {
+          if (typeof vdo.paused === "boolean") isPaused = vdo.paused || state.ended;
+        } catch { /* ignore */ }
+        return isPaused ? this.play() : this.pause();
+      }
+      const hv = activeHtmlVideo();
+      if (!hv) return false;
+      return (hv.paused || hv.ended || state.ended) ? this.play() : this.pause();
+    },
+    seekBy(deltaSec) {
+      const delta = Number(deltaSec) || 0;
+      const vdo = activeVdoVideo();
+      if (vdo) {
+        readVdoMetrics(vdo);
+        const target = computeSeekTarget(state.currentTime, state.duration, delta);
+        try { vdo.currentTime = target; } catch { /* ignore */ }
+        state.currentTime = target;
+        if (target < state.duration || !state.duration) state.ended = false;
+        emit();
+        return target;
+      }
+      const hv = activeHtmlVideo();
+      if (!hv) return 0;
+      const target = computeSeekTarget(hv.currentTime, hv.duration, delta);
+      hv.currentTime = target;
+      state.currentTime = target;
+      if (Number.isFinite(hv.duration) && hv.duration > 0) state.duration = hv.duration;
+      state.ended = false;
+      emit();
+      return target;
+    }
+  };
+}
+
+function buildPlayerControlBarHTML() {
+  return `<div class="cr-ctrl-bar" id="playerCtrlBar" role="region" aria-label="Playback and lesson controls">
+    <div class="cr-ctrl-row">
+      <button type="button" class="cr-ctrl-btn" id="ctrlPrevLesson" data-ctrl="prev-lesson" aria-label="Previous video" title="Previous video (Shift+P)">
+        <span class="cr-ctrl-ico">${ytIcon("prevLesson")}</span>
+        <span class="cr-ctrl-lbl">Prev</span>
+      </button>
+      <button type="button" class="cr-ctrl-btn" id="ctrlBack10" data-ctrl="back-10" aria-label="Rewind 10 seconds" title="Back 10 seconds (J)">
+        <span class="cr-ctrl-ico">${ytIcon("back10")}</span>
+        <span class="cr-ctrl-lbl">-10s</span>
+      </button>
+      <button type="button" class="cr-ctrl-btn cr-ctrl-btn-primary" id="ctrlPlayPause" data-ctrl="play-pause" aria-label="Play" aria-pressed="false" title="Play / Pause (K)">
+        <span class="cr-ctrl-ico" id="ctrlPlayIco">${ytIcon("play")}</span>
+        <span class="cr-ctrl-lbl" id="ctrlPlayLbl">Play</span>
+      </button>
+      <button type="button" class="cr-ctrl-btn" id="ctrlFwd10" data-ctrl="fwd-10" aria-label="Forward 10 seconds" title="Forward 10 seconds (L)">
+        <span class="cr-ctrl-ico">${ytIcon("fwd10")}</span>
+        <span class="cr-ctrl-lbl">+10s</span>
+      </button>
+      <button type="button" class="cr-ctrl-btn" id="ctrlNextLesson" data-ctrl="next-lesson" aria-label="Next video" title="Next video (Shift+N)">
+        <span class="cr-ctrl-ico">${ytIcon("nextLesson")}</span>
+        <span class="cr-ctrl-lbl">Next</span>
+      </button>
+    </div>
+    <div class="cr-ctrl-meta">
+      <span class="cr-ctrl-pos" id="ctrlLessonPos"></span>
+      <span class="cr-ctrl-time" id="ctrlTime">0:00</span>
+    </div>
+  </div>`;
+}
+
 function shieldId() {
   const u = getUser();
   const raw = `${u?.email || "guest"}|${navigator.userAgent}|${screen.width}x${screen.height}|${Date.now().toString().slice(0, 8)}`;
@@ -288,6 +581,10 @@ function ytIcon(name) {
     play: `<svg viewBox="0 0 36 36" aria-hidden="true"><path fill="currentColor" d="M 11 8 L 11 28 L 28 18 Z"/></svg>`,
     pause: `<svg viewBox="0 0 36 36" aria-hidden="true"><path fill="currentColor" d="M12 10h4.5v16H12zm7.5 0H24v16h-4.5z"/></svg>`,
     replay: `<svg viewBox="0 0 36 36" aria-hidden="true"><path fill="currentColor" d="M18 8a10 10 0 1 0 9.5 13h-2.1A8 8 0 1 1 18 10V6l6 5-6 5v-4z"/></svg>`,
+    prevLesson: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>`,
+    nextLesson: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 18l8.5-6L6 6zm10-12h2v12h-2z"/></svg>`,
+    back10: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M11.99 5V1l-5 5 5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6h-2c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"/><text x="12" y="15.8" text-anchor="middle" font-size="6.8" font-weight="800" fill="currentColor" font-family="system-ui,sans-serif">10</text></svg>`,
+    fwd10: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12.01 5V1l5 5-5 5V7c-3.31 0-6 2.69-6 6s2.69 6 6 6 6-2.69 6-6h2c0 4.42-3.58 8-8 8s-8-3.58-8-8 3.58-8 8-8z"/><text x="12" y="15.8" text-anchor="middle" font-size="6.8" font-weight="800" fill="currentColor" font-family="system-ui,sans-serif">10</text></svg>`,
     next: `<svg viewBox="0 0 36 36" aria-hidden="true"><path fill="currentColor" d="M10 10v16l11-8zm13 0h3v16h-3z"/></svg>`,
     vol: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05c1.48-.73 2.5-2.24 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>`,
     volLow: `<svg viewBox="0 0 36 36" aria-hidden="true"><path fill="currentColor" d="M8 14h5.2L20 9v18l-6.8-5H8zm14.2-3.2c1.9 1.7 3 4.1 3 7.2s-1.1 5.5-3 7.2v-2.5c1.2-1.3 1.9-3 1.9-4.7s-.7-3.4-1.9-4.7z"/></svg>`,
@@ -421,6 +718,7 @@ function renderLearnPage() {
             <button type="button" class="btn btn-primary" id="keysClose">Got it</button>
           </div>
         </div>
+        ${buildPlayerControlBarHTML()}
         ${onCoursePage ? `<h2 class="cr-lesson-title" id="lessonTitle">${escapeHtml(LESSONS[0].t)}</h2>` : `<h1 class="cr-lesson-title" id="lessonTitle">${escapeHtml(LESSONS[0].t)}</h1>`}
         <p class="muted" style="margin-top:6px">${c.title} · ${c.instructor}</p>
         ${onCoursePage ? `<p class="cr-note">Watermarked to <strong>${escapeHtml(user.email)}</strong>. Recording or sharing is a license breach.</p>` : ""}
@@ -442,7 +740,7 @@ function renderLearnPage() {
   }
 
   const video = document.getElementById("drmVideo");
-  const vdoFrame = document.getElementById("vdoFrame");
+  let vdoFrame = document.getElementById("vdoFrame");
   const drmChip = document.getElementById("drmChip");
   const drmError = document.getElementById("drmError");
   const canvas = document.getElementById("drmCanvas");
@@ -454,6 +752,15 @@ function renderLearnPage() {
   const loadEl = document.getElementById("playerLoad");
   const stage = document.getElementById("drmStage");
   const titleEl = document.getElementById("lessonTitle");
+  const ctrlPrevLesson = document.getElementById("ctrlPrevLesson");
+  const ctrlBack10 = document.getElementById("ctrlBack10");
+  const ctrlPlayPause = document.getElementById("ctrlPlayPause");
+  const ctrlPlayIco = document.getElementById("ctrlPlayIco");
+  const ctrlPlayLbl = document.getElementById("ctrlPlayLbl");
+  const ctrlFwd10 = document.getElementById("ctrlFwd10");
+  const ctrlNextLesson = document.getElementById("ctrlNextLesson");
+  const ctrlLessonPos = document.getElementById("ctrlLessonPos");
+  const ctrlTime = document.getElementById("ctrlTime");
   const seekWrap = document.getElementById("seekWrap");
   const bufBar = document.getElementById("bufBar");
   const playBar = document.getElementById("playBar");
@@ -469,6 +776,8 @@ function renderLearnPage() {
   const drmCtl = new AbortController();
   window.__drmCtl = drmCtl;
   const drmSig = { signal: drmCtl.signal };
+  const syllabusSections = typeof curriculumFromLessons === "function" ? curriculumFromLessons(c) : [];
+  const videoSequence = buildOrderedVideoSequence(LESSONS, syllabusSections);
   let currentLesson = 0;
   let blobUrl = "";
   let wx = 48;
@@ -477,11 +786,18 @@ function renderLearnPage() {
   let wmTimer = 0;
   let waitTimer = 0;
   let vdoWatch = 0;
+  let vdoLoadSeq = 0;
+  let activeVdoPlayer = null;
+  let stageResizeObs = null;
   window.__drmTeardown = () => {
     painting = false;
+    vdoLoadSeq++;
+    activeVdoPlayer = null;
     clearInterval(wmTimer);
     clearTimeout(waitTimer);
     clearInterval(vdoWatch);
+    try { stageResizeObs?.disconnect(); } catch { /* ignore */ }
+    stageResizeObs = null;
     clearVdo();
     drmCtl.abort();
   };
@@ -717,10 +1033,76 @@ function renderLearnPage() {
     placeVdoPortal();
     requestAnimationFrame(placeVdoPortal);
   }
-  function mountVdoPortal(badgeText) {
-    if (!vdoFrame) return;
+  function createFreshVdoFrame() {
+    const f = document.createElement("iframe");
+    f.id = "vdoFrame";
+    f.className = "vdo-frame";
+    f.title = "Protected lesson";
+    f.setAttribute("allow", "encrypted-media; autoplay; fullscreen");
+    f.setAttribute("allowfullscreen", "");
+    f.setAttribute("webkitallowfullscreen", "");
+    f.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
+    f.hidden = false;
+    return f;
+  }
+  function purgeVdoPortalFrames(keepFrame) {
+    const host = document.getElementById("vdoPortal");
+    if (!host) return;
+    host.querySelectorAll("iframe.vdo-frame").forEach((el) => {
+      if (keepFrame && el === keepFrame) return;
+      try { el.removeAttribute("src"); } catch { /* ignore */ }
+      try { el.remove(); } catch { /* ignore */ }
+    });
+  }
+  function syncControlBar(st) {
+    const prevIdx = getAdjacentLessonIndex(videoSequence, currentLesson, -1);
+    const nextIdx = getAdjacentLessonIndex(videoSequence, currentLesson, 1);
+    const seqPos = videoSequence.indexOf(currentLesson);
+    if (ctrlPrevLesson) {
+      const noPrev = prevIdx < 0;
+      ctrlPrevLesson.disabled = noPrev;
+      ctrlPrevLesson.setAttribute("aria-disabled", noPrev ? "true" : "false");
+    }
+    if (ctrlNextLesson) {
+      const noNext = nextIdx < 0;
+      ctrlNextLesson.disabled = noNext;
+      ctrlNextLesson.setAttribute("aria-disabled", noNext ? "true" : "false");
+    }
+    if (ctrlLessonPos) {
+      if (seqPos >= 0 && videoSequence.length > 0) {
+        ctrlLessonPos.textContent = `Lesson ${seqPos + 1} of ${videoSequence.length}`;
+      } else {
+        ctrlLessonPos.textContent = "";
+      }
+    }
+    const isPlaying = Boolean(st?.playing);
+    const isEnded = Boolean(st?.ended);
+    if (ctrlPlayPause && ctrlPlayIco && ctrlPlayLbl) {
+      ctrlPlayIco.innerHTML = ytIcon(isPlaying ? "pause" : (isEnded ? "replay" : "play"));
+      ctrlPlayLbl.textContent = isPlaying ? "Pause" : (isEnded ? "Replay" : "Play");
+      ctrlPlayPause.setAttribute("aria-label", isPlaying ? "Pause" : (isEnded ? "Replay" : "Play"));
+      ctrlPlayPause.setAttribute("aria-pressed", isPlaying ? "true" : "false");
+    }
+    if (ctrlTime) {
+      const cur = Number(st?.currentTime || 0);
+      const dur = Number(st?.duration || 0);
+      ctrlTime.textContent = dur > 0 ? `${fmt(cur)} / ${fmt(dur)}` : fmt(cur);
+    }
+  }
+  const playbackBridge = createVdoPlaybackBridge({
+    getPlayer: () => activeVdoPlayer,
+    getVideo: () => video,
+    isVdoMode: () => stage.classList.contains("is-vdo"),
+    onStateChange: (st) => syncControlBar(st)
+  });
+
+  function mountVdoPortal(badgeText, frameEl) {
+    const targetFrame = frameEl || vdoFrame;
+    if (!targetFrame) return;
     const host = ensureVdoPortal();
-    if (vdoFrame.parentElement !== host) host.appendChild(vdoFrame);
+    // Always purge any stale iframe so #vdoPortal can never stack two DRM iframes on top of each other.
+    purgeVdoPortalFrames(targetFrame);
+    if (targetFrame.parentElement !== host) host.appendChild(targetFrame);
     let badge = host.querySelector(".vdo-drm-badge");
     if (!badge) {
       badge = document.createElement("span");
@@ -728,8 +1110,8 @@ function renderLearnPage() {
       host.appendChild(badge);
     }
     badge.textContent = badgeText || drmBadgeLabel(drmState);
-    vdoFrame.hidden = false;
-    vdoFrame.removeAttribute("hidden");
+    targetFrame.hidden = false;
+    targetFrame.removeAttribute("hidden");
     host.hidden = false;
     host.removeAttribute("hidden");
     host.style.visibility = "";
@@ -737,10 +1119,8 @@ function renderLearnPage() {
     placeVdoPortal();
   }
   function unmountVdoPortal() {
+    purgeVdoPortalFrames(null);
     const host = document.getElementById("vdoPortal");
-    if (vdoFrame && stage && vdoFrame.parentElement !== stage) {
-      stage.appendChild(vdoFrame);
-    }
     if (host) host.hidden = true;
     document.documentElement.classList.remove("drm-vdo");
   }
@@ -802,13 +1182,20 @@ ${statusLine}`;
   drmSupport();
 
   function clearVdo() {
+    activeVdoPlayer = null;
+    stopVdoWatch();
+    playbackBridge.reset();
     stage.classList.remove("is-vdo");
     stage.style.height = "";
     unmountVdoPortal();
     if (drmChip) drmChip.textContent = "Protected";
     if (vdoFrame) {
-      vdoFrame.removeAttribute("src");
+      try { vdoFrame.removeAttribute("src"); } catch { /* ignore */ }
       vdoFrame.hidden = true;
+      if (vdoFrame.parentElement) {
+        try { vdoFrame.remove(); } catch { /* ignore */ }
+      }
+      vdoFrame = null;
     }
   }
   function showDrmError(msg) {
@@ -860,7 +1247,8 @@ ${statusLine}`;
     }
   }
   function paintEndCard(awarded) {
-    const hasNextLesson = currentLesson < LESSONS.length - 1;
+    const nextIdx = getAdjacentLessonIndex(videoSequence, currentLesson, 1);
+    const hasNextLesson = nextIdx >= 0;
     endCard.hidden = false;
     if (vdoFrame) vdoFrame.style.pointerEvents = "none";
     const host = document.getElementById("vdoPortal");
@@ -879,7 +1267,7 @@ ${statusLine}`;
     }
     endCard.classList.remove("is-upsell");
     endCard.innerHTML = `<p>Up next</p>
-      <h3 id="endTitle">${escapeHtml(LESSONS[currentLesson + 1].t)}</h3>
+      <h3 id="endTitle">${escapeHtml(LESSONS[nextIdx].t)}</h3>
       <div class="yt-end-actions">
         <button type="button" class="yt-end-play" id="endPlay">Play next</button>
         <button type="button" id="endCancel">Cancel</button>
@@ -924,7 +1312,7 @@ ${statusLine}`;
     setPlaying(false);
     playBtn.innerHTML = ytIcon("replay");
     stopVdoWatch();
-    const last = currentLesson >= LESSONS.length - 1;
+    const last = getAdjacentLessonIndex(videoSequence, currentLesson, 1) < 0;
     const awarded = last
       ? completeClassroom()
       : (typeof markLessonDone === "function" ? markLessonDone(user.email, c.id, currentLesson) : null);
@@ -949,7 +1337,9 @@ ${statusLine}`;
       } catch { /* iframe API not ready */ }
     }, 700);
   }
-  async function loadVdoLesson(videoId) {
+  async function loadVdoLesson(videoId, { autoplay = false, seq = 0 } = {}) {
+    const mySeq = seq || ++vdoLoadSeq;
+    const isStale = () => drmCtl.signal.aborted || mySeq !== vdoLoadSeq;
     clearVdo();
     hideDrmError();
     video.pause();
@@ -958,6 +1348,7 @@ ${statusLine}`;
     // Gate only when neither Widevine nor Apple FairPlay is available (or in a restricted
     // social in-app WebView) so DRM stays enforced without false-blocking iOS/Android browsers.
     const drm = await drmSupport(true);
+    if (isStale()) return;
     if (!hasDrmSupport(drm)) {
       const err = new Error("DRM_UNAVAILABLE");
       err.code = "DRM_UNAVAILABLE";
@@ -965,32 +1356,58 @@ ${statusLine}`;
       throw err;
     }
     const badgeLabel = drmBadgeLabel(drm);
+    const frame = createFreshVdoFrame();
+    vdoFrame = frame;
     stage.classList.add("is-vdo");
     sizeVdoShell();
-    mountVdoPortal(badgeLabel);
+    mountVdoPortal(badgeLabel, frame);
     reportDrmMode({ mode: "vdocipher", vdoId: videoId, mounted: true });
     if (drmChip) drmChip.textContent = badgeLabel;
     const data = await fetchVdoOtp(videoId);
+    if (isStale()) return;
     await ensureVdoPlayerApi().catch(() => {});
+    if (isStale()) return;
     const src = "https://player.vdocipher.com/v2/?otp=" + encodeURIComponent(data.otp)
       + "&playbackInfo=" + encodeURIComponent(data.playbackInfo)
       + "&primaryColor=4F46E5";
     await new Promise((resolve, reject) => {
       const t = setTimeout(() => reject(new Error("DRM player timed out")), 20000);
-      vdoFrame.addEventListener("load", () => { clearTimeout(t); resolve(); }, { once: true });
-      mountVdoPortal(badgeLabel);
-      vdoFrame.src = src;
+      const onLoad = () => {
+        clearTimeout(t);
+        resolve();
+      };
+      frame.addEventListener("load", onLoad, { once: true });
+      if (isStale()) {
+        clearTimeout(t);
+        frame.removeEventListener("load", onLoad);
+        resolve();
+        return;
+      }
+      mountVdoPortal(badgeLabel, frame);
+      frame.src = src;
     });
+    if (isStale()) {
+      try { frame.removeAttribute("src"); frame.remove(); } catch { /* ignore */ }
+      return;
+    }
     sizeVdoShell();
     try {
-      const player = window.VdoPlayer && window.VdoPlayer.getInstance(vdoFrame);
-      if (player) hookVdoEnded(player);
+      const player = window.VdoPlayer && window.VdoPlayer.getInstance(frame);
+      if (player) {
+        activeVdoPlayer = player;
+        playbackBridge.attachVdoPlayer(player);
+        hookVdoEnded(player);
+        if (autoplay) playbackBridge.play();
+      }
     } catch { /* iframe still plays without API hooks */ }
   }
 
-  async function loadLesson(i) {
+  async function loadLesson(i, opts = {}) {
     if (i < 0 || i >= LESSONS.length) return;
+    const myLoadSeq = ++vdoLoadSeq;
+    const isStale = () => drmCtl.signal.aborted || myLoadSeq !== vdoLoadSeq;
     currentLesson = i;
+    syncControlBar(playbackBridge.getState());
     const watcher = getUser();
     if (watcher && c?.id && typeof patchProgress === "function") {
       patchProgress(watcher.email, c.id, { lastIdx: i });
@@ -1046,7 +1463,8 @@ ${statusLine}`;
           toast("Protected lesson needs a VdoCipher id");
           return;
         }
-        await loadVdoLesson(vdoId);
+        await loadVdoLesson(vdoId, { autoplay: Boolean(opts.autoplay), seq: myLoadSeq });
+        if (isStale()) return;
         loadEl.classList.remove("show");
         showUi();
         return;
@@ -1058,12 +1476,14 @@ ${statusLine}`;
         playUrl = LESSONS[i].src;
       } else if (LESSONS[i].fileKey && typeof getVideoBlob === "function") {
         const blob = await getVideoBlob(LESSONS[i].fileKey);
+        if (isStale()) return;
         if (blob) {
           blobUrl = URL.createObjectURL(blob);
           playUrl = blobUrl;
           fromBlob = true;
         }
       }
+      if (isStale()) return;
       if (!playUrl) {
         clearTimeout(waitTimer);
         loadEl.classList.remove("show");
@@ -1074,6 +1494,7 @@ ${statusLine}`;
       if (fromBlob) blobUrl = playUrl;
       video.src = playUrl;
     } catch (err) {
+      if (isStale()) return;
       clearVdo();
       clearTimeout(waitTimer);
       loadEl.classList.remove("show");
@@ -1139,14 +1560,40 @@ ${statusLine}`;
     togglePlay();
     flashBezel(willPlay ? "play" : "pause");
   });
-  function goNextLesson() {
-    if (currentLesson >= LESSONS.length - 1) {
-      finishLesson();
+  function goPrevLesson() {
+    const prevIdx = getAdjacentLessonIndex(videoSequence, currentLesson, -1);
+    if (prevIdx < 0) return;
+    loadLesson(prevIdx, { autoplay: true });
+  }
+  function goNextLesson(opts = {}) {
+    const nextIdx = getAdjacentLessonIndex(videoSequence, currentLesson, 1);
+    if (nextIdx < 0) {
+      if (opts.allowComplete !== false) finishLesson();
       return;
     }
     if (typeof markLessonDone === "function") markLessonDone(user.email, c.id, currentLesson);
-    loadLesson(currentLesson + 1);
+    loadLesson(nextIdx, { autoplay: true });
   }
+  ctrlPrevLesson?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    goPrevLesson();
+  });
+  ctrlBack10?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    playbackBridge.seekBy(-10);
+  });
+  ctrlPlayPause?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    playbackBridge.togglePlay();
+  });
+  ctrlFwd10?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    playbackBridge.seekBy(10);
+  });
+  ctrlNextLesson?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    goNextLesson({ allowComplete: false });
+  });
   document.getElementById("nextBtn").addEventListener("click", (e) => {
     e.stopPropagation();
     goNextLesson();
@@ -1241,6 +1688,10 @@ ${statusLine}`;
   }, drmSig);
   window.addEventListener("scroll", placeVdoPortal, { ...drmSig, passive: true });
   window.addEventListener("orientationchange", sizeCanvas, drmSig);
+  if (typeof ResizeObserver === "function") {
+    stageResizeObs = new ResizeObserver(() => placeVdoPortal());
+    try { stageResizeObs.observe(stage); } catch { /* ignore */ }
+  }
   if (window.visualViewport) {
     window.visualViewport.addEventListener("resize", placeVdoPortal, drmSig);
     window.visualViewport.addEventListener("scroll", placeVdoPortal, drmSig);
@@ -1271,7 +1722,7 @@ ${statusLine}`;
       return;
     }
     if (e.target.closest("#endPlay")) {
-      loadLesson(currentLesson + 1);
+      goNextLesson({ allowComplete: false });
       return;
     }
     if (e.target.closest("#endCancel")) hideEndCard();
@@ -1301,22 +1752,31 @@ ${statusLine}`;
   seekWrap.addEventListener("pointerup", () => { dragging = false; });
   seekWrap.addEventListener("pointerleave", () => { if (!dragging) seekWrap.classList.remove("tip"); });
 
-  video.addEventListener("ended", finishLesson);
+  video.addEventListener("ended", () => {
+    playbackBridge.syncFromHtmlVideo(video);
+    finishLesson();
+  });
   video.addEventListener("play", () => {
     ended = false;
     setPlaying(true);
+    playbackBridge.syncFromHtmlVideo(video);
   });
   video.addEventListener("pause", () => {
     setPlaying(false);
     stage.classList.add("show-ui");
+    playbackBridge.syncFromHtmlVideo(video);
   });
-  video.addEventListener("timeupdate", updateBars);
+  video.addEventListener("timeupdate", () => {
+    updateBars();
+    playbackBridge.syncFromHtmlVideo(video);
+  });
   video.addEventListener("progress", updateBars);
   video.addEventListener("loadedmetadata", () => {
     setRate(rate);
     applyQuality();
     updateBars();
     paintChapters();
+    playbackBridge.syncFromHtmlVideo(video);
     if (!video.videoWidth && video.duration > 0) {
       toast("This file has no playable video in Chrome. Re-upload as H.264 MP4.");
     }
@@ -1402,12 +1862,12 @@ ${statusLine}`;
   }, drmSig);
   list?.addEventListener("click", (e) => {
     const b = e.target.closest("[data-lesson]");
-    if (b) loadLesson(Number(b.dataset.lesson));
+    if (b) loadLesson(Number(b.dataset.lesson), { autoplay: true });
   });
   document.getElementById("courseOverview")?.addEventListener("click", (e) => {
     const b = e.target.closest("[data-lesson]");
     if (!b) return;
-    loadLesson(Number(b.dataset.lesson));
+    loadLesson(Number(b.dataset.lesson), { autoplay: true });
     document.getElementById("drmStage")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   });
 
@@ -1446,8 +1906,11 @@ ${statusLine}`;
     if (onCoursePage && !inClassroom(e.target) && !document.fullscreenElement) return;
     if (typeInField(e) || (e.ctrlKey && k !== "/") || e.metaKey || e.altKey) return;
     if (stage.classList.contains("is-vdo")) {
-      if (e.shiftKey && k === "n") { e.preventDefault(); goNextLesson(); }
-      if (e.shiftKey && k === "p") { e.preventDefault(); loadLesson(currentLesson - 1); }
+      if (e.shiftKey && k === "n") { e.preventDefault(); goNextLesson({ allowComplete: false }); return; }
+      if (e.shiftKey && k === "p") { e.preventDefault(); goPrevLesson(); return; }
+      if (k === " " || k === "k") { e.preventDefault(); playbackBridge.togglePlay(); return; }
+      if (k === "j" || k === "arrowleft") { e.preventDefault(); playbackBridge.seekBy(-10); return; }
+      if (k === "l" || k === "arrowright") { e.preventDefault(); playbackBridge.seekBy(10); return; }
       return;
     }
     if (e.key === "?" || (e.shiftKey && e.key === "/")) {
@@ -1537,7 +2000,13 @@ if (typeof window !== "undefined") {
     probeWidevine,
     probeDrmSupport,
     hasDrmSupport,
-    drmBadgeLabel
+    drmBadgeLabel,
+    PLAYER_CONTROL_SEQUENCE,
+    buildOrderedVideoSequence,
+    getAdjacentLessonIndex,
+    computeSeekTarget,
+    createVdoPlaybackBridge,
+    buildPlayerControlBarHTML
   };
   window.renderLearnPage = renderLearnPage;
 }
