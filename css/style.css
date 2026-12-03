@@ -11036,3 +11036,112 @@ html.bg-js [data-seo-fallback] > .bg-seo-loader {
   .wb-body .section { padding: 32px 0; }
   #call form .btn-primary, #call .btn-primary[type="submit"] { width: 100%; min-height: 50px; }
 }
+
+/* desk279: login / sign-up / OTP sheets on phones. A real bottom sheet: grab handle, compact social row,
+   tall soft inputs, and the main button pinned to the bottom so it is never cut off. Desktop untouched. */
+@media (max-width: 640px) {
+  .overlay:has(> .auth-modal) { padding-top: calc(env(safe-area-inset-top, 0px) + 28px); background: rgba(7, 11, 24, .55); }
+  .auth-modal {
+    padding: 30px 20px 0;
+    border-radius: 28px 28px 0 0;
+    border: 0;
+    box-shadow: 0 -18px 60px rgba(15, 23, 42, .28);
+    background:
+      radial-gradient(120% 40% at 0% 0%, rgba(99, 102, 241, .10), transparent 60%),
+      radial-gradient(90% 32% at 100% 0%, rgba(225, 29, 116, .08), transparent 60%),
+      #fff;
+    animation: authSheetIn .42s cubic-bezier(.22, 1, .36, 1);
+    scroll-padding-bottom: 96px;
+  }
+  @keyframes authSheetIn { from { transform: translateY(40%); opacity: .4; } to { transform: none; opacity: 1; } }
+  .auth-modal::before { height: 0; }
+  /* grab handle */
+  .auth-modal::after {
+    content: "";
+    position: absolute;
+    top: 9px;
+    left: 50%;
+    width: 42px;
+    height: 5px;
+    margin-left: -21px;
+    border-radius: 999px;
+    background: #e2e8f0;
+  }
+  .auth-modal .close-x {
+    top: 16px;
+    right: 14px;
+    width: 38px;
+    height: 38px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: #f1f5f9;
+    color: #0f172a;
+    font-size: 22px;
+    line-height: 1;
+    z-index: 3;
+  }
+  .auth-modal h3 { font-size: 27px; line-height: 1.1; letter-spacing: -0.04em; padding-right: 48px; }
+  .auth-modal > .muted, .auth-modal #otpStepCode > .muted { margin-top: 6px; font-size: 14.5px; line-height: 1.45; }
+
+  /* social: one compact row, icon beside the word */
+  .auth-modal .auth-social { gap: 10px; margin: 18px 0 0; }
+  .auth-modal .auth-sbtn {
+    flex-direction: row;
+    gap: 9px;
+    height: 52px;
+    padding: 0 10px;
+    border-radius: 16px;
+    border-color: #e2e8f0;
+    font-size: 14.5px;
+    font-weight: 800;
+    color: #0f172a;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, .05);
+  }
+  .auth-modal .auth-sico { width: 22px; height: 22px; }
+  .auth-modal .auth-or { margin: 16px 0 6px; }
+
+  /* fields */
+  .auth-modal .field { margin: 12px 0; }
+  .auth-modal .field > label { font-size: 13px; font-weight: 750; color: #334155; margin-bottom: 7px; }
+  .auth-modal .field input {
+    height: 52px;
+    padding: 0 16px;
+    border-radius: 15px;
+    border: 1.5px solid #e2e8f0;
+    background: #f8fafc;
+    font-size: 16.5px;
+    transition: border-color .2s, box-shadow .2s, background .2s;
+  }
+  .auth-modal .field input::placeholder { color: #94a3b8; }
+  .auth-modal .field input:focus {
+    background: #fff;
+    border-color: #6366f1;
+    box-shadow: 0 0 0 4px rgba(99, 102, 241, .14);
+  }
+  .auth-modal .auth-forgot-row { margin: 0 0 8px; }
+  .auth-modal .auth-status { border-radius: 14px; padding: 11px 14px; font-size: 13.5px; }
+  .auth-modal #signupNote:empty { display: none; }
+  .auth-modal .otp-row input { height: 56px; border-radius: 14px; font-size: 22px; }
+
+  /* main button pinned to the bottom of the sheet, over a soft white fade */
+  .auth-modal .btn-primary.btn-block {
+    position: sticky;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    z-index: 2;
+    min-height: 56px;
+    margin-top: 6px;
+    border-radius: 18px;
+    font-size: 16.5px;
+    font-weight: 800;
+    letter-spacing: .01em;
+    background: linear-gradient(100deg, #4f46e5 0%, #6d28d9 55%, #c026d3 100%);
+    box-shadow: 0 14px 30px rgba(79, 70, 229, .32), 0 22px 0 10px #fff, 0 -18px 22px 6px rgba(255, 255, 255, .92);
+  }
+  .auth-modal .switch { margin: 12px 0 0; padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px)); font-size: 14px; color: #475569; }
+  .auth-modal .switch button { font-size: 14px; font-weight: 800; color: #4f46e5; min-height: 40px; }
+  .auth-modal .auth-otp-actions { padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }
+}
+@media (max-width: 640px) and (prefers-reduced-motion: reduce) {
+  .auth-modal { animation: none; }
+}

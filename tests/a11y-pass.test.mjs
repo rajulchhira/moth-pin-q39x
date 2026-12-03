@@ -33,7 +33,7 @@ test("design-skill audit CSS: readable grey, tap areas, footer headings in order
   assert.match(css, /\.footer h2,\n\.footer h4 \{/);
   assert.match(app, /<h2>Classroom<\/h2>/);
   const index = fs.readFileSync(path.join(REPO_ROOT, "index.html"), "utf8");
-  assert.match(index, /\/css\/style\.css\?v=desk278/);
+  assert.match(index, /\/css\/style\.css\?v=desk279/);
 });
 
 test("JS-rendered pages show the brand loader instead of their SEO fallback while app.js loads", () => {
@@ -98,4 +98,13 @@ test("every page on phones: no stuck loader without an id, friendly empty lists,
   assert.match(app, /function mountCourseBuyBar\(box, c\)/);
   assert.match(css, /\.cd-mbar \{ display: none; \}/);
   assert.match(css, /\.field \.radios label \{/);
+});
+
+test("phone login/sign-up sheet keeps its main button pinned and visible", () => {
+  const css = fs.readFileSync(path.join(REPO_ROOT, "css/style.css"), "utf8");
+  const i = css.indexOf("/* desk279: login / sign-up / OTP sheets on phones.");
+  assert.ok(i > 0);
+  const block = css.slice(i);
+  assert.match(block, /\.auth-modal \.btn-primary\.btn-block \{\n    position: sticky;/);
+  assert.match(block, /\.auth-modal \.auth-sbtn \{\n    flex-direction: row;/);
 });
