@@ -375,7 +375,7 @@ test("catalog sanitizeLessonForRemote preserves PDFs up to 4 MB while keeping 20
   assert.equal(strippedPdf.pdfInline, true);
 });
 
-test("drm.js fullscreen exit + portal hiding, CSS light-theme modal, and desk264 cache-bust are wired", () => {
+test("drm.js fullscreen exit + portal hiding, CSS light-theme modal, and desk265 cache-bust are wired", () => {
   const drmSrc = fs.readFileSync(path.join(REPO_ROOT, "js/drm.js"), "utf8");
   const cssSrc = fs.readFileSync(path.join(REPO_ROOT, "css/style.css"), "utf8");
   const courseHtml = fs.readFileSync(path.join(REPO_ROOT, "course.html"), "utf8");
@@ -392,8 +392,8 @@ test("drm.js fullscreen exit + portal hiding, CSS light-theme modal, and desk264
   assert.match(cssSrc, /\.cr-study-bar\s*\{/);
   assert.match(cssSrc, /\.cd-pdf-badge/);
 
-  // Cache-bust bumped to desk264
-  assert.match(courseHtml, /\/css\/style\.css\?v=desk264/);
-  assert.match(courseHtml, /\/js\/app\.js\?v=desk264/);
-  assert.match(courseHtml, /\/js\/drm\.js\?v=desk264/);
+  // Cache-bust bumped to desk265
+  assert.match(courseHtml, /\/css\/style\.css\?v=desk265/);
+  assert.match(courseHtml, /\/js\/app\.js\?v=desk265/);
+  assert.match(courseHtml, /\/js\/drm\.js\?v=desk265/);
 });
