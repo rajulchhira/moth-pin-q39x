@@ -13,6 +13,7 @@ import crypto from "node:crypto";
 import { salesKv } from "./catalog.js";
 import { mailConfigStatus, sendTransactionalEmail } from "./mail.js";
 import { isTrustedOriginValue, isTrustedRequest } from "./support.js";
+import { issuePasswordResetToken } from "./auth-users.js";
 
 export const OTP_KV_PREFIX = "auth_otp:";
 export const OTP_RL_KV_PREFIX = "auth_otp_rl:";
@@ -477,12 +478,18 @@ export async function verifyOtpChallenge({ env, email, code, purpose, now }) {
   }
 
   await kvDeleteSafe(kv, key);
+  const verifiedPurpose = record.purpose || cleanPurpose || "signup";
+  let resetToken = "";
+  if (verifiedPurpose === "reset") {
+    resetToken = await issuePasswordResetToken({ env, email: cleanEmail, now: ts });
+  }
   return {
     ok: true,
     status: 200,
     verified: true,
     email: cleanEmail,
-    purpose: record.purpose || cleanPurpose || "signup"
+    purpose: verifiedPurpose,
+    ...(resetToken ? { resetToken } : {})
   };
 }
 
