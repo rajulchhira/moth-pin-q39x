@@ -676,6 +676,6 @@ test("Frontend js/app.js supports direct Create account without OTP, clean stand
 
   // Cache-bust bumped to desk265 everywhere
   assert.match(indexHtml, /\/js\/app\.js\?v=desk278/);
-  assert.match(indexHtml, /\/css\/style\.css\?v=desk279/);
+  assert.match(indexHtml, /\/css\/style\.css\?v=desk280/);
   assert.match(appSrc, /desk265/);
 });
