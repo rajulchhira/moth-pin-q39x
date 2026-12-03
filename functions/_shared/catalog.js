@@ -40,8 +40,9 @@ function asArray(raw) {
   return Array.isArray(raw) ? raw : [];
 }
 
-/** Drop oversized inline blobs so KV stays under the write budget. */
+/** Drop oversized inline blobs so KV stays under the write budget (PDFs get a higher ceiling than video/notes). */
 const INLINE_MEDIA_MAX = 200 * 1024;
+const INLINE_PDF_MAX = 4 * 1024 * 1024;
 
 export function sanitizeLessonForRemote(lesson) {
   if (!lesson || typeof lesson !== "object" || Array.isArray(lesson)) return null;
@@ -49,7 +50,8 @@ export function sanitizeLessonForRemote(lesson) {
   for (const key of ["src", "pdf", "notes"]) {
     const v = out[key];
     if (typeof v !== "string") continue;
-    if (v.startsWith("data:") && v.length > INLINE_MEDIA_MAX) {
+    const limit = key === "pdf" ? INLINE_PDF_MAX : INLINE_MEDIA_MAX;
+    if (v.startsWith("data:") && v.length > limit) {
       if (key === "pdf") out.pdfInline = true;
       out[key] = "";
     }

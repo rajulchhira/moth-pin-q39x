@@ -22,9 +22,26 @@ export function mediaCors(origin, methods) {
     "Access-Control-Allow-Origin": ALLOW_ORIGINS.includes(o) ? o : "https://www.bizgarh.com",
     "Access-Control-Allow-Methods": methods || "GET, HEAD, PUT, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Content-Range, X-Staff-Email, X-Staff-Role, X-Staff-Creator, Range",
-    "Access-Control-Expose-Headers": "Accept-Ranges, Content-Length, Content-Range, ETag",
+    "Access-Control-Expose-Headers": "Accept-Ranges, Content-Length, Content-Range, Content-Disposition, ETag",
     "Access-Control-Max-Age": "86400"
   };
+}
+
+export function sanitizeDownloadFilename(raw, fallbackKey) {
+  const base = String(raw || "").trim() || String(fallbackKey || "").split("/").pop() || "study-material.pdf";
+  const cleaned = base
+    .replace(/[\r\n\t\0-\x1f\x7f]/g, " ")
+    .replace(/[\\/:*?"<>|]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned || "study-material.pdf";
+}
+
+export function buildAttachmentHeader(rawName, fallbackKey) {
+  const name = sanitizeDownloadFilename(rawName, fallbackKey);
+  const ascii = name.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "'") || "study-material.pdf";
+  const encoded = encodeURIComponent(name).replace(/[!'()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
 
 export function sanitizeMediaKey(raw) {

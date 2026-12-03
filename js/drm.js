@@ -313,6 +313,297 @@ function getAdjacentLessonIndex(sequence, currentLessonIdx, delta) {
   return seq[nextPos];
 }
 
+function escapeStudyHtml(s) {
+  if (typeof escapeHtml === "function") return escapeHtml(s);
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function sanitizeStudyFilename(rawName, fallbackTitle) {
+  if (typeof window !== "undefined" && window.BizgarhPdf && typeof window.BizgarhPdf.sanitizePdfFilename === "function") {
+    return window.BizgarhPdf.sanitizePdfFilename(rawName, fallbackTitle);
+  }
+  const base = String(rawName || "").trim() || String(fallbackTitle || "").trim() || "study-material";
+  let cleaned = base
+    .replace(/[\r\n\t\0-\x1f\x7f]/g, " ")
+    .replace(/[\\/:*?"<>|]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) cleaned = "study-material";
+  if (!/\.pdf$/i.test(cleaned)) cleaned += ".pdf";
+  return cleaned;
+}
+
+function findSectionForLesson(lessons, sections, lessonIdx) {
+  const list = Array.isArray(lessons) ? lessons : [];
+  const lesson = list[lessonIdx];
+  if (!lesson || !Array.isArray(sections)) return null;
+  for (const sec of sections) {
+    const items = Array.isArray(sec?.items) ? sec.items : [];
+    const hit = items.some((it) => {
+      if (!it) return false;
+      if (Number.isInteger(it.lesson) && it.lesson === lessonIdx) return true;
+      if (lesson.id && (it.id === lesson.id || it.lessonId === lesson.id)) return true;
+      return false;
+    });
+    if (hit) return sec;
+  }
+  if (lesson.sectionId) {
+    return sections.find((sec) => sec && sec.id === lesson.sectionId) || null;
+  }
+  return null;
+}
+
+function findSectionTitleForLesson(lessons, sections, lessonIdx) {
+  const sec = findSectionForLesson(lessons, sections, lessonIdx);
+  return String(sec?.t || sec?.title || "").trim();
+}
+
+/**
+ * Collect all PDF study materials attached to a lesson — both directly on the lesson
+ * (lesson.pdf / lesson.pdfInline / lesson.pdfs / lesson.attachments) and as sibling
+ * kind:"pdf" items inside the same syllabus section (e.g. Slingshot Lesson 3 & Lesson 4).
+ */
+function studyMaterialsForLesson(lessons, sections, lessonIdx) {
+  const list = Array.isArray(lessons) ? lessons : [];
+  const lesson = list[lessonIdx];
+  if (!lesson || typeof lesson !== "object") return [];
+
+  const byId = new Map();
+  list.forEach((l) => {
+    if (l && l.id) byId.set(String(l.id), l);
+  });
+
+  const out = [];
+  const seen = new Set();
+  const pushMat = ({ id, title, pdfName, pdf, pdfInline }) => {
+    const href = String(pdf || "").trim();
+    const inlineFlag = Boolean(pdfInline);
+    if (!href && !inlineFlag) return;
+    const label = String(title || pdfName || "Study Material").replace(/\.pdf$/i, "").trim() || "Study Material";
+    const file = sanitizeStudyFilename(pdfName, label);
+    const dedupeKey = id
+      ? "id:" + String(id)
+      : (href ? "href:" + href.slice(0, 120) + ":" + href.length : "name:" + label.toLowerCase() + "|" + file.toLowerCase());
+    if (seen.has(dedupeKey)) return;
+    seen.add(dedupeKey);
+    out.push({
+      id: String(id || ""),
+      title: label,
+      pdfName: file,
+      pdf: href,
+      available: Boolean(href),
+      pendingUpload: !href && inlineFlag
+    });
+  };
+
+  // 1. Direct PDF on the lesson itself
+  if (lesson.pdf || lesson.pdfInline) {
+    pushMat({
+      id: lesson.id ? lesson.id + ":direct" : "",
+      title: lesson.pdfTitle || lesson.t || "Study Material",
+      pdfName: lesson.pdfName || "",
+      pdf: lesson.pdf || "",
+      pdfInline: Boolean(lesson.pdfInline)
+    });
+  }
+
+  // 2. Optional array attachments (pdfs / attachments / resources)
+  for (const field of ["pdfs", "attachments", "resources"]) {
+    const arr = Array.isArray(lesson[field]) ? lesson[field] : [];
+    for (let i = 0; i < arr.length; i++) {
+      const a = arr[i];
+      if (!a || typeof a !== "object") continue;
+      const url = String(a.pdf || a.url || a.href || "").trim();
+      const isPdf = String(a.kind || a.type || "").toLowerCase().includes("pdf")
+        || /\.pdf(?:[?#]|$)/i.test(url)
+        || /\.pdf$/i.test(String(a.pdfName || a.name || a.filename || ""))
+        || Boolean(a.pdfInline);
+      if (!isPdf) continue;
+      pushMat({
+        id: a.id || (lesson.id ? `${lesson.id}:${field}:${i}` : ""),
+        title: a.title || a.t || a.name || a.pdfName || "Study Material",
+        pdfName: a.pdfName || a.filename || a.name || "",
+        pdf: url,
+        pdfInline: Boolean(a.pdfInline)
+      });
+    }
+  }
+
+  // 3. Sibling kind:"pdf" items in the same syllabus section
+  const sec = findSectionForLesson(list, sections, lessonIdx);
+  if (sec && Array.isArray(sec.items)) {
+    for (const it of sec.items) {
+      if (!it || typeof it !== "object") continue;
+      const refId = String(it.id || it.lessonId || "");
+      if (lesson.id && refId && refId === String(lesson.id)) continue;
+      const ref = (refId && byId.get(refId))
+        || (Number.isInteger(it.lesson) ? list[it.lesson] : null)
+        || null;
+      const kind = String(it.kind || ref?.kind || "").toLowerCase();
+      const href = String(it.pdf || ref?.pdf || "").trim();
+      const inlineFlag = Boolean(it.pdfInline || ref?.pdfInline);
+      if (kind !== "pdf" && !href && !inlineFlag) continue;
+      if (kind !== "pdf" && Number.isInteger(it.lesson) && it.lesson !== lessonIdx) continue;
+      pushMat({
+        id: refId || ref?.id || "",
+        title: it.t || ref?.t || it.title || "Study Material",
+        pdfName: it.pdfName || ref?.pdfName || "",
+        pdf: href,
+        pdfInline: inlineFlag || kind === "pdf"
+      });
+    }
+  }
+
+  // 4. Fallback: sibling lessons sharing the same sectionId when sections array wasn't supplied
+  if (lesson.sectionId) {
+    for (let i = 0; i < list.length; i++) {
+      if (i === lessonIdx) continue;
+      const sibling = list[i];
+      if (!sibling || sibling.sectionId !== lesson.sectionId) continue;
+      const kind = String(sibling.kind || "").toLowerCase();
+      if (kind !== "pdf") continue;
+      pushMat({
+        id: sibling.id || ("idx:" + i),
+        title: sibling.t || "Study Material",
+        pdfName: sibling.pdfName || "",
+        pdf: sibling.pdf || "",
+        pdfInline: Boolean(sibling.pdfInline) || true
+      });
+    }
+  }
+
+  return out;
+}
+
+function decideLessonEndBehavior({ lessons, sections, lessonIdx, videoSequence, awarded } = {}) {
+  const list = Array.isArray(lessons) ? lessons : [];
+  const seq = Array.isArray(videoSequence) && videoSequence.length
+    ? videoSequence
+    : buildOrderedVideoSequence(list, sections);
+  const materials = studyMaterialsForLesson(list, sections, lessonIdx);
+  const nextIdx = getAdjacentLessonIndex(seq, lessonIdx, 1);
+  const nextLesson = nextIdx >= 0 ? (list[nextIdx] || null) : null;
+  let nextLabel = "";
+  if (nextIdx >= 0) {
+    const nextSecTitle = findSectionTitleForLesson(list, sections, nextIdx);
+    if (/^lesson\s*\d+/i.test(nextSecTitle)) {
+      nextLabel = `Continue to ${nextSecTitle}`;
+    } else {
+      const nextPos = seq.indexOf(nextIdx);
+      nextLabel = nextPos >= 0 ? `Continue to Lesson ${nextPos + 1}` : "Continue to Next Lesson";
+    }
+  }
+  if (materials.length > 0) {
+    return {
+      mode: "study-material",
+      autoAdvance: false,
+      showStudyModal: true,
+      materials,
+      nextIdx,
+      nextLesson,
+      nextLabel,
+      awarded: Boolean(awarded)
+    };
+  }
+  if (awarded || nextIdx < 0) {
+    return {
+      mode: "complete",
+      autoAdvance: false,
+      showStudyModal: false,
+      materials: [],
+      nextIdx: -1,
+      nextLesson: null,
+      nextLabel: "",
+      awarded: Boolean(awarded)
+    };
+  }
+  return {
+    mode: "up-next",
+    autoAdvance: false,
+    showStudyModal: false,
+    materials: [],
+    nextIdx,
+    nextLesson,
+    nextLabel,
+    awarded: false
+  };
+}
+
+function studyPdfIconSvg() {
+  return `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="14 2 14 8 20 8"/><line fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" x1="12" y1="18" x2="12" y2="12"/><polyline fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="9 15 12 18 15 15"/></svg>`;
+}
+
+function buildStudyMaterialPopupHTML({
+  lessonTitle = "",
+  courseTitle = "",
+  materials = [],
+  nextLabel = "",
+  nextLessonTitle = "",
+  hasNext = false,
+  awarded = false,
+  courseId = ""
+} = {}) {
+  const list = Array.isArray(materials) ? materials : [];
+  const multi = list.length > 1;
+  const heading = multi ? "Download Your Study Materials" : "Download Your Study Material";
+  const itemsHtml = list.map((m, idx) => `
+    <div class="sm-item">
+      <div class="sm-item-ico" aria-hidden="true">${studyPdfIconSvg()}</div>
+      <div class="sm-item-info">
+        <strong class="sm-item-title">${escapeStudyHtml(m.title)}</strong>
+        <span class="sm-item-file">${escapeStudyHtml(m.pdfName)}</span>
+      </div>
+      ${m.available
+        ? `<button type="button" class="sm-dl-btn" data-sm-download="${idx}">${studyPdfIconSvg()}<span>${multi ? "Download PDF" : "Download Study Material (PDF)"}</span></button>`
+        : `<span class="sm-pending-pill" title="PDF file sync pending">Sync pending</span>`}
+    </div>`).join("");
+  const pendingNote = list.some((m) => !m.available)
+    ? `<p class="sm-pending-note">A PDF attached to this lesson is awaiting file sync from the instructor desk. Once synced, it will download directly here.</p>`
+    : "";
+  const nextSub = hasNext && nextLessonTitle
+    ? `<p class="sm-next-hint">Up next: <strong>${escapeStudyHtml(nextLessonTitle)}</strong></p>`
+    : "";
+  return `
+    <div class="sm-card" role="dialog" aria-modal="true" aria-labelledby="smModalTitle">
+      <div class="sm-head">
+        <span class="sm-pill">${studyPdfIconSvg()} PDF Study Material</span>
+        <button type="button" class="sm-close-x" data-sm-action="close" aria-label="Close study material">✕</button>
+      </div>
+      <p class="sm-eyebrow">Lesson completed${lessonTitle ? ` · ${escapeStudyHtml(lessonTitle)}` : ""}${courseTitle ? ` (${escapeStudyHtml(courseTitle)})` : ""}</p>
+      <h3 class="sm-title" id="smModalTitle">${heading}</h3>
+      <p class="sm-sub">Save this lesson's PDF study material to your device before continuing.</p>
+      <div class="sm-list">${itemsHtml}</div>
+      ${pendingNote}
+      ${nextSub}
+      <div class="sm-actions">
+        ${hasNext ? `<button type="button" class="sm-next-btn" data-sm-action="next">${escapeStudyHtml(nextLabel || "Continue to Next Lesson")} →</button>` : ""}
+        ${!hasNext && awarded ? `<button type="button" class="sm-next-btn" data-cert-download="${escapeStudyHtml(courseId)}">Download Certificate</button>` : ""}
+        <button type="button" class="sm-sec-btn" data-sm-action="replay">Replay Lesson</button>
+        <button type="button" class="sm-sec-btn" data-sm-action="close">Close</button>
+      </div>
+    </div>`;
+}
+
+function buildLessonMaterialsBarHTML(materials) {
+  const list = Array.isArray(materials) ? materials : [];
+  if (!list.length) return "";
+  const items = list.map((m, idx) => (
+    m.available
+      ? `<button type="button" class="cr-study-dl" data-bar-download="${idx}">${studyPdfIconSvg()}<span>Download PDF · ${escapeStudyHtml(m.title)}</span></button>`
+      : `<span class="cr-study-pending" title="PDF file sync pending">${escapeStudyHtml(m.title)} · Sync pending</span>`
+  )).join("");
+  return `
+    <div class="cr-study-bar-inner">
+      <span class="cr-study-badge">${studyPdfIconSvg()} PDF Study Material</span>
+      <div class="cr-study-btns">${items}</div>
+    </div>`;
+}
+
 function computeSeekTarget(currentTime, duration, deltaSec) {
   const cur = Number.isFinite(Number(currentTime)) && Number(currentTime) > 0 ? Number(currentTime) : 0;
   const dur = Number.isFinite(Number(duration)) && Number(duration) > 0 ? Number(duration) : 0;
@@ -920,6 +1211,7 @@ function renderLearnPage() {
           ${buildVideoOverlayHTML()}
         </div>
         ${onCoursePage ? `<h2 class="cr-lesson-title" id="lessonTitle">${escapeHtml(LESSONS[0].t)}</h2>` : `<h1 class="cr-lesson-title" id="lessonTitle">${escapeHtml(LESSONS[0].t)}</h1>`}
+        <div class="cr-study-bar" id="lessonMaterialsBar" hidden></div>
         <p class="muted" style="margin-top:6px">${c.title} · ${c.instructor}</p>
         ${onCoursePage ? `<p class="cr-note">Watermarked to <strong>${escapeHtml(user.email)}</strong>. Recording or sharing is a license breach.</p>` : ""}
       </section>
@@ -930,13 +1222,20 @@ function renderLearnPage() {
       </aside>`}
     </div>`;
 
+  const syllabusSections = typeof curriculumFromLessons === "function" ? curriculumFromLessons(c) : [];
   const list = document.getElementById("lessonList");
   if (list) {
-    list.innerHTML = LESSONS.map((l, i) => `
+    list.innerHTML = LESSONS.map((l, i) => {
+      const mats = studyMaterialsForLesson(LESSONS, syllabusSections, i);
+      const pdfPill = mats.length && isPlayableVideoLesson(l)
+        ? ` <span class="cr-item-pdf-pill">PDF Study Material</span>`
+        : "";
+      return `
     <button class="cr-item${i === 0 ? " active" : ""}" data-lesson="${i}">
       <span class="cr-num">${String(i + 1).padStart(2, "0")}</span>
-      <span class="cr-item-body"><strong>${escapeHtml(l.t)}</strong><small>${escapeHtml(l.dur)} · ${l.drm === false ? "open play" : (l.vdoId ? "DRM protected" : "encrypted")}</small></span>
-    </button>`).join("");
+      <span class="cr-item-body"><strong>${escapeHtml(l.t)}${pdfPill}</strong><small>${escapeHtml(l.dur)} · ${l.drm === false ? "open play" : (l.vdoId ? "DRM protected" : "encrypted")}</small></span>
+    </button>`;
+    }).join("");
   }
 
   const video = document.getElementById("drmVideo");
@@ -953,6 +1252,7 @@ function renderLearnPage() {
   const stage = document.getElementById("drmStage");
   stage?.classList.add("has-vdo-overlay");
   const titleEl = document.getElementById("lessonTitle");
+  const lessonMaterialsBar = document.getElementById("lessonMaterialsBar");
   const vdoOverlay = document.getElementById("vdoOverlay");
   const ctrlPrevLesson = document.getElementById("ctrlPrevLesson");
   const ctrlBack10 = document.getElementById("ctrlBack10");
@@ -981,8 +1281,9 @@ function renderLearnPage() {
   const drmCtl = new AbortController();
   window.__drmCtl = drmCtl;
   const drmSig = { signal: drmCtl.signal };
-  const syllabusSections = typeof curriculumFromLessons === "function" ? curriculumFromLessons(c) : [];
   const videoSequence = buildOrderedVideoSequence(LESSONS, syllabusSections);
+  let activeStudyMaterials = [];
+  let barStudyMaterials = [];
   let currentLesson = 0;
   let blobUrl = "";
   let wx = 48;
@@ -1009,10 +1310,11 @@ function renderLearnPage() {
     try { overlayCtl?.destroy(); } catch { /* ignore */ }
     try { stageResizeObs?.disconnect(); } catch { /* ignore */ }
     stageResizeObs = null;
-    document.documentElement.classList.remove("vdo-pseudo-fs-lock");
+    document.documentElement.classList.remove("vdo-pseudo-fs-lock", "sm-modal-open");
     stage?.classList.remove("is-pseudo-fs");
     const host = document.getElementById("vdoPortal");
     if (host) host.classList.remove("is-pseudo-fs", "is-fs");
+    try { document.getElementById("studyMaterialModal")?.remove(); } catch { /* ignore */ }
     clearVdo();
     drmCtl.abort();
   };
@@ -1178,9 +1480,12 @@ function renderLearnPage() {
     timeLabel.textContent = remainTime && d
       ? `-${fmt(Math.max(0, d - t))} / ${fmt(d)}`
       : `${fmt(t)} / ${fmt(d)}`;
-    if (d && d >= 25 && d - t <= 8 && currentLesson < LESSONS.length - 1 && !video.paused) {
+    const hasMats = studyMaterialsForLesson(LESSONS, syllabusSections, currentLesson).length > 0;
+    const nextVideoIdx = getAdjacentLessonIndex(videoSequence, currentLesson, 1);
+    if (!hasMats && d && d >= 25 && d - t <= 8 && nextVideoIdx >= 0 && !video.paused) {
       endCard.hidden = false;
-      document.getElementById("endTitle").textContent = LESSONS[currentLesson + 1].t;
+      const endTitleEl = document.getElementById("endTitle");
+      if (endTitleEl && LESSONS[nextVideoIdx]) endTitleEl.textContent = LESSONS[nextVideoIdx].t;
     } else if (!ended) endCard.hidden = true;
   }
   function applyQuality() {
@@ -1402,6 +1707,7 @@ function renderLearnPage() {
     host.hidden = false;
     host.removeAttribute("hidden");
     host.style.visibility = "";
+    host.style.pointerEvents = "";
     document.documentElement.classList.add("drm-vdo");
     placeVdoPortal();
   }
@@ -1577,7 +1883,148 @@ ${statusLine}`;
     }
     return issueCertNow();
   }
-  function revealCertificate(row) {
+  function exitFullscreenIfActive() {
+    const nativeEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (nativeEl) {
+      const exitFn = document.exitFullscreen || document.webkitExitFullscreen;
+      if (typeof exitFn === "function") {
+        try { Promise.resolve(exitFn.call(document)).catch(() => {}); } catch { /* ignore */ }
+      }
+    }
+    if (pseudoFsActive) {
+      setPseudoFullscreen(false);
+    }
+  }
+  function ensureStudyModal() {
+    let modal = document.getElementById("studyMaterialModal");
+    if (!modal) {
+      modal = document.createElement("div");
+      modal.id = "studyMaterialModal";
+      modal.className = "sm-modal";
+      modal.hidden = true;
+      document.body.appendChild(modal);
+    }
+    if (!modal.dataset.boundSm) {
+      modal.dataset.boundSm = "1";
+      modal.addEventListener("click", (e) => {
+        if (e.target === modal) {
+          hideStudyMaterialModal({ restorePortal: true });
+          return;
+        }
+        const dlBtn = e.target.closest("[data-sm-download]");
+        if (dlBtn) {
+          e.preventDefault();
+          e.stopPropagation();
+          const idx = Number(dlBtn.dataset.smDownload);
+          const mat = activeStudyMaterials[idx];
+          if (mat && window.BizgarhPdf && typeof window.BizgarhPdf.downloadStudyPdf === "function") {
+            window.BizgarhPdf.downloadStudyPdf(mat);
+          }
+          return;
+        }
+        const certBtn = e.target.closest("[data-cert-download]");
+        if (certBtn && typeof downloadBizgarhCertificate === "function") {
+          const watcher = getUser();
+          const course = allCourses().find((x) => x.id === certBtn.dataset.certDownload);
+          const row = watcher && course && typeof certFor === "function" ? certFor(watcher.email, course.id) : null;
+          if (row && course) downloadBizgarhCertificate(row, course);
+          return;
+        }
+        const actBtn = e.target.closest("[data-sm-action]");
+        if (!actBtn) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const act = actBtn.dataset.smAction;
+        if (act === "next") {
+          hideStudyMaterialModal({ restorePortal: false });
+          goNextLesson({ allowComplete: false });
+          return;
+        }
+        if (act === "replay") {
+          hideStudyMaterialModal({ restorePortal: true });
+          ended = false;
+          if (stage.classList.contains("is-vdo")) {
+            playbackBridge.seekToTime(0);
+            playbackBridge.play();
+          } else {
+            video.currentTime = 0;
+            video.play().catch(() => {});
+          }
+          return;
+        }
+        if (act === "close") {
+          hideStudyMaterialModal({ restorePortal: true });
+        }
+      });
+    }
+    return modal;
+  }
+  function hideStudyMaterialModal({ restorePortal = true } = {}) {
+    const modal = document.getElementById("studyMaterialModal");
+    if (modal) modal.hidden = true;
+    document.documentElement.classList.remove("sm-modal-open");
+    activeStudyMaterials = [];
+    if (restorePortal) {
+      if (vdoFrame) vdoFrame.style.pointerEvents = "";
+      if (vdoOverlay) vdoOverlay.hidden = false;
+      const host = document.getElementById("vdoPortal");
+      if (host && stage.classList.contains("is-vdo")) {
+        host.style.visibility = "";
+        host.style.pointerEvents = "";
+        placeVdoPortal();
+      }
+    }
+  }
+  function showStudyMaterialModal(decision) {
+    exitFullscreenIfActive();
+    playbackBridge.pause();
+    try { video.pause(); } catch { /* ignore */ }
+    hideEndCard();
+    if (vdoOverlay) vdoOverlay.hidden = true;
+    if (vdoFrame) vdoFrame.style.pointerEvents = "none";
+    const host = document.getElementById("vdoPortal");
+    if (host && stage.classList.contains("is-vdo")) {
+      host.style.visibility = "hidden";
+      host.style.pointerEvents = "none";
+    }
+    const modal = ensureStudyModal();
+    activeStudyMaterials = Array.isArray(decision?.materials) ? decision.materials : [];
+    modal.innerHTML = buildStudyMaterialPopupHTML({
+      lessonTitle: LESSONS[currentLesson]?.t || "",
+      courseTitle: c?.title || "",
+      materials: activeStudyMaterials,
+      nextLabel: decision?.nextLabel || "",
+      nextLessonTitle: decision?.nextLesson?.t || "",
+      hasNext: Number(decision?.nextIdx) >= 0,
+      awarded: Boolean(decision?.awarded),
+      courseId: c?.id || ""
+    });
+    modal.hidden = false;
+    document.documentElement.classList.add("sm-modal-open");
+  }
+  function syncLessonMaterialsBar(lessonIdx) {
+    if (!lessonMaterialsBar) return;
+    barStudyMaterials = studyMaterialsForLesson(LESSONS, syllabusSections, lessonIdx);
+    if (!barStudyMaterials.length) {
+      lessonMaterialsBar.hidden = true;
+      lessonMaterialsBar.innerHTML = "";
+      return;
+    }
+    lessonMaterialsBar.innerHTML = buildLessonMaterialsBarHTML(barStudyMaterials);
+    lessonMaterialsBar.hidden = false;
+  }
+  lessonMaterialsBar?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-bar-download]");
+    if (!btn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const idx = Number(btn.dataset.barDownload);
+    const mat = barStudyMaterials[idx];
+    if (mat && window.BizgarhPdf && typeof window.BizgarhPdf.downloadStudyPdf === "function") {
+      window.BizgarhPdf.downloadStudyPdf(mat);
+    }
+  });
+  function updateCertificateChrome(row) {
     if (!row) return;
     if (typeof renderCertAward === "function") renderCertAward(document.getElementById("certAward"), c, row);
     const foot = document.querySelector("#courseOverview .cd-cert");
@@ -1592,6 +2039,10 @@ ${statusLine}`;
       else ov.insertAdjacentHTML("afterend", html);
       if (typeof bindCourseNudge === "function") bindCourseNudge(ov.parentElement || document);
     }
+  }
+  function revealCertificate(row) {
+    if (!row) return;
+    updateCertificateChrome(row);
     paintEndCard(true);
     toast("Certificate ready — download it now");
     const key = "tradeshalaAutoCertDl:" + c.id;
@@ -1611,6 +2062,21 @@ ${statusLine}`;
     const awarded = last
       ? completeClassroom()
       : (typeof markLessonDone === "function" ? markLessonDone(user.email, c.id, currentLesson) : null);
+    const decision = decideLessonEndBehavior({
+      lessons: LESSONS,
+      sections: syllabusSections,
+      lessonIdx: currentLesson,
+      videoSequence,
+      awarded
+    });
+    if (decision.mode === "study-material") {
+      if (awarded) {
+        updateCertificateChrome(awarded);
+        if (typeof refreshDeskReviews === "function") refreshDeskReviews("course", c.id);
+      }
+      showStudyMaterialModal(decision);
+      return;
+    }
     if (awarded) {
       revealCertificate(awarded);
       return;
@@ -1710,6 +2176,7 @@ ${statusLine}`;
     ended = false;
     stopVdoWatch();
     hideEndCard();
+    hideStudyMaterialModal({ restorePortal: false });
     const kind = LESSONS[i].kind || "video";
     if (kind === "pdf" || kind === "article") {
       loadEl.classList.remove("show");
@@ -1729,6 +2196,7 @@ ${statusLine}`;
     }
     titleEl.textContent = LESSONS[i].t;
     document.getElementById("ytFsTitle").textContent = LESSONS[i].t;
+    syncLessonMaterialsBar(i);
     if (blobUrl) URL.revokeObjectURL(blobUrl);
     video.removeAttribute("src");
     hideDrmError();
@@ -2324,6 +2792,14 @@ ${statusLine}`;
       toast("Capture blocked · session watermarked");
       return;
     }
+    if (e.key === "Escape") {
+      const sm = document.getElementById("studyMaterialModal");
+      if (sm && !sm.hidden) {
+        e.preventDefault();
+        hideStudyMaterialModal({ restorePortal: true });
+        return;
+      }
+    }
     if (e.key === "Escape" && pseudoFsActive) {
       e.preventDefault();
       setPseudoFullscreen(false);
@@ -2437,7 +2913,12 @@ if (typeof window !== "undefined") {
     createVdoPlaybackBridge,
     buildVdoEmbedUrl,
     createOverlayVisibilityController,
-    buildVideoOverlayHTML
+    buildVideoOverlayHTML,
+    studyMaterialsForLesson,
+    findSectionTitleForLesson,
+    decideLessonEndBehavior,
+    buildStudyMaterialPopupHTML,
+    buildLessonMaterialsBarHTML
   };
   window.renderLearnPage = renderLearnPage;
 }

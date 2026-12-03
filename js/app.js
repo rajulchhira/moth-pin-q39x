@@ -653,8 +653,9 @@ function courseVideosMap() {
 }
 function setCourseVideosMap(map) { return saveJson(COURSE_VIDEOS_KEY, map); }
 
-/** Inline data: URLs over this size are stripped before KV push (overview keeps titles/kinds). */
+/** Inline data: URLs over these sizes are stripped before KV push (PDFs get a higher ceiling than video/notes). */
 const CURRICULUM_INLINE_MAX = 200 * 1024;
+const CURRICULUM_INLINE_PDF_MAX = 4 * 1024 * 1024;
 
 function sanitizeLessonForRemote(lesson) {
   if (!lesson || typeof lesson !== "object" || Array.isArray(lesson)) return null;
@@ -662,7 +663,8 @@ function sanitizeLessonForRemote(lesson) {
   for (const key of ["src", "pdf", "notes"]) {
     const v = out[key];
     if (typeof v !== "string") continue;
-    if (v.startsWith("data:") && v.length > CURRICULUM_INLINE_MAX) {
+    const limit = key === "pdf" ? CURRICULUM_INLINE_PDF_MAX : CURRICULUM_INLINE_MAX;
+    if (v.startsWith("data:") && v.length > limit) {
       if (key === "pdf") out.pdfInline = true;
       out[key] = "";
     }
@@ -9104,15 +9106,154 @@ function bonusResourcesOf(c) {
   return [{ title: `Access to the Bizgarh practice desk with ${c.instructor}`, note: "FREE" }];
 }
 
+const _pdfDownloadStore = new Map();
+let _pdfDownloadSeq = 0;
+
+function sanitizePdfFilename(rawName, fallbackTitle) {
+  const base = String(rawName || "").trim() || String(fallbackTitle || "").trim() || "study-material";
+  let cleaned = base
+    .replace(/[\r\n\t\0-\x1f\x7f]/g, " ")
+    .replace(/[\\/:*?"<>|]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) cleaned = "study-material";
+  if (!/\.pdf$/i.test(cleaned)) cleaned += ".pdf";
+  return cleaned;
+}
+
+function dataUrlToPdfBlob(dataUrl) {
+  const raw = String(dataUrl || "").trim();
+  const comma = raw.indexOf(",");
+  if (!raw.startsWith("data:") || comma < 0) return null;
+  const meta = raw.slice(5, comma);
+  const payload = raw.slice(comma + 1);
+  let bytes;
+  if (/;base64/i.test(meta)) {
+    const b64 = payload.replace(/\s+/g, "");
+    const bin = atob(b64);
+    bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  } else {
+    const decoded = decodeURIComponent(payload);
+    bytes = new Uint8Array(decoded.length);
+    for (let i = 0; i < decoded.length; i++) bytes[i] = decoded.charCodeAt(i) & 0xff;
+  }
+  return new Blob([bytes], { type: "application/pdf" });
+}
+
+function buildPdfDownloadUrl(rawUrl, filename) {
+  const s = String(rawUrl || "").trim();
+  if (!s) return "";
+  if (s.startsWith("/api/media/")) {
+    const sep = s.includes("?") ? "&" : "?";
+    return s + sep + "download=1&filename=" + encodeURIComponent(sanitizePdfFilename(filename));
+  }
+  return s;
+}
+
+function triggerAnchorDownload(href, filename, { newTab = false } = {}) {
+  if (typeof document === "undefined" || !document.body) return false;
+  const a = document.createElement("a");
+  a.href = href;
+  a.download = filename;
+  if (newTab) {
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+  }
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    try { a.remove(); } catch { /* ignore */ }
+  }, 150);
+  return true;
+}
+
+async function downloadStudyPdf(material) {
+  const href = String(material?.pdf || material?.url || "").trim();
+  const filename = sanitizePdfFilename(material?.pdfName, material?.title || "study-material");
+  if (!href) {
+    if (typeof toast === "function") toast("PDF file sync pending — please check back shortly");
+    return { ok: false, reason: "missing_file", filename };
+  }
+  if (href.startsWith("data:")) {
+    try {
+      const blob = dataUrlToPdfBlob(href);
+      if (!blob) throw new Error("Invalid PDF data");
+      const blobUrl = URL.createObjectURL(blob);
+      triggerAnchorDownload(blobUrl, filename, { newTab: false });
+      setTimeout(() => {
+        try { URL.revokeObjectURL(blobUrl); } catch { /* ignore */ }
+      }, 60000);
+      if (typeof toast === "function") toast(`Downloading ${filename}`);
+      return { ok: true, method: "blob", filename };
+    } catch {
+      if (typeof toast === "function") toast("Could not prepare PDF download");
+      return { ok: false, reason: "decode_failed", filename };
+    }
+  }
+  if (href.startsWith("/api/media/")) {
+    const dlUrl = buildPdfDownloadUrl(href, filename);
+    triggerAnchorDownload(dlUrl, filename, { newTab: false });
+    if (typeof toast === "function") toast(`Downloading ${filename}`);
+    return { ok: true, method: "attachment", filename, url: dlUrl };
+  }
+  try {
+    const res = await fetch(href, { credentials: "same-origin" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const rawBlob = await res.blob();
+    const pdfBlob = rawBlob.type === "application/pdf"
+      ? rawBlob
+      : new Blob([rawBlob], { type: "application/pdf" });
+    const blobUrl = URL.createObjectURL(pdfBlob);
+    triggerAnchorDownload(blobUrl, filename, { newTab: false });
+    setTimeout(() => {
+      try { URL.revokeObjectURL(blobUrl); } catch { /* ignore */ }
+    }, 60000);
+    if (typeof toast === "function") toast(`Downloading ${filename}`);
+    return { ok: true, method: "fetch_blob", filename };
+  } catch {
+    triggerAnchorDownload(href, filename, { newTab: true });
+    if (typeof toast === "function") toast(`Opening ${filename}`);
+    return { ok: true, method: "direct_fallback", filename, url: href };
+  }
+}
+
+function registerPdfDownload(material) {
+  const href = String(material?.pdf || material?.url || "").trim();
+  if (!href) return "";
+  const token = "pdf-" + (++_pdfDownloadSeq);
+  _pdfDownloadStore.set(token, {
+    pdf: href,
+    pdfName: String(material?.pdfName || "").trim(),
+    title: String(material?.title || material?.t || "").trim()
+  });
+  return token;
+}
+
+if (typeof window !== "undefined") {
+  window.BizgarhPdf = {
+    sanitizePdfFilename,
+    dataUrlToPdfBlob,
+    buildPdfDownloadUrl,
+    downloadStudyPdf,
+    registerPdfDownload
+  };
+}
+
 function topicResHTML(it, playable) {
   const notes = String(it.notes || "").trim();
   const pdf = String(it.pdf || "").trim();
-  if (!notes && !pdf) return "";
+  const hasPdfMeta = Boolean(pdf || it.pdfInline);
+  if (!notes && !hasPdfMeta) return "";
+  const token = pdf && playable ? registerPdfDownload({ pdf, pdfName: it.pdfName, title: it.t }) : "";
   return `<div class="cd-topic-res">
     ${notes ? `<button type="button" class="cd-res" data-open-notes="${escapeHtml(it.t)}" data-notes="${encodeURIComponent(notes)}" ${playable ? "" : "disabled"}>Notes</button>` : ""}
-    ${pdf ? (playable
-      ? `<a class="cd-res" href="${escapeHtml(pdf)}" target="_blank" rel="noopener" download="${escapeHtml(it.pdfName || "lesson.pdf")}">PDF</a>`
-      : `<button type="button" class="cd-res" disabled>PDF</button>`) : ""}
+    ${hasPdfMeta ? (playable && token
+      ? `<button type="button" class="cd-res cd-res-pdf" data-pdf-token="${escapeHtml(token)}">${iconSvg("file")} <span>Download PDF</span></button>`
+      : (playable
+        ? `<span class="cd-res cd-res-pending" title="PDF file sync pending">PDF Study Material · Sync pending</span>`
+        : `<button type="button" class="cd-res cd-res-pdf" disabled>${iconSvg("file")} <span>PDF Study Material</span></button>`)) : ""}
   </div>`;
 }
 
@@ -9123,15 +9264,20 @@ function topicRowHTML(it, playable) {
   const ended = mode === "ended" || it.status === "ended";
   if (it.kind === "pdf") {
     const href = String(it.pdf || "").trim();
-    return `<div class="cd-topic-row">
-      <div class="cd-topic">
+    const token = href && playable ? registerPdfDownload({ pdf: href, pdfName: it.pdfName, title: it.t }) : "";
+    return `<div class="cd-topic-row cd-topic-row--pdf">
+      <div class="cd-topic cd-topic--pdf">
         <span class="cd-topic-ico">${iconSvg("file")}</span>
-        <span>${escapeHtml(it.t)}</span>
+        <span class="cd-topic-label">${escapeHtml(it.t)} <span class="cd-pdf-badge">PDF Study Material</span></span>
         ${it.dur ? `<em>${escapeHtml(it.dur)}</em>` : `<em>PDF</em>`}
       </div>
-      ${href && playable
-        ? `<a class="cd-res" href="${escapeHtml(href)}" target="_blank" rel="noopener" download="${escapeHtml(it.pdfName || "lesson.pdf")}">Open PDF</a>`
-        : `<button type="button" class="cd-res" disabled>PDF</button>`}
+      <div class="cd-topic-res">
+        ${token
+          ? `<button type="button" class="cd-res cd-res-pdf" data-pdf-token="${escapeHtml(token)}">${iconSvg("file")} <span>Download PDF</span></button>`
+          : (playable
+            ? `<span class="cd-res cd-res-pending" title="PDF file sync pending">Sync pending</span>`
+            : `<button type="button" class="cd-res cd-res-pdf" disabled>${iconSvg("file")} <span>Download PDF</span></button>`)}
+      </div>
     </div>`;
   }
   if (it.kind === "article") {
@@ -9145,10 +9291,13 @@ function topicRowHTML(it, playable) {
     </div>`;
   }
   if (playable && it.lesson != null && !live && !rec) {
+    const pdfCue = (it.hasSectionPdf || it.pdf || it.pdfInline)
+      ? `<span class="cd-pdf-badge">PDF Study Material</span>`
+      : "";
     return `<div class="cd-topic-row">
       <button type="button" class="cd-topic playable${it.lesson === 0 ? " active" : ""}" data-lesson="${it.lesson}">
         <span class="cd-topic-ico">${iconSvg("play")}</span>
-        <span>${escapeHtml(it.t)}</span>
+        <span class="cd-topic-label">${escapeHtml(it.t)} ${pdfCue}</span>
         ${it.dur ? `<em>${escapeHtml(it.dur)}</em>` : ""}
       </button>
       ${topicResHTML(it, true)}
@@ -9164,10 +9313,13 @@ function topicRowHTML(it, playable) {
       ${topicResHTML(it, true)}
     </div>`;
   }
+  const lockedPdfCue = (it.hasSectionPdf || it.pdf || it.pdfInline)
+    ? `<span class="cd-pdf-badge">PDF Study Material</span>`
+    : "";
   return `<div class="cd-topic-row">
     <div class="cd-topic">
       <span class="cd-topic-ico">${iconSvg(rec ? "play" : "wifi")}</span>
-      <span>${escapeHtml(it.t)}</span>
+      <span class="cd-topic-label">${escapeHtml(it.t)} ${lockedPdfCue}</span>
       ${mode ? `<em>${ended ? "Ended" : live ? "Live" : rec ? "Recorded" : ""}</em>` : ""}
     </div>
     ${topicResHTML(it, false)}
@@ -9330,6 +9482,16 @@ function bindOverviewExtras(root = document) {
       openDeskNotes(btn.dataset.openNotes, body);
     });
   });
+  root.querySelectorAll("[data-pdf-token]").forEach((btn) => {
+    if (btn.dataset.boundPdf) return;
+    btn.dataset.boundPdf = "1";
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const entry = _pdfDownloadStore.get(btn.dataset.pdfToken);
+      if (entry) downloadStudyPdf(entry);
+    });
+  });
 }
 
 function courseOverview(c) {
@@ -9345,16 +9507,36 @@ function courseOverview(c) {
 function curriculumFromLessons(c) {
   const sy = typeof syllabusFor === "function" ? syllabusFor(c.id) : null;
   const publicLessons = lessonsFor(c.id);
+  const localRaw = courseVideosMap()[c.id];
+  const localById = Array.isArray(localRaw)
+    ? Object.fromEntries(localRaw.filter((x) => x && x.id).map((x) => [x.id, x]))
+    : {};
+  const resolvePdf = (l) => String(l?.pdf || localById[l?.id]?.pdf || "").trim();
   if (!sy || !sy.sections) {
     const titles = ["Introduction", "Core ideas", "The setup", "Risk & journal", "Managing trades"];
     const sections = [];
     for (let i = 0; i < publicLessons.length; i += 3) {
       const slice = publicLessons.slice(i, i + 3);
       const gi = Math.floor(i / 3);
+      const items = slice.map((l, j) => ({
+        id: l.id || "",
+        sectionId: l.sectionId || "",
+        t: l.t,
+        dur: l.dur,
+        lesson: i + j,
+        notes: l.notes || "",
+        pdf: resolvePdf(l),
+        pdfName: l.pdfName || "",
+        pdfInline: Boolean(l.pdfInline),
+        kind: l.kind || "video"
+      }));
+      const secHasPdf = items.some((it) => it.kind === "pdf" || Boolean(it.pdf || it.pdfInline));
+      items.forEach((it) => { if (it.kind !== "pdf") it.hasSectionPdf = secHasPdf; });
       sections.push({
+        id: `sec-${c.id}-${gi}`,
         t: titles[gi] || `Section ${String(gi + 1).padStart(2, "0")}`,
         m: `${slice.length} lesson${slice.length === 1 ? "" : "s"}`,
-        items: slice.map((l, j) => ({ t: l.t, dur: l.dur, lesson: i + j, notes: l.notes || "", pdf: l.pdf || "", pdfName: l.pdfName || "", kind: l.kind || "video" }))
+        items
       });
     }
     return sections;
@@ -9367,16 +9549,22 @@ function curriculumFromLessons(c) {
       if (!l || l.published === false || it.published === false) return null;
       const lesson = publicLessons.findIndex((x) => x.id === l.id);
       return {
+        id: l.id || "",
+        sectionId: sec.id || l.sectionId || "",
         t: l.t,
         dur: l.dur || "",
         lesson: lesson >= 0 ? lesson : null,
         notes: l.notes || "",
-        pdf: l.pdf || "",
+        pdf: resolvePdf(l),
         pdfName: l.pdfName || "",
+        pdfInline: Boolean(l.pdfInline),
         kind: it.kind || l.kind || "video"
       };
     }).filter(Boolean);
+    const secHasPdf = items.some((it) => it.kind === "pdf" || Boolean(it.pdf || it.pdfInline));
+    items.forEach((it) => { if (it.kind !== "pdf") it.hasSectionPdf = secHasPdf; });
     return {
+      id: sec.id || "",
       t: sec.title,
       m: `${items.length} lesson${items.length === 1 ? "" : "s"}`,
       items
@@ -12590,3 +12778,4 @@ else setTimeout(startPublicBoot, 0);
 /* cache-bust desk258: fix mobile VdoCipher double-iframe race, clean single moving watermark, add 5-button classroom playback & lesson controls */
 /* cache-bust desk262: cross-device server-side PBKDF2 password auth in SALES KV, safe one-time local password migration, and remove duplicate overlapping toast in auth modals */
 /* cache-bust desk263: direct Create account without forced Email OTP, standard login error copy, and eager keepalive legacy local password migration */
+/* cache-bust desk264: end-of-lesson PDF Study Material popup (stops silent auto-advance), genuine cross-platform PDF downloads, and curriculum/player PDF badges */

@@ -601,7 +601,7 @@ test("Direct Create Account (register) for saurabh.rajak.9@gmail.com logs in cro
   assert.deepEqual(learnerCountsFromDoc(commerce), { counts: {}, courseCount: 0, totalLearners: 0 });
 });
 
-test("Frontend js/app.js supports direct Create account without OTP, clean standard login copy, keepalive migration, and desk263 cache-bust", () => {
+test("Frontend js/app.js supports direct Create account without OTP, clean standard login copy, keepalive migration, and desk264 cache-bust", () => {
   const appSrc = fs.readFileSync(path.join(REPO_ROOT, "js/app.js"), "utf8");
   const authUsersSrc = fs.readFileSync(path.join(REPO_ROOT, "functions/_shared/auth-users.js"), "utf8");
   const cssSrc = fs.readFileSync(path.join(REPO_ROOT, "css/style.css"), "utf8");
@@ -674,8 +674,8 @@ test("Frontend js/app.js supports direct Create account without OTP, clean stand
   // Mobile modal top padding protects headings from top toast
   assert.match(cssSrc, /padding:\s*calc\(env\(safe-area-inset-top,\s*0px\)\s*\+\s*52px\)\s*0\s*0/);
 
-  // Cache-bust bumped to desk263 everywhere
-  assert.match(indexHtml, /\/js\/app\.js\?v=desk263/);
-  assert.match(indexHtml, /\/css\/style\.css\?v=desk263/);
-  assert.match(appSrc, /desk263/);
+  // Cache-bust bumped to desk264 everywhere
+  assert.match(indexHtml, /\/js\/app\.js\?v=desk264/);
+  assert.match(indexHtml, /\/css\/style\.css\?v=desk264/);
+  assert.match(appSrc, /desk264/);
 });

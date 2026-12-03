@@ -9,6 +9,7 @@
 import { injectEnv } from "../../_shared/adapt.js";
 import {
   assertMediaWrite,
+  buildAttachmentHeader,
   mediaBucket,
   mediaCors,
   parseRange,
@@ -79,8 +80,20 @@ async function handleGet(context, key, headOnly) {
   if (!object) {
     return json(context.request, { ok: false, error: "Media not found", code: "not_found" }, 404);
   }
+  const url = new URL(context.request.url);
+  const dlParam = String(url.searchParams.get("download") || "").trim().toLowerCase();
+  const wantDownload = dlParam === "1" || dlParam === "true" || dlParam === "yes";
   const headers = new Headers();
   object.writeHttpMetadata(headers);
+  const ct = String(headers.get("Content-Type") || "").toLowerCase();
+  if (/\.pdf$/i.test(key) && (!ct || ct === "application/octet-stream")) {
+    headers.set("Content-Type", "application/pdf");
+  }
+  headers.set("X-Content-Type-Options", "nosniff");
+  if (wantDownload) {
+    const requestedName = url.searchParams.get("filename") || "";
+    headers.set("Content-Disposition", buildAttachmentHeader(requestedName, key));
+  }
   headers.set("etag", object.httpEtag);
   headers.set("Accept-Ranges", "bytes");
   headers.set("Cache-Control", "private, max-age=3600");
