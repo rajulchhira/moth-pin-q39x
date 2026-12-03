@@ -2511,11 +2511,12 @@ body.nav-dim::before {
   background: rgba(7, 11, 24, .48);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  z-index: 80;
+  z-index: 1000;
   display: none;
   align-items: center;
   justify-content: center;
   padding: 20px;
+  overscroll-behavior: contain;
   animation: fadeIn .28s ease;
 }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
@@ -2561,9 +2562,12 @@ body.nav-dim::before {
   color: #fff;
   padding: 10px 16px;
   border-radius: 999px;
-  z-index: 90;
+  z-index: 1100;
   display: none;
   font-size: 13px;
+  max-width: min(460px, calc(100vw - 24px));
+  text-align: center;
+  line-height: 1.4;
 }
 .toast.show { display: block; animation: fadeUp .3s ease; }
 .to-top {
@@ -5063,7 +5067,11 @@ a.cd-room:hover {
 
 .auth-modal {
   width: min(420px, 100%);
-  overflow: hidden;
+  max-height: calc(var(--vv-height, 100dvh) - 32px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   padding: 32px 28px 26px;
   border-radius: 22px;
   border: 1px solid rgba(226, 232, 240, .9);
@@ -5086,8 +5094,8 @@ a.cd-room:hover {
 }
 .auth-modal > .muted { margin-top: 4px; }
 @keyframes authIn {
-  from { opacity: 0; transform: translateY(22px) scale(.94); filter: blur(6px); }
-  to { opacity: 1; transform: none; filter: blur(0); }
+  from { opacity: 0; transform: translateY(18px) scale(.97); }
+  to { opacity: 1; transform: none; }
 }
 @keyframes authBar {
   0%, 100% { background-position: 0% 50%; }
@@ -5162,8 +5170,9 @@ a.cd-room:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin: -4px 0 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: -2px 0 12px;
 }
 .auth-forgot-row button {
   border: 0;
@@ -5173,6 +5182,30 @@ a.cd-room:hover {
   font-size: 13px;
   font-weight: 800;
   cursor: pointer;
+  min-height: 36px;
+  padding: 6px 2px;
+  display: inline-flex;
+  align-items: center;
+  touch-action: manipulation;
+}
+.auth-status {
+  margin: 0 0 12px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.45;
+  text-align: left;
+}
+.auth-status.is-info {
+  background: #eef2ff;
+  color: #3730a3;
+  border: 1px solid #c7d2fe;
+}
+.auth-status.is-error {
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
 }
 .otp-hint {
   margin: 6px 0 0;
@@ -6624,15 +6657,30 @@ html.drm-vdo .player-shell.is-vdo {
 
 @media (max-width: 640px) {
   .overlay {
-    padding: 0;
+    top: var(--vv-top, 0px);
+    left: 0;
+    right: 0;
+    bottom: auto;
+    height: var(--vv-height, 100dvh);
+    padding: 12px 0 0;
     align-items: flex-end;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
   }
   .modal, .auth-modal {
     width: 100%;
-    max-height: min(94dvh, 100%);
-    overflow: auto;
+    max-height: calc(var(--vv-height, 100dvh) - 12px);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
     border-radius: 22px 22px 0 0;
     padding-bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+  }
+  .toast {
+    top: calc(var(--vv-top, 0px) + env(safe-area-inset-top, 0px) + 14px);
+    bottom: auto;
+    border-radius: 14px;
+    padding: 11px 16px;
+    box-shadow: 0 12px 32px rgba(15, 23, 42, .24);
   }
   .auth-social { gap: 8px; }
   .cert-award { flex-direction: column; align-items: flex-start; }

@@ -305,13 +305,16 @@ export async function sendOtpChallenge({ env, email, purpose, name, now, sendEma
     const isUnconfigured = errCode === "email_not_configured"
       || errCode === "smtp_not_configured"
       || errCode === "resend_not_configured";
+    const isAuthFailure = errCode === "smtp_auth_failed";
     return {
       ok: false,
       status: isUnconfigured ? 503 : 502,
       code: isUnconfigured ? "email_not_configured" : "email_delivery_failed",
       error: isUnconfigured
         ? "Email delivery is currently unavailable. Please try again later or continue with Google."
-        : "Could not send verification email right now. Please check your email address and try again."
+        : isAuthFailure
+          ? "Email delivery is temporarily unavailable right now. Please try again shortly or continue with Google."
+          : "Could not send verification email right now. Please try again shortly or continue with Google."
     };
   }
 

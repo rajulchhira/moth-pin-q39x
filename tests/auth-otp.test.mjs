@@ -547,7 +547,137 @@ test("Frontend js/app.js & css/style.css remove all browser OTP generation/displ
   assert.match(appSrc, /\/auth\/" \+ encodeURIComponent\(provider\)/);
   assert.match(appSrc, /saurabh\.rajak\.9@gmail\.com/);
 
-  // Cache-bust updated to desk260
-  assert.match(indexHtml, /\/js\/app\.js\?v=desk260/);
-  assert.match(indexHtml, /\/css\/style\.css\?v=desk260/);
+  // Cache-bust updated to desk261
+  assert.match(indexHtml, /\/js\/app\.js\?v=desk261/);
+  assert.match(indexHtml, /\/css\/style\.css\?v=desk261/);
+  assert.match(indexHtml, /\/js\/boot\.js\?v=desk261/);
+  assert.match(indexHtml, /\/js\/lms\.js\?v=desk261/);
+});
+
+test("isTrustedRequest accepts iOS Safari / WKWebView Origin: null same-origin and rejects cross-site origins", async () => {
+  const { isTrustedRequest } = await import("../functions/_shared/support.js");
+
+  const sameOriginNull = new Request("https://www.bizgarh.com/api/auth/send-otp", {
+    method: "POST",
+    headers: { Origin: "null", "Sec-Fetch-Site": "same-origin" }
+  });
+  assert.equal(isTrustedRequest(sameOriginNull), true);
+
+  const apexOrigin = new Request("https://bizgarh.com/api/auth/send-otp", {
+    method: "POST",
+    headers: { Origin: "https://bizgarh.com" }
+  });
+  assert.equal(isTrustedRequest(apexOrigin), true);
+
+  const pagesPreview = new Request("https://abc123.bizgarh.pages.dev/api/auth/send-otp", {
+    method: "POST",
+    headers: { Origin: "https://abc123.bizgarh.pages.dev" }
+  });
+  assert.equal(isTrustedRequest(pagesPreview), true);
+
+  const crossSiteNull = new Request("https://www.bizgarh.com/api/auth/send-otp", {
+    method: "POST",
+    headers: { Origin: "null", "Sec-Fetch-Site": "cross-site" }
+  });
+  assert.equal(isTrustedRequest(crossSiteNull), false);
+
+  const evilOrigin = new Request("https://www.bizgarh.com/api/auth/send-otp", {
+    method: "POST",
+    headers: { Origin: "https://evil.example", Referer: "https://www.bizgarh.com/" }
+  });
+  assert.equal(isTrustedRequest(evilOrigin), false);
+});
+
+test("POST /api/auth/send-otp returns clear message on SMTP auth failure without blaming user email", async () => {
+  clearMailProcessEnv();
+  const kv = createMockKv();
+  globalThis.__MOCK_CF_CONNECT__ = () => {
+    const enc = new TextEncoder();
+    const dec = new TextDecoder();
+    let controller;
+    const cmds = [];
+    const push = (l) => controller.enqueue(enc.encode(l + "\r\n"));
+    return {
+      opened: Promise.resolve(),
+      readable: new ReadableStream({ start(c) { controller = c; push("220 mock ready"); } }),
+      writable: new WritableStream({
+        write(chunk) {
+          const cmd = dec.decode(chunk).trim();
+          cmds.push(cmd);
+          if (cmd.startsWith("EHLO")) push("250-mock\r\n250 AUTH LOGIN");
+          else if (cmd === "AUTH LOGIN") push("334 VXNlcm5hbWU6");
+          else if (cmds.at(-2) === "AUTH LOGIN") push("334 UGFzc3dvcmQ6");
+          else if (cmds.at(-3) === "AUTH LOGIN") push("535 5.7.8 Authentication failed");
+          else push("250 OK");
+        }
+      }),
+      close() {}
+    };
+  };
+
+  const env = {
+    SALES: kv,
+    SMTP_HOST: "smtpout.secureserver.net",
+    SMTP_PORT: "465",
+    SMTP_USER: "desk@bizgarh.com",
+    SMTP_PASS: "bad-pass"
+  };
+
+  const res = await sendOtpOnRequest({
+    request: makePost("https://www.bizgarh.com/api/auth/send-otp", { email: "saurabh@example.com", purpose: "login" }),
+    env
+  });
+  assert.equal(res.status, 502);
+  const body = await res.json();
+  assert.equal(body.ok, false);
+  assert.equal(body.code, "email_delivery_failed");
+  assert.match(body.error, /continue with Google/i);
+  assert.doesNotMatch(body.error, /check your email address/i);
+});
+
+test("iOS Safari auth UX & compatibility invariants (z-index layering, inline errors, OTP autofill, bfcache, storage fallback)", () => {
+  const appSrc = fs.readFileSync(path.join(REPO_ROOT, "js/app.js"), "utf8");
+  const bootSrc = fs.readFileSync(path.join(REPO_ROOT, "js/boot.js"), "utf8");
+  const lmsSrc = fs.readFileSync(path.join(REPO_ROOT, "js/lms.js"), "utf8");
+  const cssSrc = fs.readFileSync(path.join(REPO_ROOT, "css/style.css"), "utf8");
+
+  // 1. Auth modal overlay & toast stack strictly above header (90), mobile nav (86), and dropdowns (120)
+  const overlayZ = Number(cssSrc.match(/\.overlay\s*\{[^}]*z-index:\s*(\d+)/)?.[1] || 0);
+  const toastZ = Number(cssSrc.match(/\.toast\s*\{[^}]*z-index:\s*(\d+)/)?.[1] || 0);
+  assert.ok(overlayZ >= 1000, `Expected .overlay z-index >= 1000, got ${overlayZ}`);
+  assert.ok(toastZ > overlayZ, `Expected .toast z-index (${toastZ}) > .overlay (${overlayZ})`);
+
+  // 2. Mobile visualViewport keyboard sizing + top-placed toast + no WebKit blur animation glitch
+  assert.match(cssSrc, /--vv-height/);
+  assert.match(cssSrc, /--vv-top/);
+  assert.match(cssSrc, /@media\s*\(max-width:\s*640px\)\s*\{[\s\S]*?\.toast\s*\{[^}]*top:/);
+  const authInBlock = cssSrc.match(/@keyframes\s+authIn\s*\{[\s\S]*?\}\s*\}/)?.[0] || "";
+  assert.doesNotMatch(authInBlock, /filter:\s*blur/);
+
+  // 3. Inline status boxes on all auth forms
+  for (const id of ["loginStatus", "emailOtpLoginStatus", "signupStatus", "forgotStatus"]) {
+    assert.match(appSrc, new RegExp(`id="${id}"`), `Missing inline auth status #${id}`);
+  }
+
+  // 4. iOS Safari OTP AutoFill (no maxlength="1" truncation, numeric pattern, safe submit helper)
+  assert.doesNotMatch(appSrc, /maxlength="1"\s+inputmode="numeric"/);
+  assert.match(appSrc, /type="text"\s+maxlength="6"\s+inputmode="numeric"\s+pattern="\[0-9\]\*"\s+autocomplete="one-time-code"/);
+  assert.match(appSrc, /function submitFormSafe\(/);
+  assert.doesNotMatch(appSrc, /getElementById\("otpForm"\)\?\.requestSubmit/);
+
+  // 5. Older iOS Safari compatibility: no .toSorted( in js/app.js and guarded AbortSignal.timeout
+  assert.doesNotMatch(appSrc, /\.toSorted\(/);
+  assert.doesNotMatch(appSrc, /signal:\s*AbortSignal\.timeout\(/);
+
+  // 6. Private browsing / blocked storage safety + bfcache loader cleanup
+  assert.match(appSrc, /function safeStorageGet\(/);
+  assert.match(appSrc, /function safeStorageSet\(/);
+  assert.match(appSrc, /globalThis\.__bgMemUser/);
+  assert.match(appSrc, /addEventListener\("pageshow"/);
+  assert.match(bootSrc, /addEventListener\("pageshow"/);
+  assert.match(lmsSrc, /function seedLms\(\)\s*\{\s*try\s*\{/);
+
+  // 7. Same-origin credentials on OTP endpoints
+  assert.match(appSrc, /fetch\("\/api\/auth\/send-otp",\s*\{\s*method:\s*"POST",\s*credentials:\s*"same-origin"/);
+  assert.match(appSrc, /fetch\("\/api\/auth\/verify-otp",\s*\{\s*method:\s*"POST",\s*credentials:\s*"same-origin"/);
 });

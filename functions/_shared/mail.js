@@ -373,7 +373,11 @@ export async function sendSmtp({ to, name, fromName, replyTo, subject, html, tex
     const u = await smtp.talk(Buffer.from(user, "utf8").toString("base64"));
     if (u.code !== 334) throw new Error(u.text);
     const p = await smtp.talk(Buffer.from(pass, "utf8").toString("base64"));
-    if (p.code !== 235) throw new Error("SMTP login failed");
+    if (p.code !== 235) {
+      const authErr = new Error("SMTP login failed");
+      authErr.code = "smtp_auth_failed";
+      throw authErr;
+    }
     const mail = await smtp.talk(`MAIL FROM:<${fromEmail}>`);
     if (mail.code !== 250) throw new Error(mail.text);
     const rcpt = await smtp.talk(`RCPT TO:<${cleanTo}>`);

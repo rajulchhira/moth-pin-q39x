@@ -31,13 +31,15 @@ function platformSettings() {
   }
 }
 function saveSettings(next) {
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...platformSettings(), ...next }));
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...platformSettings(), ...next })); } catch { /* ignore */ }
 }
 
 function lmsMap(key) {
   try { return JSON.parse(localStorage.getItem(key) || "{}"); } catch { return {}; }
 }
-function setLmsMap(key, map) { localStorage.setItem(key, JSON.stringify(map)); }
+function setLmsMap(key, map) {
+  try { localStorage.setItem(key, JSON.stringify(map)); } catch { /* ignore */ }
+}
 
 function quizzesOf(courseId) {
   const map = lmsMap(QUIZ_KEY);
@@ -185,7 +187,7 @@ function issueCert(email, name, courseId) {
 }
 
 function seedLms() {
-  if (localStorage.getItem("tradeshalaLmsSeeded")) return;
+  try { if (localStorage.getItem("tradeshalaLmsSeeded")) return; } catch { return; }
   // Do not plant demo affiliates / referrals / call requests / forum posts —
   // Control Dashboard + Analytics must stay empty until real activity exists.
   // Classroom quiz/assignment templates for Slingshot remain available for editors.
@@ -207,7 +209,7 @@ function seedLms() {
     amap.slingshot = [{ id: "as-1", title: "Week-1 journal", due: "2026-09-20", prompt: "Screenshot one 5-minute edge setup, write the invalidation, and the size you would actually take." }];
     setLmsMap(ASSIGN_KEY, amap);
   }
-  localStorage.setItem("tradeshalaLmsSeeded", "1");
+  try { localStorage.setItem("tradeshalaLmsSeeded", "1"); } catch { /* ignore */ }
 }
 
 function affiliateBalance(email) {
