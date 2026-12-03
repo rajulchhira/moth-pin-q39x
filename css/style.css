@@ -5154,7 +5154,13 @@ a.cd-room:hover {
 @media (prefers-reduced-motion: reduce) {
   .auth-modal, .auth-modal::before, .auth-sbtn { animation: none !important; }
 }
-.auth-forgot-row { text-align: right; margin: -4px 0 12px; }
+.auth-forgot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: -4px 0 12px;
+}
 .auth-forgot-row button {
   border: 0;
   background: 0;
@@ -5164,7 +5170,13 @@ a.cd-room:hover {
   font-weight: 800;
   cursor: pointer;
 }
-.otp-row { display: flex; gap: 8px; justify-content: center; margin: 16px 0 18px; }
+.otp-hint {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #64748b;
+}
+.otp-row { display: flex; gap: 8px; justify-content: center; margin: 16px 0 14px; }
 .otp-row input {
   width: 44px;
   height: 52px;
@@ -5176,7 +5188,26 @@ a.cd-room:hover {
   outline: none;
 }
 .otp-row input:focus { border-color: #4f46e5; }
-.auth-otp-actions { text-align: center; margin: 8px 0 4px; }
+.otp-status {
+  margin: 0 0 12px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.45;
+  text-align: center;
+}
+.otp-status.is-info {
+  background: #eef2ff;
+  color: #3730a3;
+  border: 1px solid #c7d2fe;
+}
+.otp-status.is-error {
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+}
+.auth-otp-actions { text-align: center; margin: 10px 0 4px; }
 .auth-otp-actions button {
   border: 0;
   background: 0;
@@ -5185,22 +5216,9 @@ a.cd-room:hover {
   font-weight: 800;
   cursor: pointer;
 }
-.gmail-card {
-  margin-top: 16px;
-  border: 1px solid #e2e8f0;
-  border-radius: 14px;
-  padding: 14px 16px;
-  background: linear-gradient(180deg, #fff, #f8fafc);
-}
-.gmail-from { font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #ea4335; }
-.gmail-meta { font-size: 12px; color: #64748b; margin: 8px 0; }
-.gmail-card h4 { margin: 4px 0 8px; font-size: 15px; }
-.gmail-code {
-  font-size: 28px;
-  letter-spacing: .28em;
-  font-weight: 800;
-  color: #0f172a;
-  margin: 4px 0 8px;
+.auth-otp-actions button:disabled {
+  color: #94a3b8;
+  cursor: not-allowed;
 }
 
 .player-shell {

@@ -5,6 +5,118 @@ function wrap76(s) {
   return String(s).replace(/(.{1,76})/g, "$1\r\n").trim();
 }
 
+export function encodeQuotedPrintable(input) {
+  const bytes = Buffer.from(String(input || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n"), "utf8");
+  const lines = [];
+  let line = "";
+
+  const flush = () => {
+    lines.push(line);
+    line = "";
+  };
+
+  const appendToken = (token) => {
+    if (line.length + token.length > 75) {
+      lines.push(line + "=");
+      line = "";
+    }
+    line += token;
+  };
+
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i];
+    if (b === 0x0a) {
+      // Escape trailing space or tab at end of line per RFC 2045 §6.7.
+      if (line.endsWith(" ")) {
+        line = line.slice(0, -1);
+        appendToken("=20");
+      } else if (line.endsWith("\t")) {
+        line = line.slice(0, -1);
+        appendToken("=09");
+      }
+      flush();
+      continue;
+    }
+    const isPrintableSafe = (b >= 33 && b <= 126 && b !== 61) || b === 32 || b === 9;
+    if (isPrintableSafe) {
+      appendToken(String.fromCharCode(b));
+    } else {
+      appendToken("=" + b.toString(16).toUpperCase().padStart(2, "0"));
+    }
+  }
+  if (line.endsWith(" ")) {
+    line = line.slice(0, -1);
+    appendToken("=20");
+  } else if (line.endsWith("\t")) {
+    line = line.slice(0, -1);
+    appendToken("=09");
+  }
+  flush();
+  return lines.join("\r\n");
+}
+
+function encodeSubjectHeader(subject) {
+  const clean = cleanHeader(subject);
+  if (/^[\x20-\x7E]*$/.test(clean) && !clean.includes("=?")) {
+    return clean;
+  }
+  return `=?UTF-8?B?${Buffer.from(clean, "utf8").toString("base64")}?=`;
+}
+
+function extractEmailAddress(addr, fallback) {
+  const raw = cleanHeader(addr);
+  const angle = raw.match(/<([^>\s]+@[^>\s]+)>/);
+  if (angle && isSimpleEmail(angle[1])) return angle[1].toLowerCase();
+  if (isSimpleEmail(raw)) return raw.toLowerCase();
+  return cleanHeader(fallback || "desk@bizgarh.com").toLowerCase();
+}
+
+function domainOfEmail(email) {
+  const clean = extractEmailAddress(email, "desk@bizgarh.com");
+  const at = clean.lastIndexOf("@");
+  const domain = at > 0 ? clean.slice(at + 1).toLowerCase() : "";
+  return /^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain) ? domain : "bizgarh.com";
+}
+
+function resolveFromHeader(configuredFrom, fallbackEmail, fromName) {
+  const email = extractEmailAddress(configuredFrom, fallbackEmail);
+  if (fromName) {
+    const cleanName = cleanHeader(fromName).replace(/["\\<>]/g, "");
+    return cleanName ? `${cleanName} <${email}>` : email;
+  }
+  const cleanConfigured = cleanHeader(configuredFrom);
+  if (cleanConfigured) return cleanConfigured;
+  return `Bizgarh Desk <${email}>`;
+}
+
+const RESERVED_EXTRA_HEADERS = new Set([
+  "from",
+  "to",
+  "cc",
+  "bcc",
+  "reply-to",
+  "subject",
+  "date",
+  "message-id",
+  "mime-version",
+  "content-type",
+  "content-transfer-encoding"
+]);
+
+function sanitizeExtraHeaders(headers) {
+  if (!headers || typeof headers !== "object" || Array.isArray(headers)) return [];
+  const out = [];
+  for (const [k, v] of Object.entries(headers)) {
+    const name = String(k || "").trim();
+    if (!/^[A-Za-z][A-Za-z0-9-]{0,63}$/.test(name)) continue;
+    if (RESERVED_EXTRA_HEADERS.has(name.toLowerCase())) continue;
+    const val = cleanHeader(v);
+    if (!val) continue;
+    out.push([name, val]);
+  }
+  return out;
+}
+
 function withTimeout(promise, ms, msg) {
   let timer;
   const timeout = new Promise((_, reject) => {
@@ -139,11 +251,16 @@ function formatAddressHeader(email, name) {
   return cleanName ? `"${cleanName}" <${cleanEmail}>` : cleanEmail;
 }
 
-export function buildMimeMessage({ from, toHeader, replyTo, subject, html, text, attachments }) {
-  const msgId = `<${Date.now()}.${crypto.randomBytes(6).toString("hex")}@bizgarh.com>`;
+export function buildMimeMessage({ from, toHeader, replyTo, subject, html, text, attachments, headers }) {
+  const fromDomain = domainOfEmail(from);
+  const uniqueId = typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `${Date.now()}.${crypto.randomBytes(8).toString("hex")}`;
+  const msgId = `<${uniqueId}@${fromDomain}>`;
   const altBoundary = "bgalt" + crypto.randomBytes(8).toString("hex");
   const cleanReplyTo = cleanHeader(replyTo || "desk@bizgarh.com");
-  const cleanSubject = cleanHeader(subject);
+  const encodedSubject = encodeSubjectHeader(subject);
+  const extraHeaderLines = sanitizeExtraHeaders(headers).map(([k, v]) => `${k}: ${v}`);
   const validAtts = Array.isArray(attachments)
     ? attachments.filter((a) => a && a.filename && a.contentBase64)
     : [];
@@ -151,14 +268,14 @@ export function buildMimeMessage({ from, toHeader, replyTo, subject, html, text,
   const altPart = [
     `--${altBoundary}`,
     "Content-Type: text/plain; charset=UTF-8",
-    "Content-Transfer-Encoding: base64",
+    "Content-Transfer-Encoding: quoted-printable",
     "",
-    wrap76(Buffer.from(String(text || ""), "utf8").toString("base64")),
+    encodeQuotedPrintable(text || ""),
     `--${altBoundary}`,
     "Content-Type: text/html; charset=UTF-8",
-    "Content-Transfer-Encoding: base64",
+    "Content-Transfer-Encoding: quoted-printable",
     "",
-    wrap76(Buffer.from(String(html || ""), "utf8").toString("base64")),
+    encodeQuotedPrintable(html || ""),
     `--${altBoundary}--`
   ];
 
@@ -167,10 +284,11 @@ export function buildMimeMessage({ from, toHeader, replyTo, subject, html, text,
       `From: ${cleanHeader(from)}`,
       `To: ${cleanHeader(toHeader)}`,
       `Reply-To: ${cleanReplyTo}`,
-      `Subject: =?UTF-8?B?${Buffer.from(cleanSubject, "utf8").toString("base64")}?=`,
+      `Subject: ${encodedSubject}`,
       `Date: ${new Date().toUTCString()}`,
       `Message-ID: ${msgId}`,
       "MIME-Version: 1.0",
+      ...extraHeaderLines,
       `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
       "",
       ...altPart,
@@ -184,10 +302,11 @@ export function buildMimeMessage({ from, toHeader, replyTo, subject, html, text,
     `From: ${cleanHeader(from)}`,
     `To: ${cleanHeader(toHeader)}`,
     `Reply-To: ${cleanReplyTo}`,
-    `Subject: =?UTF-8?B?${Buffer.from(cleanSubject, "utf8").toString("base64")}?=`,
+    `Subject: ${encodedSubject}`,
     `Date: ${new Date().toUTCString()}`,
     `Message-ID: ${msgId}`,
     "MIME-Version: 1.0",
+    ...extraHeaderLines,
     `Content-Type: multipart/mixed; boundary="${mixBoundary}"`,
     "",
     `--${mixBoundary}`,
@@ -212,12 +331,13 @@ export function buildMimeMessage({ from, toHeader, replyTo, subject, html, text,
   return { raw: lines.join("\r\n"), messageId: msgId };
 }
 
-export async function sendSmtp({ to, name, replyTo, subject, html, text, attachments, env }) {
+export async function sendSmtp({ to, name, fromName, replyTo, subject, html, text, attachments, headers, env }) {
   const host = envVal(env, "SMTP_HOST", "smtpout.secureserver.net");
   const port = Number(envVal(env, "SMTP_PORT", "465")) || 465;
   const user = envVal(env, "SMTP_USER", "desk@bizgarh.com");
   const pass = envVal(env, "SMTP_PASS", "");
-  const from = envVal(env, "MAIL_FROM", "Bizgarh Desk <desk@bizgarh.com>");
+  const configuredFrom = envVal(env, "MAIL_FROM", `Bizgarh Desk <${user}>`);
+  const from = resolveFromHeader(configuredFrom, user, fromName);
   if (!pass) {
     const err = new Error("SMTP_PASS is not set");
     err.code = "smtp_not_configured";
@@ -231,16 +351,17 @@ export async function sendSmtp({ to, name, replyTo, subject, html, text, attachm
     throw err;
   }
 
-  const fromEmail = cleanHeader((from.match(/<([^>]+)>/) || [null, user])[1]);
+  const fromEmail = extractEmailAddress(from, user);
   const toHeader = formatAddressHeader(cleanTo, name);
   const { raw, messageId } = buildMimeMessage({
     from,
     toHeader,
-    replyTo: replyTo || "desk@bizgarh.com",
+    replyTo: replyTo || fromEmail || "desk@bizgarh.com",
     subject,
     html,
     text,
-    attachments
+    attachments,
+    headers
   });
 
   const smtp = await smtpSession(host, port);
@@ -268,7 +389,7 @@ export async function sendSmtp({ to, name, replyTo, subject, html, text, attachm
   }
 }
 
-export async function sendResend({ to, replyTo, subject, html, text, attachments, env, fetchImpl }) {
+export async function sendResend({ to, fromName, replyTo, subject, html, text, attachments, headers, env, fetchImpl }) {
   const apiKey = envVal(env, "RESEND_API_KEY", "");
   if (!apiKey) {
     const err = new Error("RESEND_API_KEY is not set");
@@ -281,9 +402,8 @@ export async function sendResend({ to, replyTo, subject, html, text, attachments
     err.code = "bad_recipient";
     throw err;
   }
-  const from = cleanHeader(
-    envVal(env, "RESEND_FROM", "") || envVal(env, "MAIL_FROM", "Bizgarh Desk <desk@bizgarh.com>")
-  );
+  const configuredFrom = envVal(env, "RESEND_FROM", "") || envVal(env, "MAIL_FROM", "Bizgarh Desk <desk@bizgarh.com>");
+  const from = resolveFromHeader(configuredFrom, "desk@bizgarh.com", fromName);
   const payload = {
     from,
     to: [cleanTo],
@@ -291,8 +411,13 @@ export async function sendResend({ to, replyTo, subject, html, text, attachments
     html: String(html || ""),
     text: String(text || "")
   };
-  if (replyTo) {
-    payload.reply_to = cleanHeader(replyTo);
+  const resolvedReplyTo = cleanHeader(replyTo || "desk@bizgarh.com");
+  if (resolvedReplyTo) {
+    payload.reply_to = resolvedReplyTo;
+  }
+  const extraHeaders = sanitizeExtraHeaders(headers);
+  if (extraHeaders.length) {
+    payload.headers = Object.fromEntries(extraHeaders);
   }
   if (Array.isArray(attachments) && attachments.length) {
     payload.attachments = attachments

@@ -74,7 +74,6 @@ function ensureBrandFont() {
   }
 }
 const USER_KEY = "tradeshalaUser";
-const OTP_STORE_KEY = "tradeshalaEmailOtp";
 const SOCIAL_PROFILES_KEY = "tradeshalaSocialProfiles";
 const ENROLL_KEY = "tradeshalaEnroll";
 const USERS_KEY = "tradeshalaUsers";
@@ -3885,49 +3884,180 @@ function profileDpButtonHTML(photo) {
     </span>
   </button>`;
 }
-function makeOtp() { return String(Math.floor(100000 + Math.random() * 900000)); }
-function saveOtp(email, purpose) {
-  const code = makeOtp();
-  const row = { email: email.toLowerCase(), code, purpose, exp: Date.now() + 5 * 60 * 1000 };
-  sessionStorage.setItem(OTP_STORE_KEY, JSON.stringify(row));
-  return code;
-}
-function readOtp() {
-  try { return JSON.parse(sessionStorage.getItem(OTP_STORE_KEY) || "null"); } catch { return null; }
+let __otpResendTimer = null;
+let __otpResendUntil = 0;
+let __otpSending = false;
+let __otpVerifying = false;
+
+function isValidAuthEmail(email) {
+  const clean = String(email || "").trim().toLowerCase();
+  return Boolean(clean && clean.length <= 254 && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/.test(clean));
 }
 function otpDigits() {
   return [...document.querySelectorAll("#otpInputs input")].map((i) => i.value).join("");
 }
-function paintOtpMail(code, email) {
-  const box = document.getElementById("otpMail");
-  if (!box) return;
-  box.innerHTML = `<div class="gmail-card">
-    <div class="gmail-from">Gmail · Inbox</div>
-    <p class="gmail-meta">From <b>Bizgarh</b> &lt;desk@bizgarh.com&gt;<br>To ${escapeHtml(email)}</p>
-    <h4>Your verification code</h4>
-    <p class="gmail-code">${code}</p>
-    <p class="muted">This code expires in 5 minutes. Do not share it.</p>
-  </div>`;
-  box.classList.remove("hidden");
-}
-function showOtpModal(email, purpose) {
-  const code = saveOtp(email, purpose);
-  document.getElementById("otpEmailLabel").textContent = email;
-  document.getElementById("otpStepCode").classList.remove("hidden");
-  document.getElementById("otpStepReset").classList.add("hidden");
+function clearOtpInputs() {
   document.querySelectorAll("#otpInputs input").forEach((i) => { i.value = ""; });
-  paintOtpMail(code, email);
-  openModal("otpModal");
-  toast("OTP sent to your Gmail");
-  setTimeout(() => document.querySelector("#otpInputs input")?.focus(), 80);
 }
-function verifyOtpCode() {
-  const row = readOtp();
+function setOtpStatus(msg, isError) {
+  const el = document.getElementById("otpStatus");
+  if (!el) return;
+  if (!msg) {
+    el.textContent = "";
+    el.className = "otp-status hidden";
+    return;
+  }
+  el.textContent = msg;
+  el.className = "otp-status " + (isError ? "is-error" : "is-info");
+}
+function stopOtpResendTimer() {
+  if (__otpResendTimer) {
+    clearInterval(__otpResendTimer);
+    __otpResendTimer = null;
+  }
+  __otpResendUntil = 0;
+}
+function renderOtpResendButton() {
+  const btn = document.getElementById("otpResend");
+  if (!btn) return;
+  const remaining = Math.ceil((__otpResendUntil - Date.now()) / 1000);
+  if (remaining > 0) {
+    btn.disabled = true;
+    btn.textContent = `Resend code in ${remaining}s`;
+  } else {
+    stopOtpResendTimer();
+    btn.disabled = false;
+    btn.textContent = "Resend code";
+  }
+}
+function startOtpResendTimer(seconds) {
+  stopOtpResendTimer();
+  const secs = Math.max(1, Number(seconds) || 45);
+  __otpResendUntil = Date.now() + secs * 1000;
+  renderOtpResendButton();
+  __otpResendTimer = setInterval(renderOtpResendButton, 500);
+}
+async function requestEmailOtp(email, purpose, opts = {}) {
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  if (!isValidAuthEmail(cleanEmail)) {
+    toast("Please enter a valid email address.");
+    return false;
+  }
+  if (__otpSending) return false;
+  __otpSending = true;
+
+  const triggerBtn = opts.triggerBtn || null;
+  const origLabel = triggerBtn ? triggerBtn.textContent : "";
+  if (triggerBtn) {
+    triggerBtn.disabled = true;
+    triggerBtn.textContent = opts.isResend ? "Sending…" : "Sending code…";
+  }
+  if (opts.isResend) setOtpStatus("Sending a new 6-digit code…", false);
+
+  try {
+    try { sessionStorage.removeItem("tradeshalaEmailOtp"); } catch { /* ignore */ }
+    const res = await fetch("/api/auth/send-otp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: cleanEmail,
+        purpose: purpose || "signup",
+        name: opts.name || ""
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      if (data.retryAfterSeconds && Number(data.retryAfterSeconds) > 0) {
+        startOtpResendTimer(Number(data.retryAfterSeconds));
+      }
+      const errMsg = data.error || "Could not send verification email. Please try again.";
+      if (opts.isResend) setOtpStatus(errMsg, true);
+      toast(errMsg);
+      return false;
+    }
+
+    const labelEl = document.getElementById("otpEmailLabel");
+    if (labelEl) labelEl.textContent = cleanEmail;
+    document.getElementById("otpStepCode")?.classList.remove("hidden");
+    document.getElementById("otpStepReset")?.classList.add("hidden");
+    clearOtpInputs();
+    if (!opts.isResend) openModal("otpModal");
+    setOtpStatus(`We sent a 6-digit code to ${cleanEmail}.`, false);
+    startOtpResendTimer(data.cooldownSeconds || 45);
+    toast(opts.isResend ? "New verification code emailed" : `Verification code sent to ${cleanEmail}`);
+    setTimeout(() => document.querySelector("#otpInputs input")?.focus(), 80);
+    return true;
+  } catch {
+    const errMsg = "Could not reach verification server. Please check your connection and try again.";
+    if (opts.isResend) setOtpStatus(errMsg, true);
+    toast(errMsg);
+    return false;
+  } finally {
+    __otpSending = false;
+    if (triggerBtn) {
+      if (triggerBtn.id === "otpResend") {
+        renderOtpResendButton();
+      } else {
+        triggerBtn.disabled = false;
+        triggerBtn.textContent = origLabel;
+      }
+    }
+  }
+}
+async function verifyOtpCode() {
+  const email = (AuthPending?.email || AuthPending?.user?.email || document.getElementById("otpEmailLabel")?.textContent || "").trim().toLowerCase();
+  const purpose = AuthPending?.kind || "signup";
   const typed = otpDigits();
-  if (!row || Date.now() > row.exp) { toast("OTP expired. Resend it."); return false; }
-  if (typed !== row.code) { toast("Wrong OTP"); return false; }
-  sessionStorage.removeItem(OTP_STORE_KEY);
-  return true;
+  if (!email) {
+    toast("Start again");
+    return false;
+  }
+  if (!/^\d{6}$/.test(typed)) {
+    setOtpStatus("Enter all 6 digits from the email.", true);
+    toast("Enter the 6-digit verification code");
+    return false;
+  }
+  if (__otpVerifying) return false;
+  __otpVerifying = true;
+
+  const submitBtn = document.getElementById("otpSubmitBtn");
+  const origLabel = submitBtn ? submitBtn.textContent : "";
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Verifying…";
+  }
+  setOtpStatus("Verifying code…", false);
+
+  try {
+    const res = await fetch("/api/auth/verify-otp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, code: typed, purpose })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok || !data.verified) {
+      const errMsg = data.error || "Incorrect or expired verification code.";
+      setOtpStatus(errMsg, true);
+      toast(errMsg);
+      clearOtpInputs();
+      setTimeout(() => document.querySelector("#otpInputs input")?.focus(), 40);
+      return false;
+    }
+    stopOtpResendTimer();
+    setOtpStatus("", false);
+    return true;
+  } catch {
+    const errMsg = "Could not verify code right now. Please try again.";
+    setOtpStatus(errMsg, true);
+    toast(errMsg);
+    return false;
+  } finally {
+    __otpVerifying = false;
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = origLabel;
+    }
+  }
 }
 
 const OAUTH_NEXT_KEY = "tradeshalaOAuthNext";
@@ -4093,8 +4223,8 @@ function finishSocial(provider, profile) {
     created: new Date().toISOString()
   };
   if (provider === "google") {
-    AuthPending = { kind: "google", user };
-    showOtpModal(email, "google");
+    AuthPending = { kind: "google", email, user };
+    requestEmailOtp(email, "google", { name });
     return;
   }
   completeStudentSession(user, "Welcome to Bizgarh");
@@ -6857,11 +6987,25 @@ function authOverlaysHTML() {
       <h3>Welcome back</h3>
       <p class="muted">Login to continue your lessons.</p>
       ${authSocialHTML()}
-      <div class="field"><label>Email</label><input name="email" type="email" required></div>
+      <div class="field"><label>Email</label><input name="email" type="email" required placeholder="you@example.com"></div>
       <div class="field"><label>Password</label><input name="password" type="password" required minlength="4"></div>
-      <div class="auth-forgot-row"><button type="button" data-open="forgotModal">Forgot password?</button></div>
+      <div class="auth-forgot-row">
+        <button type="button" data-open="emailOtpLoginModal">Login with Email OTP</button>
+        <button type="button" data-open="forgotModal">Forgot password?</button>
+      </div>
       <button class="btn btn-primary btn-block btn-shine">Login</button>
       <div class="switch">New here? <button type="button" data-open="signupModal">Create account</button></div>
+    </form>
+  </div>
+  <div class="overlay" id="emailOtpLoginModal">
+    <form class="modal auth-modal" id="emailOtpLoginForm">
+      <button type="button" class="close-x" data-close>×</button>
+      <h3>Login with Email OTP</h3>
+      <p class="muted">We will email a 6-digit verification code to your inbox.</p>
+      ${authSocialHTML()}
+      <div class="field"><label>Email</label><input name="email" type="email" required placeholder="you@example.com"></div>
+      <button class="btn btn-primary btn-block btn-shine" type="submit">Send verification code</button>
+      <div class="switch"><button type="button" data-open="loginModal">Back to password login</button></div>
     </form>
   </div>
   <div class="overlay" id="signupModal">
@@ -6871,11 +7015,11 @@ function authOverlaysHTML() {
       <p class="muted">Create an account to enroll and track progress.</p>
       ${authSocialHTML()}
       <div class="field"><label>Name</label><input name="name" required></div>
-      <div class="field"><label>Email</label><input name="email" type="email" required placeholder="you@gmail.com"></div>
+      <div class="field"><label>Email</label><input name="email" type="email" required placeholder="you@example.com"></div>
       <div class="field"><label>Password</label><input name="password" type="password" required minlength="4"></div>
       <div class="field" id="inviteFieldWrap"><label>Invite / affiliate code</label><input name="code" placeholder="Optional unless invite-only"></div>
       <p class="muted" id="signupNote"></p>
-      <button class="btn btn-primary btn-block btn-shine">Send Gmail OTP</button>
+      <button class="btn btn-primary btn-block btn-shine" type="submit">Send verification code</button>
       <div class="switch">Already have an account? <button type="button" data-open="loginModal">Login</button></div>
     </form>
   </div>
@@ -6883,9 +7027,9 @@ function authOverlaysHTML() {
     <form class="modal auth-modal" id="forgotForm">
       <button type="button" class="close-x" data-close>×</button>
       <h3>Forgot password</h3>
-      <p class="muted">We will send a Gmail OTP to reset it.</p>
-      <div class="field"><label>Email</label><input name="email" type="email" required></div>
-      <button class="btn btn-primary btn-block">Send OTP</button>
+      <p class="muted">We will send a 6-digit verification code to your email.</p>
+      <div class="field"><label>Email</label><input name="email" type="email" required placeholder="you@example.com"></div>
+      <button class="btn btn-primary btn-block" type="submit">Send verification code</button>
       <div class="switch"><button type="button" data-open="loginModal">Back to login</button></div>
     </form>
   </div>
@@ -6893,21 +7037,22 @@ function authOverlaysHTML() {
     <form class="modal auth-modal" id="otpForm">
       <button type="button" class="close-x" data-close>×</button>
       <div id="otpStepCode">
-        <h3>Verify OTP</h3>
-        <p class="muted">Enter the 6-digit code sent to <strong id="otpEmailLabel"></strong></p>
+        <h3>Verify your email</h3>
+        <p class="muted">We sent a 6-digit code to <strong id="otpEmailLabel"></strong></p>
+        <p class="otp-hint">Check your inbox (and spam folder if needed). This code expires in 10 minutes.</p>
         <div class="otp-row" id="otpInputs">
-          <input maxlength="1" inputmode="numeric" autocomplete="one-time-code">
-          <input maxlength="1" inputmode="numeric">
-          <input maxlength="1" inputmode="numeric">
-          <input maxlength="1" inputmode="numeric">
-          <input maxlength="1" inputmode="numeric">
-          <input maxlength="1" inputmode="numeric">
+          <input maxlength="1" inputmode="numeric" autocomplete="one-time-code" aria-label="Digit 1">
+          <input maxlength="1" inputmode="numeric" aria-label="Digit 2">
+          <input maxlength="1" inputmode="numeric" aria-label="Digit 3">
+          <input maxlength="1" inputmode="numeric" aria-label="Digit 4">
+          <input maxlength="1" inputmode="numeric" aria-label="Digit 5">
+          <input maxlength="1" inputmode="numeric" aria-label="Digit 6">
         </div>
-        <button class="btn btn-primary btn-block" type="submit">Verify & continue</button>
+        <p class="otp-status hidden" id="otpStatus" role="status" aria-live="polite"></p>
+        <button class="btn btn-primary btn-block" id="otpSubmitBtn" type="submit">Verify &amp; continue</button>
         <div class="auth-otp-actions">
-          <button type="button" id="otpResend">Resend OTP</button>
+          <button type="button" id="otpResend">Resend code</button>
         </div>
-        <div id="otpMail"></div>
       </div>
       <div id="otpStepReset" class="hidden">
         <h3>Set a new password</h3>
@@ -7160,7 +7305,29 @@ function bindChrome() {
     toast("Logged in");
     afterAuthArrive();
   });
-  bindChromeOnce(document.getElementById("signupForm"), "submit", (e) => {
+  bindChromeOnce(document.getElementById("emailOtpLoginForm"), "submit", async (e) => {
+    e.preventDefault();
+    const email = e.target.email.value.trim().toLowerCase();
+    if (!isValidAuthEmail(email)) {
+      toast("Please enter a valid email address.");
+      return;
+    }
+    const existing = findStudent(email);
+    if (existing?.status === "pending") {
+      toast("This account is waiting for admin approval");
+      return;
+    }
+    if (existing?.status === "blocked" || existing?.status === "suspended") {
+      toast("This account is blocked");
+      return;
+    }
+    const submitBtn = e.target.querySelector("button[type=submit]");
+    AuthPending = { kind: "login", email };
+    const sent = await requestEmailOtp(email, "login", { name: existing?.name || "", triggerBtn: submitBtn });
+    if (!sent) AuthPending = null;
+  });
+
+  bindChromeOnce(document.getElementById("signupForm"), "submit", async (e) => {
     e.preventDefault();
     const st = typeof platformSettings === "function" ? platformSettings() : { publicSignup: true };
     const code = (e.target.code?.value || "").trim();
@@ -7181,8 +7348,8 @@ function bindChrome() {
       }
     }
     const email = e.target.email.value.trim().toLowerCase();
-    if (!email.endsWith("@gmail.com")) {
-      toast("Sign up with a Gmail address. We send the OTP there.");
+    if (!isValidAuthEmail(email)) {
+      toast("Please enter a valid email address.");
       return;
     }
     if (findStudent(email)) {
@@ -7190,12 +7357,14 @@ function bindChrome() {
       openModal("loginModal");
       return;
     }
+    const name = e.target.name.value.trim();
     const pendingRef = pendingRefSafe(referralBits(code), email);
     AuthPending = {
       kind: "signup",
+      email,
       invite,
       user: {
-        name: e.target.name.value.trim(),
+        name,
         email,
         password: e.target.password.value,
         referredBy: pendingRef,
@@ -7208,12 +7377,18 @@ function bindChrome() {
         status: st.requireApproval ? "pending" : "active"
       }
     };
-    showOtpModal(email, "signup");
+    const submitBtn = e.target.querySelector("button[type=submit]");
+    const sent = await requestEmailOtp(email, "signup", { name, triggerBtn: submitBtn });
+    if (!sent) AuthPending = null;
   });
 
-  bindChromeOnce(document.getElementById("forgotForm"), "submit", (e) => {
+  bindChromeOnce(document.getElementById("forgotForm"), "submit", async (e) => {
     e.preventDefault();
     const email = e.target.email.value.trim().toLowerCase();
+    if (!isValidAuthEmail(email)) {
+      toast("Please enter a valid email address.");
+      return;
+    }
     const user = findStudent(email);
     if (!user) { toast("No account found for this email"); return; }
     if (!user.password) {
@@ -7222,21 +7397,49 @@ function bindChrome() {
       return;
     }
     AuthPending = { kind: "reset", email };
-    showOtpModal(email, "reset");
+    const submitBtn = e.target.querySelector("button[type=submit]");
+    const sent = await requestEmailOtp(email, "reset", { name: user.name || "", triggerBtn: submitBtn });
+    if (!sent) AuthPending = null;
   });
 
-  bindChromeOnce(document.getElementById("otpForm"), "submit", (e) => {
+  bindChromeOnce(document.getElementById("otpForm"), "submit", async (e) => {
     e.preventDefault();
     if (AuthPending?.kind === "reset" && !document.getElementById("otpStepReset")?.classList.contains("hidden")) {
       document.getElementById("otpSavePass")?.click();
       return;
     }
-    if (!verifyOtpCode()) return;
+    if (!AuthPending) { toast("Start again"); return; }
+    const ok = await verifyOtpCode();
+    if (!ok) return;
     if (!AuthPending) { toast("Start again"); return; }
     if (AuthPending.kind === "reset") {
       document.getElementById("otpStepCode").classList.add("hidden");
       document.getElementById("otpStepReset").classList.remove("hidden");
       document.querySelector("#otpStepReset [name=password]")?.focus();
+      return;
+    }
+    if (AuthPending.kind === "login") {
+      const email = AuthPending.email;
+      const existing = findStudent(email);
+      const fallbackName = email.split("@")[0].replace(/[._-]+/g, " ").trim() || "Learner";
+      const user = existing
+        ? {
+            ...existing,
+            email,
+            providers: Array.from(new Set([...(existing.providers || []), "email"])),
+            emailVerified: true
+          }
+        : {
+            name: fallbackName,
+            email,
+            password: "",
+            providers: ["email"],
+            emailVerified: true,
+            status: "active",
+            created: new Date().toISOString()
+          };
+      AuthPending = null;
+      completeStudentSession(user, "Logged in");
       return;
     }
     const user = { ...AuthPending.user, emailVerified: true };
@@ -7258,11 +7461,12 @@ function bindChrome() {
     completeStudentSession({ ...user, password: pass }, "Password updated");
   });
 
-  bindChromeOnce(document.getElementById("otpResend"), "click", () => {
-    const email = document.getElementById("otpEmailLabel")?.textContent;
+  bindChromeOnce(document.getElementById("otpResend"), "click", async (e) => {
+    const email = (AuthPending?.email || AuthPending?.user?.email || document.getElementById("otpEmailLabel")?.textContent || "").trim().toLowerCase();
     if (!email) return;
-    const purpose = readOtp()?.purpose || AuthPending?.kind || "signup";
-    showOtpModal(email, purpose);
+    const purpose = AuthPending?.kind || "signup";
+    const name = AuthPending?.user?.name || findStudent(email)?.name || "";
+    await requestEmailOtp(email, purpose, { name, triggerBtn: e.currentTarget, isResend: true });
   });
 
   const otpBox = document.getElementById("otpInputs");
@@ -7318,6 +7522,7 @@ function clearPendingEnroll() {
   try { sessionStorage.removeItem(OAUTH_NEXT_KEY); } catch { /* ignore */ }
 }
 function closeModals() {
+  stopOtpResendTimer();
   document.querySelectorAll(".overlay").forEach((o) => o.classList.remove("open"));
   document.body.classList.remove("modal-open");
 }
@@ -11812,4 +12017,4 @@ else setTimeout(startPublicBoot, 0);
 /* cache-bust desk253: Support/Contact + Creator desk@bizgarh.com email delivery, tracking & Control retry */
 /* cache-bust desk254: unify Control & Creator CRM sales/commission counting + dedupe commerce:v1 */
 /* cache-bust desk255: fix mobile DRM playback (Apple FairPlay on iOS/macOS, single multi-config Widevine probe on Android, platform-consistent Safari/Chrome fallback) */
-/* cache-bust desk256: all-course unlocked test access for saurabh.rajak.9@gmail.com with zero count/KV pollution */
+/* cache-bust desk257: server-side email OTP delivery & anti-spam hardening (no browser OTP display) */
