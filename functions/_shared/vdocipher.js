@@ -113,33 +113,16 @@ export async function issueOtp({ videoId, name, email }) {
     throw err;
   }
   const mark = watermarkText(name, email);
+  // Single dynamic moving watermark: enforces student identity without overlapping/stacking on mobile viewports.
   const annotate = JSON.stringify([
     {
       type: "rtext",
       text: mark,
-      alpha: "0.72",
-      color: "0xFFFFFF",
-      size: "16",
-      interval: "3500",
-      skip: "1800"
-    },
-    {
-      type: "rtext",
-      text: String(email || name || "Bizgarh").trim().slice(0, 60),
       alpha: "0.55",
-      color: "0xFBBF24",
-      size: "14",
-      interval: "5200",
-      skip: "2600"
-    },
-    {
-      type: "text",
-      text: mark,
-      alpha: "0.35",
       color: "0xFFFFFF",
-      size: "12",
-      x: "12",
-      y: "18"
+      size: "14",
+      interval: "4500",
+      skip: "2000"
     }
   ]);
   const res = await fetch("https://dev.vdocipher.com/api/videos/" + encodeURIComponent(id) + "/otp", {

@@ -2736,7 +2736,11 @@ async function hydrateMyEnrollsFromRemote() {
       if (ids.length) setEnrolled(ids);
       try { if (typeof renderDashboard === "function") renderDashboard(); } catch { /* ignore */ }
       try { if (typeof renderMyLearning === "function") renderMyLearning(); } catch { /* ignore */ }
-      try { if (typeof renderCoursePage === "function" && document.getElementById("courseDetail")) renderCoursePage(); } catch { /* ignore */ }
+      try {
+        if (window.__bizgarhPublicBooted && typeof renderCoursePage === "function" && document.getElementById("courseDetail") && !document.getElementById("drmStage")) {
+          renderCoursePage();
+        }
+      } catch { /* ignore */ }
       return { ok: true, count: ids.length, testAccess: true };
     }
     // Ensure every PAID course id has an enroll row for ownedCourses / rebuild.
@@ -11006,7 +11010,9 @@ async function startPublicBoot() {
   try {
     window.addEventListener("bizgarh:learner-counts", () => {
       try {
-        if (document.getElementById("courseDetail") && typeof renderCoursePage === "function") renderCoursePage();
+        if (document.getElementById("courseDetail") && !document.getElementById("drmStage") && typeof renderCoursePage === "function") {
+          renderCoursePage();
+        }
       } catch { /* ignore */ }
       try {
         const track = document.getElementById("courseTrack");
@@ -11187,6 +11193,7 @@ async function startPublicBoot() {
     renderReviewsPage();
     consumePendingBuy();
     renderCoursePage();
+    window.__bizgarhPublicBooted = true;
     if (sessionStorage.getItem("tradeshalaScrollPlayer")) {
       sessionStorage.removeItem("tradeshalaScrollPlayer");
       document.getElementById("learnRoot")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -12017,4 +12024,6 @@ else setTimeout(startPublicBoot, 0);
 /* cache-bust desk253: Support/Contact + Creator desk@bizgarh.com email delivery, tracking & Control retry */
 /* cache-bust desk254: unify Control & Creator CRM sales/commission counting + dedupe commerce:v1 */
 /* cache-bust desk255: fix mobile DRM playback (Apple FairPlay on iOS/macOS, single multi-config Widevine probe on Android, platform-consistent Safari/Chrome fallback) */
+/* cache-bust desk256: all-course unlocked test access for saurabh.rajak.9@gmail.com with zero count/KV pollution */
 /* cache-bust desk257: server-side email OTP delivery & anti-spam hardening (no browser OTP display) */
+/* cache-bust desk258: fix mobile VdoCipher double-iframe race, clean single moving watermark, add 5-button classroom playback & lesson controls */
