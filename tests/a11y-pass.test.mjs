@@ -48,3 +48,13 @@ test("JS-rendered pages show the brand loader instead of their SEO fallback whil
     assert.match(html, /\/js\/boot\.js\?v=desk273/, page);
   }
 });
+
+test("no square Android tap highlight; presses darken the control in its own shape", () => {
+  const fonts = fs.readFileSync(path.join(REPO_ROOT, "css/fonts.css"), "utf8");
+  assert.match(fonts, /html \{ -webkit-tap-highlight-color: transparent; \}/);
+  assert.match(fonts, /button:active:not\(:disabled\),\n\.btn:active,\n\[role="button"\]:active \{ filter: brightness\(\.93\); \}/);
+  for (const page of ["index.html", "course.html", "creator.html", "rehan.html", "links.html"]) {
+    const html = fs.readFileSync(path.join(REPO_ROOT, page), "utf8");
+    assert.match(html, /\/css\/fonts\.css\?v=desk274/, page);
+  }
+});

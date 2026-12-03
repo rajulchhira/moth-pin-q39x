@@ -96,3 +96,10 @@
   font-display: swap;
   src: url("https://fonts.gstatic.com/s/greatvibes/v20/RWmMoKWR9v4ksMfaWd_JN9XFiaQ.woff2") format("woff2");
 }
+
+/* desk274 (loaded on every page): no square Android tap highlight around buttons and links;
+   a press darkens the control inside its own shape instead. */
+html { -webkit-tap-highlight-color: transparent; }
+button:active:not(:disabled),
+.btn:active,
+[role="button"]:active { filter: brightness(.93); }
