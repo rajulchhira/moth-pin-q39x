@@ -230,7 +230,7 @@ const CourseAdmin = {
               ${canDel ? `<button type="button" class="btn btn-ghost ad-del" data-cb-del="${adEsc(c.id)}">Delete</button>` : ""}
             </div>
           </article>`;
-        }).join("") || `<div class="cb-empty-box"><p>No course matches that search.</p></div>`}
+        }).join("") || `<div class="cb-empty-box"><p>${String(this.titleQ || "").trim() ? "No course matches that search." : "No courses yet. Start one with “+ New course”."}</p></div>`}
       </div>
       <div class="cb-modal hidden" id="cbCreateModal">
         <form class="cb-modal-card" id="cbCreateForm">

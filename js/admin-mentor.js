@@ -263,7 +263,7 @@ const MentorAdmin = {
               ${canEditMentor(p) && AdminCore.can("courses", "delete") ? `<button type="button" class="btn btn-ghost ad-del" data-mb-del="${adEsc(p.id)}">Delete</button>` : ""}
             </div>
           </article>`;
-        }).join("") || `<div class="cb-empty-box"><p>No mentorship matches that search.</p></div>`}
+        }).join("") || `<div class="cb-empty-box"><p>${String(this.titleQ || "").trim() ? "No mentorship matches that search." : "No mentorships yet. Start one with “+ New mentorship”."}</p></div>`}
       </div>
       <div class="cb-modal hidden" id="mbCreateModal">
         <form class="cb-modal-card" id="mbCreateForm">

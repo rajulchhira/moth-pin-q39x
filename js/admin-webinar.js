@@ -276,7 +276,7 @@ const WebinarAdmin = {
               ${canEditWebinar(w) && AdminCore.can("live", "delete") ? `<button type="button" class="btn btn-ghost ad-del" data-wb-del="${adEsc(w.id)}">Delete</button>` : ""}
             </div>
           </article>`;
-        }).join("") || `<div class="cb-empty-box"><p>No webinar matches that search.</p></div>`}
+        }).join("") || `<div class="cb-empty-box"><p>${String(this.titleQ || "").trim() ? "No webinar matches that search." : "No webinars yet. Start one with “+ New webinar”."}</p></div>`}
       </div>
       <div class="cb-modal hidden" id="wbCreateModal">
         <form class="cb-modal-card" id="wbCreateForm">

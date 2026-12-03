@@ -49,5 +49,5 @@ test("Control course page saves the offline learners field", () => {
   assert.match(appSrc, /data-count-up="\$\{courseLearnerCount\(c\)\}"/);
   assert.match(appSrc, /animateLearnerCounts\(box\);/);
   const control = fs.readFileSync(path.join(REPO_ROOT, "control.html"), "utf8");
-  assert.match(control, /admin-course\.js\?v=desk272/);
+  assert.match(control, /admin-course\.js\?v=desk282/);
 });

@@ -1,0 +1,75 @@
+/**
+ * Control desk redesign (desk282): a presentation layer on top of the existing admin screens.
+ * It must stay scoped to /control, load after the admin bundle, and keep its phone and
+ * keyboard affordances.
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+const html = read("control.html");
+const css = read("css/control-desk.css");
+const js = read("js/control-desk.js");
+
+test("control.html loads the desk stylesheet after admin.css and the shell after admin-app.js", () => {
+  const admin = html.indexOf("/css/admin.css?v=");
+  const desk = html.indexOf("/css/control-desk.css?v=desk282");
+  assert.ok(admin > 0 && desk > admin);
+  const app = html.indexOf('"/js/admin-app.js?v=');
+  const shell = html.indexOf('"/js/control-desk.js?v=desk282"');
+  assert.ok(app > 0 && shell > app);
+});
+
+test("only /control uses the desk stylesheet and every rule is scoped to html.control-html", () => {
+  for (const page of fs.readdirSync(REPO_ROOT).filter((f) => f.endsWith(".html") && f !== "control.html")) {
+    assert.ok(!read(page).includes("control-desk."), page);
+  }
+  const body = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const selectors = [];
+  for (const m of body.matchAll(/(^|[{}])\s*([^{}@]+?)\s*\{/g)) selectors.push(m[2].trim());
+  // Split a selector list on its top-level commas only (":where(a, b)" stays whole).
+  const topLevel = (s) => {
+    const parts = [];
+    let depth = 0, cur = "";
+    for (const ch of s) {
+      if (ch === "(") depth++;
+      if (ch === ")") depth--;
+      if (ch === "," && depth === 0) { parts.push(cur); cur = ""; } else cur += ch;
+    }
+    parts.push(cur);
+    return parts;
+  };
+  const loose = selectors
+    .flatMap(topLevel)
+    .map((s) => s.trim())
+    .filter((s) => s && !/^(from|to|\d+%)$/.test(s) && !s.startsWith("html.control-html"));
+  assert.deepEqual(loose, []);
+});
+
+test("desk shell: nav icons, phone tab bar, Jump to palette, count-up that respects reduced motion", () => {
+  assert.match(js, /function decorateNav\(\)/);
+  assert.match(js, /function renderTabs\(\)/);
+  assert.match(js, /function openPalette\(\)/);
+  assert.match(js, /function revealActiveNav\(\)/);
+  assert.match(js, /\(e\.ctrlKey \|\| e\.metaKey\) && !e\.altKey && String\(e\.key\)\.toLowerCase\(\) === "k"/);
+  assert.match(js, /if \(b && fresh && !reduce\) countUp\(b\);/);
+  assert.match(js, /td\.setAttribute\("data-label", heads\[i\]\)/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{/);
+  assert.match(css, /html\.control-html \.ad-table td::before \{\n    content: attr\(data-label\);/);
+  assert.match(css, /html\.control-html \.cd-tabs \{ display: none; \}/);
+});
+
+test("phone fixes: lesson names stay on one line block and the closed menu casts no shadow", () => {
+  assert.match(css, /html\.control-html \.cb-item-copy \{ flex: 1 1 calc\(100% - 96px\); \}/);
+  assert.match(css, /html\.control-html \.ad-side \{ box-shadow: none; \}/);
+});
+
+test("empty catalogs say there is nothing yet instead of blaming a search", () => {
+  assert.match(read("js/admin-course.js"), /"No course matches that search\." : "No courses yet\./);
+  assert.match(read("js/admin-mentor.js"), /"No mentorship matches that search\." : "No mentorships yet\./);
+  assert.match(read("js/admin-webinar.js"), /"No webinar matches that search\." : "No webinars yet\./);
+});
