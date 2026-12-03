@@ -834,10 +834,12 @@ const VIEWS = {
   students() {
     AdminCore.assert("students", "view");
     let rows = searchRows(AdminCore.scope.students(readList(USERS_KEY)).toReversed(), ["name","email","referredBy"]);
+    const scopedEnrolls = AdminCore.scope.enrolls(readList(ALL_ENROLL_KEY));
     const page = slice(rows);
     return `${toolbar("Search students", "students")}
       ${table(["Student","Email","Status","Attribution","Enrolls","Joined","Actions"], page.map((u) => {
-        const n = readList(ALL_ENROLL_KEY).filter((e) => e.email === u.email).length;
+        const umail = String(u.email || "").trim().toLowerCase();
+        const n = scopedEnrolls.filter((e) => String(e.email || "").trim().toLowerCase() === umail).length;
         return `<tr>
           <td><strong>${adEsc(u.name)}</strong></td><td>${adEsc(u.email)}</td><td>${badge(u.status||"active")}</td>
           <td>${adEsc(u.referredBy||"—")}</td><td>${n}</td><td>${new Date(u.created||Date.now()).toLocaleDateString("en-IN")}</td>
@@ -1201,8 +1203,15 @@ const VIEWS = {
     AdminCore.assert("classroom","view");
     const courses = AdminCore.isOwner() ? allCourses() : allCourses().filter((c) => ownerEmailOf(c) === AdminCore.session().email || c.instructor === AdminCore.session().name);
     const sel = courses[0]?.id || "";
+    const scopedEnrolls = AdminCore.scope.enrolls(readList(ALL_ENROLL_KEY));
     const stats = courses.map((c) => {
-      const n = readList(ALL_ENROLL_KEY).filter((e)=>e.courseId===c.id).length;
+      const unique = new Set(
+        scopedEnrolls
+          .filter((e) => e && e.courseId === c.id)
+          .map((e) => String(e.email || "").trim().toLowerCase())
+          .filter(Boolean)
+      );
+      const n = unique.size;
       return `<div class="ad-kpi"><span>${adEsc(c.title)}</span><b>${n}</b><small>${quizzesOf(c.id).length} quizzes · ${assignmentsOf(c.id).length} assignments</small></div>`;
     }).join("");
     return `<p class="muted">Classroom tools stay on the existing LMS. This view reports live progress from the same tables.</p>

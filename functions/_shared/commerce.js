@@ -31,12 +31,50 @@ const DEMO_LEARNER_EMAILS = new Set([
   "rahulm@gmail.com", "tanvi@gmail.com"
 ]);
 
+/** Internal QA / test-access accounts: all courses unlocked, strictly excluded from all counts & KV ledgers. */
+export const TEST_ACCESS_EMAILS = new Set([
+  "saurabh.rajak.9@gmail.com"
+]);
+
+const RETIRED_PUBLIC_COURSE_IDS = new Set([
+  "breakout", "income", "price-action", "opening-range", "long-term", "mf-guide", "sip",
+  "opt-start", "spreads", "first-month", "charts-101", "candles", "levels", "hindi-ta",
+  "hindi-swing", "crypto-lab", "ema-swing", "vwap"
+]);
+
 function asArray(raw) {
   return Array.isArray(raw) ? raw : [];
 }
 
 function normEmail(email) {
   return String(email || "").trim().toLowerCase();
+}
+
+export function isTestAccessEmail(email) {
+  return TEST_ACCESS_EMAILS.has(normEmail(email));
+}
+
+export function isExcludedLearnerEmail(email) {
+  const m = normEmail(email);
+  return DEMO_LEARNER_EMAILS.has(m) || TEST_ACCESS_EMAILS.has(m);
+}
+
+/** Collect all live catalog course IDs (seed keep-courses + KV edits/extras, excluding deleted/retired). */
+export function catalogCourseIdsForTestAccess(catalogDoc) {
+  const ids = new Set();
+  const edits = catalogDoc?.edits && typeof catalogDoc.edits === "object" ? catalogDoc.edits : {};
+  if (!edits.slingshot?.deleted) ids.add("slingshot");
+  Object.keys(edits).forEach((id) => {
+    const cid = String(id || "").trim();
+    if (!cid || edits[id]?.deleted || RETIRED_PUBLIC_COURSE_IDS.has(cid)) return;
+    ids.add(cid);
+  });
+  asArray(catalogDoc?.extras).forEach((c) => {
+    const cid = String(c?.id || "").trim();
+    if (!cid || c?.deleted || RETIRED_PUBLIC_COURSE_IDS.has(cid)) return;
+    ids.add(cid);
+  });
+  return Array.from(ids);
 }
 
 function canonicalCreatorEmail(email) {
@@ -52,7 +90,7 @@ function validEmail(email) {
 export function isDemoCommerceRecord(row) {
   if (!row || typeof row !== "object") return false;
   if (row.demo === true || row.sample === true) return true;
-  if (DEMO_LEARNER_EMAILS.has(normEmail(row.email || row.studentEmail || row.student))) return true;
+  if (isExcludedLearnerEmail(row.email || row.studentEmail || row.student)) return true;
   const id = String(row.id || row.orderId || "");
   const tx = String(row.tx || row.transactionId || "");
   if (/^ord-demo/i.test(id) || /^pay-ord-demo/i.test(id) || /^out-/i.test(id)) return true;
@@ -86,17 +124,18 @@ export function learnerCountsFromDoc(doc) {
     const mail = normEmail(email);
     const cid = String(courseId || "").trim();
     if (!mail || !mail.includes("@") || !cid) return;
+    if (isExcludedLearnerEmail(mail)) return;
     if (!byCourse.has(cid)) byCourse.set(cid, new Set());
     byCourse.get(cid).add(mail);
     allEmails.add(mail);
   };
   asArray(doc?.orders).forEach((o) => {
-    if (!o) return;
+    if (!o || isDemoCommerceRecord(o)) return;
     if (String(o.status || "").toUpperCase() === "REFUNDED") return;
     add(o.email, o.courseId);
   });
   asArray(doc?.enrolls).forEach((e) => {
-    if (!e) return;
+    if (!e || isDemoCommerceRecord(e)) return;
     add(e.email, e.courseId);
   });
   const counts = {};
@@ -130,7 +169,7 @@ function sanitizeOrder(row) {
   if (!row || typeof row !== "object" || Array.isArray(row)) return null;
   const email = normEmail(row.email);
   const courseId = String(row.courseId || "").trim().slice(0, 80);
-  if (!validEmail(email) || !courseId) return null;
+  if (!validEmail(email) || !courseId || isTestAccessEmail(email)) return null;
   const id = String(row.id || "").trim().slice(0, 80) || orderIdFor(email, courseId, row.at);
   const amount = Math.max(0, Number(row.amount) || 0);
   const discount = Math.max(0, Number(row.discount) || 0);
@@ -160,7 +199,7 @@ function sanitizeOrder(row) {
 function sanitizePayment(row) {
   if (!row || typeof row !== "object" || Array.isArray(row)) return null;
   const email = normEmail(row.email);
-  if (!validEmail(email)) return null;
+  if (!validEmail(email) || isTestAccessEmail(email)) return null;
   return {
     id: String(row.id || "").trim().slice(0, 80) || ("pay-" + Date.now()),
     orderId: String(row.orderId || "").slice(0, 80),
@@ -177,7 +216,7 @@ function sanitizeEnroll(row) {
   if (!row || typeof row !== "object" || Array.isArray(row)) return null;
   const email = normEmail(row.email);
   const courseId = String(row.courseId || "").trim().slice(0, 80);
-  if (!validEmail(email) || !courseId) return null;
+  if (!validEmail(email) || !courseId || isTestAccessEmail(email)) return null;
   const out = {
     name: String(row.name || "").trim().slice(0, 120),
     email,
@@ -192,7 +231,7 @@ function sanitizeEnroll(row) {
 function sanitizeRefund(row) {
   if (!row || typeof row !== "object" || Array.isArray(row)) return null;
   const email = normEmail(row.email);
-  if (!validEmail(email)) return null;
+  if (!validEmail(email) || isTestAccessEmail(email)) return null;
   return {
     id: String(row.id || "").trim().slice(0, 80) || ("rf-" + Date.now()),
     orderId: String(row.orderId || "").slice(0, 80),
@@ -210,6 +249,7 @@ function sanitizeCommission(row) {
   if (!validEmail(creatorEmail)) return null;
   const orderId = String(row.orderId || "").trim().slice(0, 80);
   const studentFromField = normEmail(row.studentEmail || row.email || (String(row.student || "").includes("@") ? row.student : ""));
+  if (isTestAccessEmail(studentFromField)) return null;
   return {
     ...row,
     id: String(row.id || "").trim().slice(0, 80) || (orderId ? ("cm-kv-" + orderId).slice(0, 80) : ("cm-" + Date.now())),
@@ -243,7 +283,7 @@ function sanitizePayout(row) {
 function sanitizeUser(row) {
   if (!row || typeof row !== "object" || Array.isArray(row)) return null;
   const email = normEmail(row.email);
-  if (!validEmail(email)) return null;
+  if (!validEmail(email) || isTestAccessEmail(email)) return null;
   return {
     name: String(row.name || "").trim().slice(0, 120),
     email,
@@ -346,6 +386,7 @@ export function dedupeOrders(list) {
   const byId = new Map();
   asArray(list).forEach((raw) => {
     if (!raw || !raw.id) return;
+    if (isTestAccessEmail(raw.email)) return;
     const id = String(raw.id);
     const prev = byId.get(id);
     byId.set(id, prev ? { ...prev, ...raw } : raw);
@@ -425,6 +466,7 @@ export function dedupeCommissions(list, orders) {
       || (String(raw.student || "").includes("@") ? raw.student : "")
       || (remappedOrderId ? orderEmailById.get(remappedOrderId) : "")
     );
+    if (isTestAccessEmail(rawStudentMail) || isTestAccessEmail(raw.email || raw.studentEmail || raw.student)) return;
     const row = {
       ...raw,
       creatorEmail: canonicalCreatorEmail(raw.creatorEmail),
@@ -499,6 +541,7 @@ export function dedupePayments(list, orders) {
   const byId = new Map();
   asArray(list).forEach((raw) => {
     if (!raw || !raw.id) return;
+    if (isTestAccessEmail(raw.email)) return;
     const orderId = raw.orderId && idRemap.has(String(raw.orderId))
       ? idRemap.get(String(raw.orderId))
       : String(raw.orderId || "").trim();
@@ -743,6 +786,7 @@ export async function appendCommerceSale(env, raw) {
   const studentEmail = normEmail(raw.studentEmail || raw.email);
   const courseId = String(raw.courseId || "").trim().slice(0, 80);
   if (!validEmail(studentEmail) || !courseId) return null;
+  if (isTestAccessEmail(studentEmail)) return null;
 
   const [commerceRes, catalogRes, staffRes] = await Promise.all([
     readCommerceDoc(env),
@@ -872,7 +916,7 @@ export async function importDigestsIntoCommerce(env, opts) {
     const date = parts[1];
     const courseId = parts[parts.length - 1];
     const studentEmail = parts.slice(2, -1).join(":");
-    if (!date || !courseId || !validEmail(studentEmail)) return;
+    if (!date || !courseId || !validEmail(studentEmail) || isTestAccessEmail(studentEmail)) return;
     const k = date + "|" + courseId;
     if (!salesByDateCourse.has(k)) salesByDateCourse.set(k, []);
     salesByDateCourse.get(k).push(normEmail(studentEmail));

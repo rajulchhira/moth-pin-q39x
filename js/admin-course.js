@@ -570,7 +570,8 @@ const CourseAdmin = {
   },
 
   courseStudents(c) {
-    const isDemo = (mail) => typeof AdminCore !== "undefined" && typeof AdminCore.isDemoLearnerEmail === "function" && AdminCore.isDemoLearnerEmail(mail);
+    const isDemo = (mail) => (typeof isTestAccessEmail === "function" && isTestAccessEmail(mail))
+      || (typeof AdminCore !== "undefined" && typeof AdminCore.isDemoLearnerEmail === "function" && AdminCore.isDemoLearnerEmail(mail));
     const byMail = new Map();
     (typeof readList === "function" ? readList(ALL_ENROLL_KEY) : [])
       .filter((e) => e && e.courseId === c.id && !isDemo(e.email))

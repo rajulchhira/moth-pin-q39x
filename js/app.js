@@ -397,6 +397,11 @@ const COURSE_ACCESS_GRANT_ALL = [
   { email: "bizgarh@gmail.com", name: "Bizgarh" }
 ];
 
+/** Internal QA / test-access accounts: every course unlocked locally & cross-device, strictly excluded from all counts & KV ledgers. */
+const TEST_ACCESS_EMAILS = [
+  "saurabh.rajak.9@gmail.com"
+];
+
 function normEmail(email) {
   return String(email || "").trim().toLowerCase();
 }
@@ -404,9 +409,13 @@ function isSuperAdminEmail(email) {
   const e = normEmail(email);
   return SUPER_ADMINS.some((s) => s.email === e);
 }
+function isTestAccessEmail(email) {
+  const e = normEmail(email);
+  return TEST_ACCESS_EMAILS.includes(e);
+}
 function isCourseAccessGrantAllEmail(email) {
   const e = normEmail(email);
-  return COURSE_ACCESS_GRANT_ALL.some((g) => g.email === e);
+  return TEST_ACCESS_EMAILS.includes(e) || COURSE_ACCESS_GRANT_ALL.some((g) => g.email === e);
 }
 function courseAccessGrantMeta(email) {
   const e = normEmail(email);
@@ -459,9 +468,11 @@ function rebuildEnrolledForCurrentUser() {
   const u = typeof getUser === "function" ? getUser() : null;
   if (!u?.email) return false;
   const mail = normEmail(u.email);
-  const fromLedger = readList(typeof ALL_ENROLL_KEY !== "undefined" ? ALL_ENROLL_KEY : "tradeshalaAllEnrolls")
-    .filter((e) => normEmail(e.email) === mail && e.courseId)
-    .map((e) => String(e.courseId));
+  const fromLedger = isTestAccessEmail(mail)
+    ? []
+    : readList(typeof ALL_ENROLL_KEY !== "undefined" ? ALL_ENROLL_KEY : "tradeshalaAllEnrolls")
+      .filter((e) => normEmail(e.email) === mail && e.courseId)
+      .map((e) => String(e.courseId));
   const prev = (() => {
     try { return JSON.parse(localStorage.getItem(ENROLL_KEY) || "[]"); } catch { return []; }
   })();
@@ -482,26 +493,29 @@ function rebuildEnrolledForCurrentUser() {
 
 /**
  * Persist grant enrolls into ALL_ENROLL (commerce ledger) without creating PAID orders.
- * Writes ledger rows when the grant user is logged in, or on Control/admin (so staff can KV-push).
- * When the grant email is logged in, also unlock ENROLL_KEY so classrooms survive refresh.
+ * Writes ledger rows when a persistent grant user is logged in, or on Control/admin (so staff can KV-push).
+ * Test-access emails (TEST_ACCESS_EMAILS) unlock ENROLL_KEY locally only — never written to ALL_ENROLL_KEY or KV.
  */
 function ensureCourseAccessGrants() {
   const u = typeof getUser === "function" ? getUser() : null;
   const onControl = typeof isAdminPage === "function" && isAdminPage();
   const grantLoggedIn = Boolean(u && isCourseAccessGrantAllEmail(u.email));
+  const persistentGrantLoggedIn = Boolean(u && COURSE_ACCESS_GRANT_ALL.some((g) => g.email === normEmail(u.email)));
   const ids = allCatalogCourseIdsForGrant();
   if (!ids.length) {
     if (grantLoggedIn) rebuildEnrolledForCurrentUser();
     return { changed: false, count: 0 };
   }
   let changed = false;
-  // Only seed the shared enroll ledger for grant user session or Control (avoid every visitor's LS).
-  if (grantLoggedIn || onControl) {
+  let ledgerChanged = false;
+  // Only seed the shared enroll ledger for persistent grant user session or Control (never test-access emails).
+  if (persistentGrantLoggedIn || onControl) {
     const enrollKey = typeof ALL_ENROLL_KEY !== "undefined" ? ALL_ENROLL_KEY : "tradeshalaAllEnrolls";
     const list = readList(enrollKey);
     const at = new Date().toISOString();
     COURSE_ACCESS_GRANT_ALL.forEach((g) => {
       const mail = normEmail(g.email);
+      if (isTestAccessEmail(mail)) return;
       ids.forEach((courseId) => {
         if (list.some((x) => normEmail(x.email) === mail && String(x.courseId) === String(courseId))) return;
         list.push({
@@ -512,9 +526,10 @@ function ensureCourseAccessGrants() {
           source: "grant"
         });
         changed = true;
+        ledgerChanged = true;
       });
     });
-    if (changed) writeList(enrollKey, list);
+    if (ledgerChanged) writeList(enrollKey, list);
   }
   if (grantLoggedIn && rebuildEnrolledForCurrentUser()) changed = true;
   else if (u?.email && typeof rebuildEnrolledForCurrentUser === "function") {
@@ -522,7 +537,7 @@ function ensureCourseAccessGrants() {
     if (rebuildEnrolledForCurrentUser()) changed = true;
   }
   // Staff Control session: push enroll ledger into shared commerce KV (no fake purchases).
-  if (changed && onControl && typeof scheduleCommercePush === "function") {
+  if (ledgerChanged && onControl && typeof scheduleCommercePush === "function") {
     try {
       const headers = typeof catalogStaffHeaders === "function" ? catalogStaffHeaders() : {};
       if (headers["X-Staff-Email"]) scheduleCommercePush();
@@ -533,6 +548,7 @@ function ensureCourseAccessGrants() {
 window.ensureCourseAccessGrants = ensureCourseAccessGrants;
 window.rebuildEnrolledForCurrentUser = rebuildEnrolledForCurrentUser;
 window.isCourseAccessGrantAllEmail = isCourseAccessGrantAllEmail;
+window.isTestAccessEmail = isTestAccessEmail;
 function grantedAdminEmails() {
   try {
     return JSON.parse(localStorage.getItem("tradeshalaGrantedAdmins") || "[]").map(normEmail);
@@ -2260,6 +2276,7 @@ function courseLearnersDisplay(c) {
 function bumpLearnerCountLocal(courseId, email) {
   const id = String(courseId || "");
   if (!id) return;
+  if (typeof isTestAccessEmail === "function" && isTestAccessEmail(email)) return;
   const doc = getLearnerCountsDoc();
   const next = { ...doc, counts: { ...(doc.counts || {}) } };
   next.counts[id] = Math.max(0, Number(next.counts[id]) || 0) + 1;
@@ -2466,23 +2483,26 @@ function applyCommerceDocToLocal(data) {
   const enrollKey = typeof ALL_ENROLL_KEY !== "undefined" ? ALL_ENROLL_KEY : "tradeshalaAllEnrolls";
   const usersKey = typeof USERS_KEY !== "undefined" ? USERS_KEY : "tradeshalaUsers";
 
+  const isTestRow = (row) => typeof isTestAccessEmail === "function"
+    && isTestAccessEmail(row?.email || row?.studentEmail || row?.student);
+
   const prevOrders = readList(orderKey);
-  const mergedOrders = mergeCommerceListsById(prevOrders, data.orders, "id");
+  const mergedOrders = mergeCommerceListsById(prevOrders, data.orders, "id").filter((o) => !isTestRow(o));
   const nextOrders = dedupeLocalOrdersFallback(mergedOrders);
   if (nextOrders.length !== prevOrders.length) changed = true;
   writeList(orderKey, nextOrders);
 
   const prevPays = readList(payKey);
-  const mergedPays = mergeCommerceListsById(prevPays, data.payments, "id");
+  const mergedPays = mergeCommerceListsById(prevPays, data.payments, "id").filter((p) => !isTestRow(p));
   const nextPays = (typeof AdminCore !== "undefined" && typeof AdminCore.dedupePayments === "function")
     ? AdminCore.dedupePayments(mergedPays, nextOrders)
     : mergedPays;
   if (nextPays.length !== prevPays.length) changed = true;
   writeList(payKey, nextPays);
 
-  writeList(refundKey, mergeCommerceListsById(readList(refundKey), data.refunds, "id"));
+  writeList(refundKey, mergeCommerceListsById(readList(refundKey), data.refunds, "id").filter((r) => !isTestRow(r)));
   const prevComms = readList(commissionKey);
-  const mergedComms = mergeCommerceListsById(prevComms, data.commissions, "id");
+  const mergedComms = mergeCommerceListsById(prevComms, data.commissions, "id").filter((c) => !isTestRow(c));
   const nextComms = dedupeLocalCommissionsFallback(mergedComms, nextOrders);
   if (nextComms.length !== prevComms.length) changed = true;
   writeList(commissionKey, nextComms);
@@ -2494,9 +2514,13 @@ function applyCommerceDocToLocal(data) {
     writeList(payoutKey, nextPayouts);
   }
 
-  const isDemoLearner = (row) => typeof AdminCore !== "undefined"
-    && typeof AdminCore.isDemoLearnerEmail === "function"
-    && AdminCore.isDemoLearnerEmail(row?.email || row?.studentEmail);
+  const isDemoLearner = (row) => {
+    const mail = row?.email || row?.studentEmail || row?.student;
+    if (typeof isTestAccessEmail === "function" && isTestAccessEmail(mail)) return true;
+    return typeof AdminCore !== "undefined"
+      && typeof AdminCore.isDemoLearnerEmail === "function"
+      && AdminCore.isDemoLearnerEmail(mail);
+  };
 
   const prevEnrolls = readList(enrollKey);
   const nextEnrolls = mergeCommerceEnrolls(prevEnrolls, data.enrolls).filter((e) => !isDemoLearner(e));
@@ -2519,11 +2543,16 @@ function applyCommerceDocToLocal(data) {
 
 function buildCommercePushPayload() {
   const demo = (row) => {
+    if (typeof isTestAccessEmail === "function" && isTestAccessEmail(row?.email || row?.studentEmail || row?.student)) {
+      return true;
+    }
     if (typeof AdminCore !== "undefined" && AdminCore.isDemoCommerceRecord) {
       return AdminCore.isDemoCommerceRecord(row);
     }
     return false;
   };
+  const isExcludedEmail = (mail) => (typeof isTestAccessEmail === "function" && isTestAccessEmail(mail))
+    || (typeof AdminCore !== "undefined" && AdminCore.isDemoLearnerEmail && AdminCore.isDemoLearnerEmail(mail));
   const orders = dedupeLocalOrdersFallback(readList("tradeshalaOrders").filter((o) => !demo(o)));
   const rawPays = readList("tradeshalaPayments").filter((p) => !demo(p));
   const payments = (typeof AdminCore !== "undefined" && typeof AdminCore.dedupePayments === "function")
@@ -2534,9 +2563,9 @@ function buildCommercePushPayload() {
   const payoutKey = typeof PAYOUT_KEY !== "undefined" ? PAYOUT_KEY : "tradeshalaPayouts";
   const payoutsList = readList(payoutKey).filter((p) => !demo(p));
   const enrolls = readList(typeof ALL_ENROLL_KEY !== "undefined" ? ALL_ENROLL_KEY : "tradeshalaAllEnrolls")
-    .filter((e) => !(typeof AdminCore !== "undefined" && AdminCore.isDemoLearnerEmail && AdminCore.isDemoLearnerEmail(e.email)));
+    .filter((e) => !isExcludedEmail(e.email));
   const users = readList(typeof USERS_KEY !== "undefined" ? USERS_KEY : "tradeshalaUsers")
-    .filter((u) => !(typeof AdminCore !== "undefined" && AdminCore.isDemoLearnerEmail && AdminCore.isDemoLearnerEmail(u.email)))
+    .filter((u) => !isExcludedEmail(u.email))
     .map((u) => ({ name: u.name, email: u.email, created: u.created, referredBy: u.referredBy || "" }));
   return { orders, payments, refunds, commissions, payouts: payoutsList, enrolls, users };
 }
@@ -2590,6 +2619,9 @@ function scheduleCommercePush() {
  */
 async function pushCommerceSaleBeacon(sale) {
   if (!sale || !sale.email || !sale.courseId) return { ok: false, skipped: "incomplete" };
+  if (typeof isTestAccessEmail === "function" && isTestAccessEmail(sale.email)) {
+    return { ok: true, skipped: "test_access" };
+  }
   try {
     const res = await fetch(COMMERCE_API, {
       method: "POST",
@@ -2697,6 +2729,17 @@ async function hydrateMyEnrollsFromRemote() {
     const enrollKey = typeof ALL_ENROLL_KEY !== "undefined" ? ALL_ENROLL_KEY : "tradeshalaAllEnrolls";
     const remoteEnrolls = Array.isArray(data.enrolls) ? data.enrolls : [];
     const courseIds = Array.isArray(data.courseIds) ? data.courseIds.map(String) : [];
+    // Test-access accounts unlock every catalog course locally without polluting ALL_ENROLL_KEY.
+    if (typeof isTestAccessEmail === "function" && isTestAccessEmail(mail)) {
+      const ids = Array.from(new Set(courseIds.concat(
+        typeof allCatalogCourseIdsForGrant === "function" ? allCatalogCourseIdsForGrant() : []
+      ).filter(Boolean)));
+      if (ids.length) setEnrolled(ids);
+      try { if (typeof renderDashboard === "function") renderDashboard(); } catch { /* ignore */ }
+      try { if (typeof renderMyLearning === "function") renderMyLearning(); } catch { /* ignore */ }
+      try { if (typeof renderCoursePage === "function" && document.getElementById("courseDetail")) renderCoursePage(); } catch { /* ignore */ }
+      return { ok: true, count: ids.length, testAccess: true };
+    }
     // Ensure every PAID course id has an enroll row for ownedCourses / rebuild.
     const byCourse = new Map();
     remoteEnrolls.forEach((row) => {
@@ -3365,7 +3408,13 @@ const WEBINARS = [];
 function getUser() {
   try { return JSON.parse(localStorage.getItem(USER_KEY) || "null"); } catch { return null; }
 }
-function setUser(user) { localStorage.setItem(USER_KEY, JSON.stringify(user)); }
+function setUser(user) {
+  const prev = getUser();
+  if (prev?.email && user?.email && normEmail(prev.email) !== normEmail(user.email)) {
+    try { localStorage.removeItem(ENROLL_KEY); } catch { /* ignore */ }
+  }
+  localStorage.setItem(USER_KEY, JSON.stringify(user));
+}
 function enrolled() { try { return JSON.parse(localStorage.getItem(ENROLL_KEY) || "[]"); } catch { return []; } }
 function setEnrolled(ids) { localStorage.setItem(ENROLL_KEY, JSON.stringify(ids)); }
 function isEnrolled(id) {
@@ -3957,6 +4006,10 @@ async function consumeOAuth() {
         providers: user.providers || []
       });
       upsertUser(user);
+      try {
+        if (typeof ensureCourseAccessGrants === "function") ensureCourseAccessGrants();
+        else if (typeof rebuildEnrolledForCurrentUser === "function") rebuildEnrolledForCurrentUser();
+      } catch { /* ignore */ }
       closeModals();
       location.replace(dest);
       return true;
@@ -3984,6 +4037,10 @@ async function restoreOAuthSession() {
     if (!user) return;
     setUser({ name: user.name, email: user.email, password: "", referredBy: user.referredBy || "", providers: user.providers || [] });
     upsertUser(user);
+    try {
+      if (typeof ensureCourseAccessGrants === "function") ensureCourseAccessGrants();
+      else if (typeof rebuildEnrolledForCurrentUser === "function") rebuildEnrolledForCurrentUser();
+    } catch { /* ignore */ }
     afterAuthArrive();
   } catch { /* no session API on this host */ }
 }
@@ -4054,6 +4111,7 @@ function logEnroll(courseId, opts = {}) {
   const u = getUser();
   if (!u) return;
   const mail = normEmail(u.email);
+  if (typeof isTestAccessEmail === "function" && isTestAccessEmail(mail)) return;
   const paidSale = opts && opts.paidSale && typeof opts.paidSale === "object" ? opts.paidSale : null;
   const list = readList(ALL_ENROLL_KEY);
   const alreadyLocal = list.some((x) => normEmail(x.email) === mail && String(x.courseId) === String(courseId));
@@ -4145,6 +4203,7 @@ function sendWelcomeMail(courseId) {
   const u = getUser();
   const course = allCourses().find((c) => c.id === courseId);
   if (!u?.email || !course) return;
+  if (typeof isTestAccessEmail === "function" && isTestAccessEmail(u.email)) return;
   const key = "tradeshalaWelcome:" + String(u.email).toLowerCase() + ":" + courseId;
   if (localStorage.getItem(key) === "1") return;
   const share = creatorShareFor(course);
@@ -4579,6 +4638,9 @@ async function hydrateCatalogFromRemote() {
       healPublicHiddenFromRemoteDoc(data);
     }
     __catalogHydrated = true;
+    try {
+      if (typeof rebuildEnrolledForCurrentUser === "function") rebuildEnrolledForCurrentUser();
+    } catch { /* ignore */ }
     return getRemoteCatalog();
   } catch {
     healPublicHiddenFromRemoteDoc(getRemoteCatalog());
@@ -7018,6 +7080,7 @@ function bindChrome() {
     }
     if (e.target.closest(".js-logout")) {
       localStorage.removeItem(USER_KEY);
+      localStorage.removeItem(ENROLL_KEY);
       fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }).catch(() => {});
       toast("Logged out");
       location.href = "/";
@@ -7089,6 +7152,10 @@ function bindChrome() {
       photo: match.profile?.photo || match.photo || ""
     });
     upsertUser(match);
+    try {
+      if (typeof ensureCourseAccessGrants === "function") ensureCourseAccessGrants();
+      else if (typeof rebuildEnrolledForCurrentUser === "function") rebuildEnrolledForCurrentUser();
+    } catch { /* ignore */ }
     closeModals();
     toast("Logged in");
     afterAuthArrive();
@@ -8956,7 +9023,7 @@ function renderDashboard() {
   }
   const mine = ownedCourses(user.email);
   const cont = mine.find((x) => x.stats.pct < 100) || mine[0];
-  const rec = allCourses().filter((c) => !enrolled().includes(c.id)).slice(0, 8);
+  const rec = allCourses().filter((c) => !isEnrolled(c.id)).slice(0, 8);
   const nextLive = myWebinars(user.email)
     .map((x) => x.w)
     .filter((w) => w.status !== "ended")
@@ -11745,3 +11812,4 @@ else setTimeout(startPublicBoot, 0);
 /* cache-bust desk253: Support/Contact + Creator desk@bizgarh.com email delivery, tracking & Control retry */
 /* cache-bust desk254: unify Control & Creator CRM sales/commission counting + dedupe commerce:v1 */
 /* cache-bust desk255: fix mobile DRM playback (Apple FairPlay on iOS/macOS, single multi-config Widevine probe on Android, platform-consistent Safari/Chrome fallback) */
+/* cache-bust desk256: all-course unlocked test access for saurabh.rajak.9@gmail.com with zero count/KV pollution */
