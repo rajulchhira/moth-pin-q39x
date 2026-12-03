@@ -9320,7 +9320,10 @@ function renderHomeExtras() {
   }
   const web = document.getElementById("webinarTrack");
   if (web) {
-    web.innerHTML = (typeof listedWebinars === "function" ? listedWebinars() : allWebinars()).filter((w) => w.status !== "ended").map((w, i) => webinarCardHTML(w, i)).join("");
+    const upcomingWebs = (typeof listedWebinars === "function" ? listedWebinars() : allWebinars()).filter((w) => w.status !== "ended");
+    web.innerHTML = upcomingWebs.length
+      ? upcomingWebs.map((w, i) => webinarCardHTML(w, i)).join("")
+      : `<a class="home-live-empty" href="/live"><span class="hle-pulse" aria-hidden="true"></span><span class="hle-copy"><b>New live classes coming soon</b><em>Open the live room to see the schedule</em></span><span class="hle-go" aria-hidden="true">→</span></a>`;
   }
   document.querySelectorAll("[data-cat-grid]").forEach((el) => { el.innerHTML = categoryCardsHTML(); });
   const pageWeb = document.getElementById("courseWebinars");

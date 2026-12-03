@@ -33,7 +33,7 @@ test("design-skill audit CSS: readable grey, tap areas, footer headings in order
   assert.match(css, /\.footer h2,\n\.footer h4 \{/);
   assert.match(app, /<h2>Classroom<\/h2>/);
   const index = fs.readFileSync(path.join(REPO_ROOT, "index.html"), "utf8");
-  assert.match(index, /\/css\/style\.css\?v=desk276/);
+  assert.match(index, /\/css\/style\.css\?v=desk277/);
 });
 
 test("JS-rendered pages show the brand loader instead of their SEO fallback while app.js loads", () => {
@@ -76,4 +76,14 @@ test("phone hero redesign stays inside the phone breakpoint and long rotating wo
   assert.match(css, /\.word-swap\.in \{ animation: hueShift 8s ease-in-out infinite, wsRise \.5s/);
   assert.match(app, /const fitTyped = \(\) => \{/);
   assert.match(app, /range\.selectNodeContents\(typedEl\);/);
+});
+
+test("homepage phone layout: scoped to the home page, All Courses copy stays white, empty live row gets a card", () => {
+  const css = fs.readFileSync(path.join(REPO_ROOT, "css/style.css"), "utf8");
+  const index = fs.readFileSync(path.join(REPO_ROOT, "index.html"), "utf8");
+  assert.match(index, /<main class="bg-home">/);
+  assert.match(css, /\.explore-tile:not\(\.t-courses\) em,\n\.explore-trust span,/);
+  assert.match(css, /\.bg-home \.explore-tile:not\(\.t-courses\) \.ex-top \{ display: contents; \}/);
+  assert.match(css, /\.footer-nav \{ grid-template-columns: 1fr 1fr; gap: 0 18px; padding-top: 0; \}/);
+  assert.match(app, /class="home-live-empty" href="\/live"/);
 });
