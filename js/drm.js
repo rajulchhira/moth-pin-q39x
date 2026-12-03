@@ -1,3 +1,264 @@
+const SOCIAL_IN_APP_RE = /Instagram|FBAN|FBAV|FB_IAB|Line\/|Twitter|LinkedInApp|Snapchat|Pinterest|MicroMessenger|BytedanceWebview|musical_ly|TikTok/i;
+
+function isIOSDevice(ua, maxTouchPoints) {
+  const s = String(ua || "");
+  if (/iPhone|iPad|iPod/i.test(s)) return true;
+  // iPadOS 13+ in desktop mode sends a Safari Macintosh UA with multi-touch (never desktop Chrome/Edge/Firefox).
+  if (/Macintosh/i.test(s) && Number(maxTouchPoints || 0) > 1 && !/Chrome\/|Chromium\/|Edg\/|OPR\/|Firefox\//i.test(s)) {
+    return true;
+  }
+  return false;
+}
+
+function isAndroidDevice(ua) {
+  return /Android/i.test(String(ua || ""));
+}
+
+function isAppleWebKitBrowser(ua, maxTouchPoints) {
+  const s = String(ua || "");
+  if (isIOSDevice(s, maxTouchPoints)) return true;
+  if (/Macintosh/i.test(s) && /Safari\//i.test(s) && !/Chrome|Chromium|CriOS|Edg|OPR|Firefox|FxiOS/i.test(s)) {
+    return true;
+  }
+  return false;
+}
+
+function isSocialInAppBrowser(ua) {
+  return SOCIAL_IN_APP_RE.test(String(ua || ""));
+}
+
+/** Instagram / Facebook / social WebViews & Android embedded WebViews cannot reliably run DRM. */
+function isRestrictedInAppBrowser(ua) {
+  const s = String(ua || "");
+  if (SOCIAL_IN_APP_RE.test(s)) return true;
+  // Android embedded WebView marker (never present on real Chrome, Samsung Internet, Firefox, or Edge).
+  if (/Android/i.test(s) && /;\s*wv\)/i.test(s)) return true;
+  return false;
+}
+
+function systemBrowserUrl(loc, ua, maxTouchPoints) {
+  const href = String(loc?.href || "");
+  const host = String(loc?.host || "");
+  const scheme = loc?.protocol === "http:" ? "http" : "https";
+  const path = host + String(loc?.pathname || "") + String(loc?.search || "") + String(loc?.hash || "");
+  if (isAndroidDevice(ua) && host) {
+    return {
+      kind: "navigate",
+      url: "intent://" + path
+        + `#Intent;scheme=${scheme};package=com.android.chrome;S.browser_fallback_url=`
+        + encodeURIComponent(href) + ";end"
+    };
+  }
+  if (isIOSDevice(ua, maxTouchPoints) && host) {
+    return {
+      kind: "navigate",
+      url: `x-safari-${scheme}://` + path
+    };
+  }
+  return { kind: "open", url: href };
+}
+
+function drmFallbackCopy({ ua, maxTouchPoints, inApp } = {}) {
+  const ios = isIOSDevice(ua, maxTouchPoints);
+  const android = !ios && isAndroidDevice(ua);
+  const isInApp = Boolean(inApp);
+  if (ios) {
+    return {
+      platform: "ios",
+      targetBrowser: "Safari",
+      title: "Open in Safari to watch",
+      message: isInApp
+        ? "This in-app browser cannot play protected lessons. Continue in Safari — your login stays the same."
+        : "Protected lessons need Safari on iPhone and iPad. Open this page in Safari to watch.",
+      buttonLabel: "Open in Safari",
+      hint: isInApp
+        ? "Or tap ⋯ / Share → Open in Safari"
+        : "Or copy this link and open it in Safari",
+      toastText: "Open in Safari to play this lesson"
+    };
+  }
+  if (android) {
+    return {
+      platform: "android",
+      targetBrowser: "Chrome",
+      title: "Open in Chrome to watch",
+      message: isInApp
+        ? "This in-app browser cannot play protected lessons. Continue in Chrome — your login stays the same."
+        : "Protected lessons need Chrome, Firefox, or Edge on Android with Protected Content enabled.",
+      buttonLabel: "Open in Chrome",
+      hint: isInApp
+        ? "Or tap ⋮ menu → Open in Chrome"
+        : "Try Chrome or check Site settings → Protected content",
+      toastText: "Open in Chrome to play this lesson"
+    };
+  }
+  return {
+    platform: "desktop",
+    targetBrowser: "Chrome",
+    title: "Protected playback unavailable in this browser",
+    message: "Protected lessons need Chrome, Safari, Edge, or Firefox with DRM playback enabled. Switch to one of those browsers to watch.",
+    buttonLabel: "",
+    hint: "",
+    toastText: "Use Chrome, Safari, Edge, or Firefox for protected lessons"
+  };
+}
+
+async function probeFairPlay(nav, win) {
+  if (nav && typeof nav.requestMediaKeySystemAccess === "function") {
+    const configs = [
+      { initDataTypes: ["sinf"], videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42E01E"' }] },
+      { initDataTypes: ["skd"], videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42E01E"' }] },
+      { initDataTypes: ["cenc"], videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42E01E"' }] },
+      { initDataTypes: ["sinf"], videoCapabilities: [{ contentType: "video/mp4" }] },
+      { initDataTypes: ["skd"], videoCapabilities: [{ contentType: "video/mp4" }] }
+    ];
+    try {
+      await nav.requestMediaKeySystemAccess("com.apple.fps", configs);
+      return { ok: true, system: "fairplay", level: "FairPlay (EME)", hardware: true };
+    } catch { /* try legacy prefixed Safari API */ }
+  }
+
+  const WMK = win && win.WebKitMediaKeys;
+  if (typeof WMK === "function") {
+    if (typeof WMK.isTypeSupported === "function") {
+      const systems = ["com.apple.fps.3_0", "com.apple.fps.2_0", "com.apple.fps.1_0", "com.apple.fps"];
+      const types = ["video/mp4", 'video/mp4; codecs="avc1.42E01E"', "application/vnd.apple.mpegurl"];
+      for (const ks of systems) {
+        for (const mt of types) {
+          try {
+            if (WMK.isTypeSupported(ks, mt)) {
+              return { ok: true, system: "fairplay", level: "FairPlay (WebKitMediaKeys)", hardware: true };
+            }
+          } catch { /* try next */ }
+        }
+      }
+    } else {
+      return { ok: true, system: "fairplay", level: "FairPlay (WebKitMediaKeys)", hardware: true };
+    }
+  }
+
+  return { ok: false, system: "none", level: "FairPlay unavailable", hardware: false };
+}
+
+async function probeWidevine(nav) {
+  if (!nav || typeof nav.requestMediaKeySystemAccess !== "function") {
+    return { ok: false, system: "none", level: "EME missing", hardware: false };
+  }
+  const mp4Codecs = [
+    'video/mp4;codecs="avc1.42E01E"',
+    'video/mp4;codecs="avc1.4d401e"',
+    'video/mp4;codecs="avc1.64001f"'
+  ];
+  const mp4Caps = (robustness) =>
+    mp4Codecs.map((contentType) => (robustness ? { contentType, robustness } : { contentType }));
+  const audioCaps = [{ contentType: 'audio/mp4;codecs="mp4a.40.2"' }];
+
+  // Single ordered EME call: detects L1 hardware first, accepts L3 / empty robustness on mobile
+  // (Android Chrome, Samsung Internet, Firefox, Edge), and avoids repeated permission prompts.
+  const configs = [
+    { initDataTypes: ["cenc"], videoCapabilities: mp4Caps("HW_SECURE_ALL") },
+    { initDataTypes: ["cenc"], videoCapabilities: mp4Caps("HW_SECURE_DECODE") },
+    { initDataTypes: ["cenc"], videoCapabilities: mp4Caps("HW_SECURE_CRYPTO") },
+    { initDataTypes: ["cenc"], videoCapabilities: mp4Caps("SW_SECURE_DECODE") },
+    { initDataTypes: ["cenc"], videoCapabilities: mp4Caps("SW_SECURE_CRYPTO") },
+    { initDataTypes: ["cenc"], videoCapabilities: mp4Caps("") },
+    { initDataTypes: ["cenc"], audioCapabilities: audioCaps, videoCapabilities: mp4Caps("SW_SECURE_CRYPTO") },
+    { initDataTypes: ["cenc"], audioCapabilities: audioCaps, videoCapabilities: mp4Caps("") },
+    { initDataTypes: ["webm"], videoCapabilities: [{ contentType: 'video/webm;codecs="vp9"' }] },
+    { initDataTypes: ["cenc"], videoCapabilities: [{ contentType: 'video/webm;codecs="vp9"' }] }
+  ];
+  try {
+    const access = await nav.requestMediaKeySystemAccess("com.widevine.alpha", configs);
+    const chosen = access && typeof access.getConfiguration === "function" ? access.getConfiguration() : null;
+    const rob = String(chosen?.videoCapabilities?.[0]?.robustness || "");
+    const level = rob || "SW_SECURE_CRYPTO (default)";
+    return { ok: true, system: "widevine", level, hardware: /^HW_/.test(level) };
+  } catch { /* fall back to minimal single-config probes */ }
+
+  const fallbacks = [
+    { initDataTypes: ["cenc"], videoCapabilities: [{ contentType: 'video/mp4;codecs="avc1.42E01E"' }] },
+    {
+      initDataTypes: ["cenc"],
+      audioCapabilities: audioCaps,
+      videoCapabilities: [{ contentType: 'video/mp4;codecs="avc1.42E01E"' }]
+    }
+  ];
+  for (const cfg of fallbacks) {
+    try {
+      await nav.requestMediaKeySystemAccess("com.widevine.alpha", [cfg]);
+      return { ok: true, system: "widevine", level: "SW_SECURE_CRYPTO (default)", hardware: false };
+    } catch { /* unavailable */ }
+  }
+  return { ok: false, system: "none", level: "Widevine unavailable", hardware: false };
+}
+
+async function probeDrmSupport(env) {
+  const nav = env?.navigator || (typeof navigator !== "undefined" ? navigator : null);
+  const win = env?.window || (typeof window !== "undefined" ? window : null);
+  const ua = String(nav?.userAgent || "");
+  const maxTouchPoints = Number(nav?.maxTouchPoints || 0);
+  const inApp = isRestrictedInAppBrowser(ua);
+  const ios = isIOSDevice(ua, maxTouchPoints);
+  const appleWebKit = isAppleWebKitBrowser(ua, maxTouchPoints);
+
+  if (isSocialInAppBrowser(ua)) {
+    return {
+      ok: false,
+      system: "none",
+      level: "In-app WebView unsupported",
+      hardware: false,
+      inApp: true,
+      reason: "IN_APP_WEBVIEW"
+    };
+  }
+
+  // Apple platforms (iOS Safari, iOS Chrome/Firefox/Edge on WebKit, iPadOS, macOS Safari)
+  // never support Widevine — VdoCipher uses Apple FairPlay on those browsers.
+  if (appleWebKit) {
+    const fp = await probeFairPlay(nav, win);
+    if (fp.ok) return { ...fp, inApp };
+    // Real iOS browsers (not social in-app WebViews) negotiate FairPlay / encrypted HLS
+    // inside VdoCipher's iframe even when top-level JS EME APIs are restricted (e.g. CriOS
+    // or Safari Private Browsing). Do not false-block real iPhones/iPads.
+    if (ios && !inApp) {
+      return {
+        ok: true,
+        system: "fairplay",
+        level: "FairPlay (iOS WebKit)",
+        hardware: true,
+        inApp: false
+      };
+    }
+  }
+
+  const wv = await probeWidevine(nav);
+  if (wv.ok) return { ...wv, inApp };
+
+  if (!appleWebKit) {
+    const fp = await probeFairPlay(nav, win);
+    if (fp.ok) return { ...fp, inApp };
+  }
+
+  return {
+    ok: false,
+    system: "none",
+    level: wv.level || "DRM unavailable",
+    hardware: false,
+    inApp,
+    reason: inApp ? "IN_APP_WEBVIEW" : "DRM_UNAVAILABLE"
+  };
+}
+
+function hasDrmSupport(result) {
+  return Boolean(result && result.ok);
+}
+
+function drmBadgeLabel(result) {
+  if (result?.system === "fairplay") return "FairPlay";
+  if (result?.system === "widevine") return "Widevine";
+  return "Protected";
+}
+
 function shieldId() {
   const u = getUser();
   const raw = `${u?.email || "guest"}|${navigator.userAgent}|${screen.width}x${screen.height}|${Date.now().toString().slice(0, 8)}`;
@@ -89,7 +350,7 @@ function renderLearnPage() {
             <span class="yt-fs-title" id="ytFsTitle">${escapeHtml(LESSONS[0].t)}</span>
           </div>
           <video id="drmVideo" playsinline preload="auto" disablePictureInPicture controlsList="nodownload noremoteplayback nofullscreen"></video>
-          <iframe id="vdoFrame" class="vdo-frame" hidden title="Protected lesson" allow="encrypted-media; autoplay; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+          <iframe id="vdoFrame" class="vdo-frame" hidden title="Protected lesson" allow="encrypted-media; autoplay; fullscreen" allowfullscreen webkitallowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
           <canvas class="drm-canvas" id="drmCanvas"></canvas>
           <div class="drm-error" id="drmError" hidden></div>
           <div class="player-load" id="playerLoad">${window.BizgarhLoader ? window.BizgarhLoader.html("bg-loader--md") : '<span class="bg-loader bg-loader--md" aria-hidden="true"></span>'}</div>
@@ -176,7 +437,7 @@ function renderLearnPage() {
     list.innerHTML = LESSONS.map((l, i) => `
     <button class="cr-item${i === 0 ? " active" : ""}" data-lesson="${i}">
       <span class="cr-num">${String(i + 1).padStart(2, "0")}</span>
-      <span class="cr-item-body"><strong>${escapeHtml(l.t)}</strong><small>${escapeHtml(l.dur)} · ${l.drm === false ? "open play" : (l.vdoId ? "Widevine DRM" : "encrypted")}</small></span>
+      <span class="cr-item-body"><strong>${escapeHtml(l.t)}</strong><small>${escapeHtml(l.dur)} · ${l.drm === false ? "open play" : (l.vdoId ? "DRM protected" : "encrypted")}</small></span>
     </button>`).join("");
   }
 
@@ -456,7 +717,7 @@ function renderLearnPage() {
     placeVdoPortal();
     requestAnimationFrame(placeVdoPortal);
   }
-  function mountVdoPortal() {
+  function mountVdoPortal(badgeText) {
     if (!vdoFrame) return;
     const host = ensureVdoPortal();
     if (vdoFrame.parentElement !== host) host.appendChild(vdoFrame);
@@ -466,7 +727,7 @@ function renderLearnPage() {
       badge.className = "vdo-drm-badge";
       host.appendChild(badge);
     }
-    badge.textContent = "Widevine";
+    badge.textContent = badgeText || drmBadgeLabel(drmState);
     vdoFrame.hidden = false;
     vdoFrame.removeAttribute("hidden");
     host.hidden = false;
@@ -484,61 +745,15 @@ function renderLearnPage() {
     document.documentElement.classList.remove("drm-vdo");
   }
   const DRM_DEBUG = new URLSearchParams(location.search).get("drmdebug") === "1";
-  let widevineLevel = "checking…";
+  let drmState = { ok: false, system: "none", level: "checking…", hardware: false, inApp: false };
   let lastDebugInfo = { mode: "none", title: "", vdoId: "", drm: true, mounted: false };
-  /** Instagram / Facebook / other in-app WebViews often lack a Widevine CDM. */
-  function isRestrictedInAppBrowser() {
-    const ua = navigator.userAgent || "";
-    if (/Instagram|FBAN|FBAV|FB_IAB|Line\/|Twitter|LinkedInApp|Snapchat|Pinterest|MicroMessenger|BytedanceWebview|musical_ly|TikTok/i.test(ua)) {
-      return true;
-    }
-    // Android Chrome Custom Tabs / WebView marker without a full Chrome mobile build.
-    if (/Android/i.test(ua) && /;\s*wv\)/i.test(ua)) return true;
-    return false;
-  }
   function openLessonInSystemBrowser() {
-    const url = location.href;
-    const ua = navigator.userAgent || "";
-    if (/Android/i.test(ua)) {
-      const path = location.host + location.pathname + location.search + location.hash;
-      location.href = "intent://" + path
-        + "#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url="
-        + encodeURIComponent(url) + ";end";
+    const target = systemBrowserUrl(location, navigator.userAgent || "", navigator.maxTouchPoints || 0);
+    if (target.kind === "navigate") {
+      location.href = target.url;
       return;
     }
-    if (/iPhone|iPad|iPod/i.test(ua)) {
-      location.href = "x-safari-https://" + location.host + location.pathname + location.search + location.hash;
-      return;
-    }
-    window.open(url, "_blank", "noopener,noreferrer");
-  }
-  async function probeWidevine() {
-    if (!navigator.requestMediaKeySystemAccess) return "EME missing";
-    // Mobile Chrome often only accepts empty robustness (L3). Try that first so we do not
-    // false-negative and hard-block real phones. Then probe named levels for debug/HW.
-    const levels = ["", "SW_SECURE_CRYPTO", "SW_SECURE_DECODE", "HW_SECURE_CRYPTO", "HW_SECURE_DECODE", "HW_SECURE_ALL"];
-    for (const robustness of levels) {
-      try {
-        const videoCapabilities = robustness === ""
-          ? [{ contentType: 'video/mp4;codecs="avc1.42E01E"' }]
-          : [{ contentType: 'video/mp4;codecs="avc1.42E01E"', robustness }];
-        await navigator.requestMediaKeySystemAccess("com.widevine.alpha", [{
-          initDataTypes: ["cenc"],
-          videoCapabilities
-        }]);
-        return robustness === "" ? "SW_SECURE_CRYPTO (default)" : robustness;
-      } catch { /* try a weaker / alternate level */ }
-    }
-    // Last resort: audio+video config some Android WebViews accept.
-    try {
-      await navigator.requestMediaKeySystemAccess("com.widevine.alpha", [{
-        initDataTypes: ["cenc"],
-        audioCapabilities: [{ contentType: 'audio/mp4;codecs="mp4a.40.2"' }],
-        videoCapabilities: [{ contentType: 'video/mp4;codecs="avc1.42E01E"' }]
-      }]);
-      return "SW_SECURE_CRYPTO (av)";
-    } catch { /* unavailable */ }
-    return "Widevine unavailable";
+    window.open(target.url, "_blank", "noopener,noreferrer");
   }
   function paintDrmDebug(info) {
     if (!DRM_DEBUG) return;
@@ -549,38 +764,42 @@ function renderLearnPage() {
       box.className = "drm-debug";
       document.body.appendChild(box);
     }
-    const hw = /^HW_/.test(widevineLevel);
-    const ok = hasWidevine(widevineLevel);
+    const ok = hasDrmSupport(drmState);
+    const hw = Boolean(drmState.hardware);
+    const sys = drmState.system === "fairplay" ? "FairPlay" : (drmState.system === "widevine" ? "Widevine" : "none");
+    const statusLine = drmState.system === "fairplay"
+      ? "Apple FairPlay — native Safari/iOS DRM."
+      : (hw ? "L1 hardware — capture should go black." : (ok ? "L3 software — Chrome blackout is best-effort only." : "No CDM — open Safari (iOS) or Chrome (Android)."));
     box.innerHTML = `<b>DRM check</b>
 lesson: ${escapeHtml(info.title || "")}
 source: <span class="${info.mode === "vdocipher" ? "good" : "bad"}">${escapeHtml(info.mode)}</span>
 vdoId: ${escapeHtml(info.vdoId || "—")}
 drm flag: ${info.drm === false ? '<span class="bad">off</span>' : "on"}
 iframe mounted: ${info.mounted ? '<span class="good">yes</span>' : '<span class="bad">no</span>'}
-widevine: <span class="${ok ? "good" : "bad"}">${escapeHtml(widevineLevel)}</span>
-${hw ? "L1 hardware — capture should go black." : (ok ? "L3 software — Chrome blackout is best-effort only." : "No CDM — open Chrome/Safari.")}`;
+drm system: <span class="${ok ? "good" : "bad"}">${escapeHtml(sys)} (${escapeHtml(drmState.level || "checking…")})</span>
+in-app webview: ${drmState.inApp ? '<span class="bad">yes</span>' : "no"}
+${statusLine}`;
   }
   function reportDrmMode(info) {
     lastDebugInfo = { ...lastDebugInfo, ...info };
     paintDrmDebug(lastDebugInfo);
   }
-  // Runs on every load, not just in debug. Asking for EME early also gives Chrome its
-  // first chance to pull down the Widevine component before a lesson is opened.
-  let widevineProbe = null;
-  function widevineSupport() {
-    if (!widevineProbe) {
-      widevineProbe = probeWidevine().then((lvl) => {
-        widevineLevel = lvl;
+  // Probe on boot so Chrome can initialize Widevine early; only cache positive results
+  // so transient cold-start failures retry when the user opens a lesson.
+  let drmProbe = null;
+  function drmSupport(forceRetry) {
+    if (forceRetry && !drmState.ok) drmProbe = null;
+    if (!drmProbe) {
+      drmProbe = probeDrmSupport({ navigator, window }).then((res) => {
+        drmState = res;
         paintDrmDebug(lastDebugInfo);
-        return lvl;
+        if (!res.ok) drmProbe = null;
+        return res;
       });
     }
-    return widevineProbe;
+    return drmProbe;
   }
-  function hasWidevine(level) {
-    return level !== "EME missing" && level !== "Widevine unavailable";
-  }
-  widevineSupport();
+  drmSupport();
 
   function clearVdo() {
     stage.classList.remove("is-vdo");
@@ -597,26 +816,27 @@ ${hw ? "L1 hardware — capture should go black." : (ok ? "L3 software — Chrom
     drmError.hidden = false;
     drmError.textContent = msg;
   }
-  /** Friendly path when EME/Widevine is missing (esp. Instagram in-app browser). */
-  function showWidevineFallback() {
-    if (!drmError) return;
-    const inApp = isRestrictedInAppBrowser();
-    const btnLabel = /iPhone|iPad|iPod/i.test(navigator.userAgent || "")
-      ? "Open in Safari"
-      : "Open in Chrome";
+  /** Platform-consistent fallback when DRM playback is genuinely unavailable (e.g. social in-app WebView). */
+  function showDrmFallback(drmResult) {
+    const inApp = Boolean(drmResult?.inApp || isRestrictedInAppBrowser(navigator.userAgent || ""));
+    const copy = drmFallbackCopy({
+      ua: navigator.userAgent || "",
+      maxTouchPoints: navigator.maxTouchPoints || 0,
+      inApp
+    });
+    if (!drmError) return copy;
     drmError.hidden = false;
     drmError.innerHTML = `<div class="drm-fallback">
-      <p class="drm-fallback-title">Open in ${/iPhone|iPad|iPod/i.test(navigator.userAgent || "") ? "Safari" : "Chrome"} to watch</p>
-      <p class="drm-fallback-msg">${inApp
-        ? "This in-app browser cannot play protected lessons. Continue in your phone browser — your login stays the same."
-        : "Protected lessons need Chrome or Safari with Widevine. This browser cannot decrypt the classroom video."}</p>
-      <button type="button" class="btn btn-orange drm-open-browser" id="drmOpenBrowser">${btnLabel}</button>
-      ${inApp ? `<p class="drm-fallback-hint">Or tap ⋯ menu → Open in browser / Open in Chrome</p>` : ""}
+      <p class="drm-fallback-title">${escapeHtml(copy.title)}</p>
+      <p class="drm-fallback-msg">${escapeHtml(copy.message)}</p>
+      ${copy.buttonLabel ? `<button type="button" class="btn btn-orange drm-open-browser" id="drmOpenBrowser">${escapeHtml(copy.buttonLabel)}</button>` : ""}
+      ${copy.hint ? `<p class="drm-fallback-hint">${escapeHtml(copy.hint)}</p>` : ""}
     </div>`;
     drmError.querySelector("#drmOpenBrowser")?.addEventListener("click", (e) => {
       e.preventDefault();
       openLessonInSystemBrowser();
     });
+    return copy;
   }
   function hideDrmError() {
     if (drmError) {
@@ -735,28 +955,30 @@ ${hw ? "L1 hardware — capture should go black." : (ok ? "L3 software — Chrom
     video.pause();
     video.removeAttribute("src");
     video.load();
-    // Without a Widevine CDM the player can drop to a non-DRM stream. Keep DRM locked,
-    // but surface a mobile-friendly "open in Chrome/Safari" path instead of a desktop-only
-    // chrome://components message (Instagram / in-app WebViews hit this often).
-    if (!hasWidevine(await widevineSupport())) {
-      const err = new Error("WIDEVINE_UNAVAILABLE");
-      err.code = "WIDEVINE_UNAVAILABLE";
+    // Gate only when neither Widevine nor Apple FairPlay is available (or in a restricted
+    // social in-app WebView) so DRM stays enforced without false-blocking iOS/Android browsers.
+    const drm = await drmSupport(true);
+    if (!hasDrmSupport(drm)) {
+      const err = new Error("DRM_UNAVAILABLE");
+      err.code = "DRM_UNAVAILABLE";
+      err.drm = drm;
       throw err;
     }
+    const badgeLabel = drmBadgeLabel(drm);
     stage.classList.add("is-vdo");
     sizeVdoShell();
-    mountVdoPortal();
+    mountVdoPortal(badgeLabel);
     reportDrmMode({ mode: "vdocipher", vdoId: videoId, mounted: true });
-    if (drmChip) drmChip.textContent = "Widevine";
+    if (drmChip) drmChip.textContent = badgeLabel;
     const data = await fetchVdoOtp(videoId);
-    await ensureVdoPlayerApi();
+    await ensureVdoPlayerApi().catch(() => {});
     const src = "https://player.vdocipher.com/v2/?otp=" + encodeURIComponent(data.otp)
       + "&playbackInfo=" + encodeURIComponent(data.playbackInfo)
       + "&primaryColor=4F46E5";
     await new Promise((resolve, reject) => {
       const t = setTimeout(() => reject(new Error("DRM player timed out")), 20000);
       vdoFrame.addEventListener("load", () => { clearTimeout(t); resolve(); }, { once: true });
-      mountVdoPortal();
+      mountVdoPortal(badgeLabel);
       vdoFrame.src = src;
     });
     sizeVdoShell();
@@ -804,7 +1026,7 @@ ${hw ? "L1 hardware — capture should go black." : (ok ? "L3 software — Chrom
     const vdoId = typeof parseVdoCipherId === "function"
       ? parseVdoCipherId(LESSONS[i].vdoId || (!LESSONS[i].fileKey ? LESSONS[i].src : ""))
       : "";
-    if (drmChip) drmChip.textContent = wantDrm ? (vdoId ? "Widevine" : "Protected") : "Open";
+    if (drmChip) drmChip.textContent = wantDrm ? (vdoId ? drmBadgeLabel(drmState) : "Protected") : "Open";
     stage?.classList.toggle("is-open-play", !wantDrm);
     reportDrmMode({
       title: LESSONS[i].t,
@@ -856,16 +1078,16 @@ ${hw ? "L1 hardware — capture should go black." : (ok ? "L3 software — Chrom
       clearTimeout(waitTimer);
       loadEl.classList.remove("show");
       if (wantDrm || vdoId) {
-        const noWv = err?.code === "WIDEVINE_UNAVAILABLE" || /Widevine|EME missing/i.test(String(err?.message || ""));
+        const noDrm = err?.code === "DRM_UNAVAILABLE"
+          || err?.code === "WIDEVINE_UNAVAILABLE"
+          || /Widevine|FairPlay|EME missing|DRM_UNAVAILABLE/i.test(String(err?.message || ""));
         reportDrmMode({
-          mode: noWv ? "widevine missing → open system browser" : ("DRM failed: " + (err.message || "unknown")),
+          mode: noDrm ? "drm missing → open system browser" : ("DRM failed: " + (err.message || "unknown")),
           mounted: false
         });
-        if (noWv) {
-          showWidevineFallback();
-          toast(isRestrictedInAppBrowser()
-            ? "Open in Chrome to play this lesson"
-            : "Use Chrome or Safari for protected lessons");
+        if (noDrm) {
+          const copy = showDrmFallback(err?.drm);
+          toast(copy.toastText);
           return;
         }
         showDrmError(err.message || "This DRM lesson could not start.");
@@ -1018,6 +1240,11 @@ ${hw ? "L1 hardware — capture should go black." : (ok ? "L3 software — Chrom
     placeVdoPortal();
   }, drmSig);
   window.addEventListener("scroll", placeVdoPortal, { ...drmSig, passive: true });
+  window.addEventListener("orientationchange", sizeCanvas, drmSig);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", placeVdoPortal, drmSig);
+    window.visualViewport.addEventListener("scroll", placeVdoPortal, drmSig);
+  }
   bigPlay.addEventListener("click", (e) => {
     e.stopPropagation();
     togglePlay();
@@ -1297,9 +1524,27 @@ ${hw ? "L1 hardware — capture should go black." : (ok ? "L3 software — Chrom
   loadLesson(startAt);
 }
 
-window.renderLearnPage = renderLearnPage;
-function mountLearnIfNeeded() {
-  if (document.getElementById("learnRoot") && !document.getElementById("drmStage")) renderLearnPage();
+if (typeof window !== "undefined") {
+  window.BizgarhDrm = {
+    isIOSDevice,
+    isAndroidDevice,
+    isAppleWebKitBrowser,
+    isSocialInAppBrowser,
+    isRestrictedInAppBrowser,
+    systemBrowserUrl,
+    drmFallbackCopy,
+    probeFairPlay,
+    probeWidevine,
+    probeDrmSupport,
+    hasDrmSupport,
+    drmBadgeLabel
+  };
+  window.renderLearnPage = renderLearnPage;
 }
-document.addEventListener("DOMContentLoaded", mountLearnIfNeeded);
-mountLearnIfNeeded();
+function mountLearnIfNeeded() {
+  if (typeof document !== "undefined" && document.getElementById("learnRoot") && !document.getElementById("drmStage")) renderLearnPage();
+}
+if (typeof document !== "undefined") {
+  document.addEventListener("DOMContentLoaded", mountLearnIfNeeded);
+  mountLearnIfNeeded();
+}

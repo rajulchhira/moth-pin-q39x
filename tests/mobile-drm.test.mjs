@@ -1,0 +1,353 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, "..");
+
+const UAS = {
+  iosSafari:
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Mobile/15E148 Safari/604.1",
+  iosChrome:
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1",
+  iosFirefox:
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/132.0 Mobile/15E148 Safari/605.1.15",
+  ipadDesktop:
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15",
+  macosSafari:
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15",
+  iosInstagram:
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/22D63 Instagram 358.0.0.41.90 (iPhone16,2; iOS 18_3; en_IN; en; scale=3.00; 1290x2796; 665902134)",
+  iosFacebook:
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/22D63 [FBAN/FBIOS;FBAV/491.0.0.48.107;FBBV/665490123;FBDV/iPhone16,2;FBMD/iPhone;FBSN/iOS;FBSV/18.3;FBSS/3;FBID/phone;FBLC/en_US;FBOP/5]",
+  androidChrome:
+    "Mozilla/5.0 (Linux; Android 14; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.81 Mobile Safari/537.36",
+  samsungInternet:
+    "Mozilla/5.0 (Linux; Android 14; SAMSUNG SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/26.0 Chrome/122.0.0.0 Mobile Safari/537.36",
+  androidFirefox:
+    "Mozilla/5.0 (Android 14; Mobile; rv:132.0) Gecko/132.0 Firefox/132.0",
+  androidEdge:
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 EdgA/131.0.2903.50",
+  androidInstagram:
+    "Mozilla/5.0 (Linux; Android 14; SM-S928B Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.81 Mobile Safari/537.36 Instagram 358.0.0.41.90 Android",
+  androidFacebook:
+    "Mozilla/5.0 (Linux; Android 14; SM-S928B Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.81 Mobile Safari/537.36 [FB_IAB/FB4A;FBAV/491.0.0.48.107;]",
+  androidGenericWebView:
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A.240905.003; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.81 Mobile Safari/537.36",
+  desktopChrome:
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  desktopHeadless:
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.0.0 Safari/537.36"
+};
+
+function loadDrmModule() {
+  const sandbox = {
+    console,
+    Date,
+    Math,
+    JSON,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Error,
+    Promise,
+    URLSearchParams,
+    encodeURIComponent,
+    decodeURIComponent,
+    setTimeout,
+    clearTimeout,
+    window: {}
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  const src = fs.readFileSync(path.join(REPO_ROOT, "js/drm.js"), "utf8");
+  vm.runInContext(src, sandbox, { filename: "js/drm.js" });
+  return sandbox.BizgarhDrm;
+}
+
+function makeWidevineNavigator(ua, matcher, maxTouchPoints = 0) {
+  let calls = 0;
+  return {
+    get calls() {
+      return calls;
+    },
+    userAgent: ua,
+    maxTouchPoints,
+    async requestMediaKeySystemAccess(keySystem, configs) {
+      calls += 1;
+      if (keySystem !== "com.widevine.alpha") {
+        throw new Error("NotSupportedError");
+      }
+      for (const cfg of configs) {
+        if (matcher(cfg)) {
+          return {
+            keySystem,
+            getConfiguration: () => cfg
+          };
+        }
+      }
+      throw new Error("NotSupportedError");
+    }
+  };
+}
+
+const Drm = loadDrmModule();
+
+test("iOS Safari plays via Apple FairPlay (EME, legacy WebKitMediaKeys, or iOS WebKit fallback) without Widevine", async () => {
+  // 1) Modern iOS Safari exposing com.apple.fps EME (rejecting Widevine)
+  const navEme = {
+    userAgent: UAS.iosSafari,
+    maxTouchPoints: 5,
+    async requestMediaKeySystemAccess(keySystem) {
+      if (keySystem === "com.apple.fps") return { keySystem, getConfiguration: () => ({}) };
+      throw new Error("NotSupportedError: Widevine unsupported on iOS");
+    }
+  };
+  const r1 = await Drm.probeDrmSupport({ navigator: navEme, window: {} });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.system, "fairplay");
+  assert.equal(r1.inApp, false);
+  assert.equal(Drm.hasDrmSupport(r1), true);
+  assert.equal(Drm.drmBadgeLabel(r1), "FairPlay");
+
+  // 2) Older iOS Safari exposing only prefixed window.WebKitMediaKeys
+  const navLegacy = { userAgent: UAS.iosSafari, maxTouchPoints: 5 };
+  const winLegacy = {
+    WebKitMediaKeys: Object.assign(function WebKitMediaKeys() {}, {
+      isTypeSupported: (ks) => ks === "com.apple.fps.2_0"
+    })
+  };
+  const r2 = await Drm.probeDrmSupport({ navigator: navLegacy, window: winLegacy });
+  assert.equal(r2.ok, true);
+  assert.equal(r2.system, "fairplay");
+  assert.equal(r2.level, "FairPlay (WebKitMediaKeys)");
+
+  // 3) iOS Safari Private Mode where top-level EME & WebKitMediaKeys are hidden
+  const navPrivate = { userAgent: UAS.iosSafari, maxTouchPoints: 5 };
+  const r3 = await Drm.probeDrmSupport({ navigator: navPrivate, window: {} });
+  assert.equal(r3.ok, true);
+  assert.equal(r3.system, "fairplay");
+  assert.equal(r3.inApp, false);
+
+  // 4) iPadOS 13+ desktop UA (Macintosh + maxTouchPoints: 5)
+  assert.equal(Drm.isIOSDevice(UAS.ipadDesktop, 5), true);
+  assert.equal(Drm.isIOSDevice(UAS.macosSafari, 0), false);
+  const r4 = await Drm.probeDrmSupport({
+    navigator: { userAgent: UAS.ipadDesktop, maxTouchPoints: 5 },
+    window: {}
+  });
+  assert.equal(r4.ok, true);
+  assert.equal(r4.system, "fairplay");
+});
+
+test("iOS Chrome (CriOS) and iOS Firefox (FxiOS) are allowed to play via FairPlay WebKit instead of Widevine-blocking", async () => {
+  for (const ua of [UAS.iosChrome, UAS.iosFirefox]) {
+    const nav = {
+      userAgent: ua,
+      maxTouchPoints: 5,
+      async requestMediaKeySystemAccess() {
+        throw new Error("NotSupportedError");
+      }
+    };
+    const res = await Drm.probeDrmSupport({ navigator: nav, window: {} });
+    assert.equal(res.ok, true, `expected ${ua} to be allowed`);
+    assert.equal(res.system, "fairplay");
+    assert.equal(res.inApp, false);
+    assert.equal(Drm.isRestrictedInAppBrowser(ua), false);
+  }
+});
+
+test("macOS Safari plays via FairPlay when WebKitMediaKeys or com.apple.fps is supported", async () => {
+  const nav = { userAgent: UAS.macosSafari, maxTouchPoints: 0 };
+  const win = {
+    WebKitMediaKeys: Object.assign(function WebKitMediaKeys() {}, {
+      isTypeSupported: (ks) => ks === "com.apple.fps.3_0"
+    })
+  };
+  const res = await Drm.probeDrmSupport({ navigator: nav, window: win });
+  assert.equal(res.ok, true);
+  assert.equal(res.system, "fairplay");
+  assert.equal(Drm.drmBadgeLabel(res), "FairPlay");
+});
+
+test("Android Chrome plays with L1 hardware, L3 software, empty robustness, or audio+video in a single EME probe", async () => {
+  // L1 hardware device — detected first in 1 call (not misreported as L3)
+  const navL1 = makeWidevineNavigator(
+    UAS.androidChrome,
+    (cfg) => cfg.videoCapabilities?.some((v) => v.robustness === "HW_SECURE_ALL")
+  );
+  const rL1 = await Drm.probeDrmSupport({ navigator: navL1, window: {} });
+  assert.equal(rL1.ok, true);
+  assert.equal(rL1.system, "widevine");
+  assert.equal(rL1.level, "HW_SECURE_ALL");
+  assert.equal(rL1.hardware, true);
+  assert.equal(navL1.calls, 1, "should not fire repeated EME prompts on Android");
+
+  // L3 software-only device
+  const navL3 = makeWidevineNavigator(
+    UAS.androidChrome,
+    (cfg) => cfg.videoCapabilities?.some((v) => v.robustness === "SW_SECURE_CRYPTO")
+  );
+  const rL3 = await Drm.probeDrmSupport({ navigator: navL3, window: {} });
+  assert.equal(rL3.ok, true);
+  assert.equal(rL3.level, "SW_SECURE_CRYPTO");
+  assert.equal(rL3.hardware, false);
+  assert.equal(navL3.calls, 1);
+
+  // Device that only accepts empty robustness + audioCapabilities
+  const navAv = makeWidevineNavigator(
+    UAS.androidChrome,
+    (cfg) => Boolean(cfg.audioCapabilities?.length) && cfg.videoCapabilities?.every((v) => !v.robustness)
+  );
+  const rAv = await Drm.probeDrmSupport({ navigator: navAv, window: {} });
+  assert.equal(rAv.ok, true);
+  assert.equal(rAv.system, "widevine");
+  assert.equal(navAv.calls, 1);
+  assert.equal(Drm.drmBadgeLabel(rAv), "Widevine");
+});
+
+test("Samsung Internet, Android Firefox, and Android Edge play with Widevine and are not flagged as in-app WebViews", async () => {
+  for (const ua of [UAS.samsungInternet, UAS.androidFirefox, UAS.androidEdge]) {
+    assert.equal(Drm.isRestrictedInAppBrowser(ua), false, `real browser must not be flagged in-app: ${ua}`);
+    const nav = makeWidevineNavigator(
+      ua,
+      (cfg) => cfg.videoCapabilities?.some((v) => !v.robustness || v.robustness === "SW_SECURE_CRYPTO")
+    );
+    const res = await Drm.probeDrmSupport({ navigator: nav, window: {} });
+    assert.equal(res.ok, true);
+    assert.equal(res.system, "widevine");
+    assert.equal(res.inApp, false);
+  }
+});
+
+test("iOS Instagram and Facebook in-app WebViews are blocked with consistent Safari-only copy (never Chrome)", async () => {
+  const loc = {
+    protocol: "https:",
+    host: "www.bizgarh.com",
+    pathname: "/course",
+    search: "?id=slingshot&learn=1",
+    hash: "",
+    href: "https://www.bizgarh.com/course?id=slingshot&learn=1"
+  };
+
+  for (const ua of [UAS.iosInstagram, UAS.iosFacebook]) {
+    assert.equal(Drm.isRestrictedInAppBrowser(ua), true);
+    const res = await Drm.probeDrmSupport({ navigator: { userAgent: ua, maxTouchPoints: 5 }, window: {} });
+    assert.equal(res.ok, false);
+    assert.equal(res.inApp, true);
+    assert.equal(res.reason, "IN_APP_WEBVIEW");
+
+    const copy = Drm.drmFallbackCopy({ ua, maxTouchPoints: 5, inApp: res.inApp });
+    assert.equal(copy.platform, "ios");
+    assert.equal(copy.targetBrowser, "Safari");
+    assert.equal(copy.title, "Open in Safari to watch");
+    assert.equal(copy.buttonLabel, "Open in Safari");
+    assert.equal(copy.toastText, "Open in Safari to play this lesson");
+    assert.match(copy.hint, /Safari/);
+    for (const field of [copy.title, copy.message, copy.buttonLabel, copy.hint, copy.toastText]) {
+      assert.doesNotMatch(field, /Chrome/i, `iOS copy must never mention Chrome: "${field}"`);
+    }
+
+    const target = Drm.systemBrowserUrl(loc, ua, 5);
+    assert.equal(target.kind, "navigate");
+    assert.equal(target.url, "x-safari-https://www.bizgarh.com/course?id=slingshot&learn=1");
+  }
+});
+
+test("Android Instagram, Facebook, and non-Widevine WebViews are blocked with consistent Chrome-only copy (never Safari)", async () => {
+  const loc = {
+    protocol: "https:",
+    host: "www.bizgarh.com",
+    pathname: "/course",
+    search: "?id=slingshot&learn=1",
+    hash: "",
+    href: "https://www.bizgarh.com/course?id=slingshot&learn=1"
+  };
+
+  for (const ua of [UAS.androidInstagram, UAS.androidFacebook, UAS.androidGenericWebView]) {
+    assert.equal(Drm.isRestrictedInAppBrowser(ua), true);
+    const res = await Drm.probeDrmSupport({
+      navigator: {
+        userAgent: ua,
+        maxTouchPoints: 5,
+        async requestMediaKeySystemAccess() {
+          throw new Error("NotSupportedError");
+        }
+      },
+      window: {}
+    });
+    assert.equal(res.ok, false);
+    assert.equal(res.inApp, true);
+    assert.equal(res.reason, "IN_APP_WEBVIEW");
+
+    const copy = Drm.drmFallbackCopy({ ua, maxTouchPoints: 5, inApp: res.inApp });
+    assert.equal(copy.platform, "android");
+    assert.equal(copy.targetBrowser, "Chrome");
+    assert.equal(copy.title, "Open in Chrome to watch");
+    assert.equal(copy.buttonLabel, "Open in Chrome");
+    assert.equal(copy.toastText, "Open in Chrome to play this lesson");
+    assert.match(copy.hint, /Chrome/);
+    for (const field of [copy.title, copy.message, copy.buttonLabel, copy.hint, copy.toastText]) {
+      assert.doesNotMatch(field, /Safari/i, `Android copy must never mention Safari: "${field}"`);
+    }
+
+    const target = Drm.systemBrowserUrl(loc, ua, 5);
+    assert.equal(target.kind, "navigate");
+    assert.match(target.url, /^intent:\/\/www\.bizgarh\.com\/course\?id=slingshot&learn=1#Intent;scheme=https;package=com\.android\.chrome;/);
+  }
+});
+
+test("Desktop Chrome with Widevine plays while desktop browser without CDM stays DRM-locked", async () => {
+  const navOk = makeWidevineNavigator(
+    UAS.desktopChrome,
+    (cfg) => cfg.videoCapabilities?.some((v) => v.robustness === "SW_SECURE_CRYPTO")
+  );
+  const okRes = await Drm.probeDrmSupport({ navigator: navOk, window: {} });
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.system, "widevine");
+
+  // macOS Chrome even with touch emulation (maxTouchPoints > 1) must still be treated as desktop Widevine, not iPad
+  const navMacTouch = makeWidevineNavigator(
+    UAS.desktopChrome,
+    (cfg) => cfg.videoCapabilities?.some((v) => v.robustness === "SW_SECURE_CRYPTO"),
+    5
+  );
+  assert.equal(Drm.isIOSDevice(UAS.desktopChrome, 5), false);
+  const macTouchRes = await Drm.probeDrmSupport({ navigator: navMacTouch, window: {} });
+  assert.equal(macTouchRes.ok, true);
+  assert.equal(macTouchRes.system, "widevine");
+
+  const navNone = {
+    userAgent: UAS.desktopHeadless,
+    maxTouchPoints: 0,
+    async requestMediaKeySystemAccess() {
+      throw new Error("NotSupportedError");
+    }
+  };
+  const blockedRes = await Drm.probeDrmSupport({ navigator: navNone, window: {} });
+  assert.equal(blockedRes.ok, false);
+  assert.equal(blockedRes.inApp, false);
+  assert.equal(blockedRes.reason, "DRM_UNAVAILABLE");
+
+  const copy = Drm.drmFallbackCopy({ ua: UAS.desktopHeadless, maxTouchPoints: 0, inApp: false });
+  assert.equal(copy.platform, "desktop");
+  assert.equal(copy.buttonLabel, "");
+  assert.match(copy.toastText, /Chrome, Safari, Edge, or Firefox/);
+});
+
+test("course.html cache-busts drm.js and app.js to desk255 and drm.js has no contradictory hardcoded toast", () => {
+  const courseHtml = fs.readFileSync(path.join(REPO_ROOT, "course.html"), "utf8");
+  assert.match(courseHtml, /\/js\/drm\.js\?v=desk255/);
+  assert.match(courseHtml, /\/js\/app\.js\?v=desk255/);
+  assert.match(courseHtml, /\/css\/style\.css\?v=desk255/);
+
+  const drmSrc = fs.readFileSync(path.join(REPO_ROOT, "js/drm.js"), "utf8");
+  assert.doesNotMatch(drmSrc, /Open in browser \/ Open in Chrome/);
+  assert.match(drmSrc, /toast\(copy\.toastText\)/);
+});
