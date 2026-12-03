@@ -12778,4 +12778,4 @@ else setTimeout(startPublicBoot, 0);
 /* cache-bust desk258: fix mobile VdoCipher double-iframe race, clean single moving watermark, add 5-button classroom playback & lesson controls */
 /* cache-bust desk262: cross-device server-side PBKDF2 password auth in SALES KV, safe one-time local password migration, and remove duplicate overlapping toast in auth modals */
 /* cache-bust desk263: direct Create account without forced Email OTP, standard login error copy, and eager keepalive legacy local password migration */
-/* cache-bust desk264: end-of-lesson PDF Study Material popup (stops silent auto-advance), genuine cross-platform PDF downloads, and curriculum/player PDF badges */
+/* cache-bust desk265: end-of-lesson PDF Study Material popup (stops silent auto-advance), genuine cross-platform PDF downloads, and curriculum/player PDF badges */

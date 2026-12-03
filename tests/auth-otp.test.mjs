@@ -547,11 +547,11 @@ test("Frontend js/app.js & css/style.css remove all browser OTP generation/displ
   assert.match(appSrc, /\/auth\/" \+ encodeURIComponent\(provider\)/);
   assert.match(appSrc, /saurabh\.rajak\.9@gmail\.com/);
 
-  // Cache-bust updated to desk264
-  assert.match(indexHtml, /\/js\/app\.js\?v=desk264/);
-  assert.match(indexHtml, /\/css\/style\.css\?v=desk264/);
-  assert.match(indexHtml, /\/js\/boot\.js\?v=desk264/);
-  assert.match(indexHtml, /\/js\/lms\.js\?v=desk264/);
+  // Cache-bust updated to desk265
+  assert.match(indexHtml, /\/js\/app\.js\?v=desk265/);
+  assert.match(indexHtml, /\/css\/style\.css\?v=desk265/);
+  assert.match(indexHtml, /\/js\/boot\.js\?v=desk265/);
+  assert.match(indexHtml, /\/js\/lms\.js\?v=desk265/);
 });
 
 test("isTrustedRequest accepts iOS Safari / WKWebView Origin: null same-origin and rejects cross-site origins", async () => {

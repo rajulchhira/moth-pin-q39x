@@ -203,16 +203,16 @@ const DEMO_LEARNER_EMAILS = new Set([
 ]);
 
 /** Internal QA / test-access accounts: all courses unlocked, strictly excluded from every count & table. */
-const TEST_ACCESS_EMAILS = new Set([
+const ADMIN_TEST_ACCESS_EMAILS = new Set([
   "saurabh.rajak.9@gmail.com"
 ]);
 
 AdminCore.TZ = "Asia/Kolkata";
 
-AdminCore.isTestAccessEmail = (email) => TEST_ACCESS_EMAILS.has(String(email || "").trim().toLowerCase());
+AdminCore.isTestAccessEmail = (email) => ADMIN_TEST_ACCESS_EMAILS.has(String(email || "").trim().toLowerCase());
 AdminCore.isDemoLearnerEmail = (email) => {
   const e = String(email || "").trim().toLowerCase();
-  return DEMO_LEARNER_EMAILS.has(e) || TEST_ACCESS_EMAILS.has(e);
+  return DEMO_LEARNER_EMAILS.has(e) || ADMIN_TEST_ACCESS_EMAILS.has(e);
 };
 
 AdminCore.isDemoCommerceRecord = (row) => {
