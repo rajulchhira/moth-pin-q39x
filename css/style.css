@@ -10488,3 +10488,155 @@ html.bg-js [data-seo-fallback] > .bg-seo-loader {
 }
 @keyframes bgSeoReveal { to { visibility: visible; } }
 @keyframes bgSeoGone { to { visibility: hidden; } }
+
+/* desk275: a closed course section shows nothing of its lessons (its bottom padding used to let ~14px of text peek). */
+.cd-topics-inner { transition: padding-bottom .38s ease, visibility 0s linear .38s; }
+.cd-sec:not(.open) .cd-topics-inner { padding-bottom: 0; visibility: hidden; }
+.cd-sec.open .cd-topics-inner { visibility: visible; transition: padding-bottom .38s ease, visibility 0s; }
+.cd-topic-ico svg { width: 18px; height: 18px; }
+
+/* desk276: phone hero redesign. Desktop is untouched: everything here lives under max-width 640px. */
+@media (max-width: 640px) {
+  .hero {
+    min-height: min(620px, calc(100svh - 64px));
+    padding: 30px 18px 92px;
+    align-content: center;
+    grid-template-columns: minmax(0, 1fr);
+    background:
+      radial-gradient(120% 70% at 0% 0%, rgba(99, 102, 241, .16), transparent 60%),
+      radial-gradient(90% 60% at 100% 18%, rgba(225, 29, 116, .13), transparent 62%),
+      radial-gradient(80% 50% at 50% 100%, rgba(34, 211, 238, .10), transparent 70%),
+      linear-gradient(180deg, #fbfaff 0%, #ffffff 100%);
+  }
+  .hero-stage::after {
+    background: radial-gradient(70% 46% at 50% 44%, rgba(255,255,255,.92) 0 40%, rgba(255,255,255,.4) 70%, transparent 100%);
+  }
+  .hero .hero-grid {
+    display: block;
+    inset: 0;
+    background-size: 30px 30px;
+    background-image:
+      linear-gradient(rgba(79, 70, 229, .08) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(79, 70, 229, .08) 1px, transparent 1px);
+    mask-image: linear-gradient(180deg, transparent 0%, #000 22%, #000 62%, transparent 100%);
+    -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 22%, #000 62%, transparent 100%);
+    animation: none;
+  }
+  /* The rising market line is the one big visual: it draws itself behind the stats. */
+  .hero .hero-rings {
+    display: block;
+    inset: auto 0 58px;
+    height: 210px;
+    opacity: 1;
+  }
+  .hero .hero-rings .ring { display: none; }
+  .hero .hero-spark { stroke-width: 3.2; filter: drop-shadow(0 6px 10px rgba(124, 58, 237, .28)); }
+  .hero-dust span { width: 4px; height: 4px; opacity: .28; }
+
+  .hero-content { max-width: 440px; min-width: 0; margin: 0 auto; }
+  .hero h1 { min-width: 0; max-width: 100%; }
+  .kicker {
+    gap: 8px;
+    padding: 7px 14px 7px 11px;
+    margin-bottom: 18px;
+    font-size: 12.5px;
+    letter-spacing: .01em;
+    color: #be185d;
+    background: rgba(255, 255, 255, .82);
+    border: 1px solid rgba(225, 29, 116, .2);
+    border-radius: 999px;
+    box-shadow: 0 6px 20px rgba(225, 29, 116, .1);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+  }
+  .kicker-pulse { width: 7px; height: 7px; flex: none; }
+
+  .hero h1 { gap: 2px; font-size: 26px; }
+  .hero-lead {
+    font-size: clamp(22px, 6.9vw, 29px);
+    line-height: 1.15;
+    letter-spacing: -0.035em;
+    color: #0f172a;
+    margin-bottom: 0;
+  }
+  .le-word { animation-name: leTint; }
+  .word-swap {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: calc(clamp(40px, 13vw, 54px) * 1.22);
+    font-size: clamp(40px, 13vw, 54px);
+    line-height: 1.1;
+    letter-spacing: -0.045em;
+    white-space: nowrap;
+    background-image: linear-gradient(100deg, #4f46e5 0%, #7c3aed 40%, #db2777 75%, #f43f5e 100%);
+    filter: drop-shadow(0 8px 18px rgba(124, 58, 237, .22));
+    transition: opacity .28s ease, transform .28s ease;
+  }
+  .word-swap.out { opacity: 0; transform: translateY(-.32em); filter: drop-shadow(0 8px 18px rgba(124, 58, 237, .22)); }
+  .word-swap.in { animation: hueShift 8s ease-in-out infinite, wsRise .5s cubic-bezier(.2, .9, .25, 1); }
+
+  .hero-actions { margin-top: 22px; }
+  .hero-actions .btn-lg {
+    width: min(100%, 300px);
+    min-height: 54px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 26px;
+    font-size: 16px;
+    font-weight: 800;
+    letter-spacing: .01em;
+    border-radius: 16px;
+    background: linear-gradient(100deg, #4f46e5 0%, #6d28d9 55%, #c026d3 100%);
+    box-shadow: 0 14px 30px rgba(79, 70, 229, .34), inset 0 1px 0 rgba(255, 255, 255, .25);
+  }
+
+  .stats {
+    gap: 8px;
+    margin-top: 26px;
+  }
+  .stat {
+    padding: 13px 4px 11px;
+    background: rgba(255, 255, 255, .8);
+    border: 1px solid rgba(99, 102, 241, .14);
+    border-radius: 16px;
+    box-shadow: 0 10px 26px rgba(79, 70, 229, .08);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+  }
+  .stat + .stat { border-left: 1px solid rgba(99, 102, 241, .14); }
+  .stat b {
+    font-size: 21px;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    line-height: 1.15;
+    background: linear-gradient(100deg, #4338ca, #7c3aed 55%, #db2777);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .stat span { margin-top: 3px; font-size: 10.5px; font-weight: 600; color: #5b697e; }
+
+  /* Ticker becomes a floating capsule. */
+  .hero-tape {
+    left: 14px;
+    right: 14px;
+    bottom: 18px;
+    padding: 8px 0;
+    border-radius: 999px;
+    box-shadow: 0 12px 28px rgba(225, 29, 116, .22);
+  }
+  .hero-tape .tape-track { animation-duration: 48s; }
+  .hero-tape .tape-set { justify-content: flex-start; gap: 8px; padding-right: 8px; min-width: 0; }
+  .hero-tape .tape-set span { font-size: 11px; padding: 5px 12px; background: rgba(255, 255, 255, .2); }
+}
+@keyframes wsRise {
+  from { opacity: 0; transform: translateY(.38em); }
+  to { opacity: 1; transform: none; }
+}
+@media (max-width: 640px) and (prefers-reduced-motion: reduce) {
+  .word-swap, .word-swap.in { animation: none; transition: none; }
+  .hero .hero-spark { stroke-dashoffset: 0; }
+}

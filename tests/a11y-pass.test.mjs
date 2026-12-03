@@ -33,7 +33,7 @@ test("design-skill audit CSS: readable grey, tap areas, footer headings in order
   assert.match(css, /\.footer h2,\n\.footer h4 \{/);
   assert.match(app, /<h2>Classroom<\/h2>/);
   const index = fs.readFileSync(path.join(REPO_ROOT, "index.html"), "utf8");
-  assert.match(index, /\/css\/style\.css\?v=desk273/);
+  assert.match(index, /\/css\/style\.css\?v=desk276/);
 });
 
 test("JS-rendered pages show the brand loader instead of their SEO fallback while app.js loads", () => {
@@ -57,4 +57,23 @@ test("no square Android tap highlight; presses darken the control in its own sha
     const html = fs.readFileSync(path.join(REPO_ROOT, page), "utf8");
     assert.match(html, /\/css\/fonts\.css\?v=desk274/, page);
   }
+});
+
+test("course overview: video lessons get the video icon, PDFs the PDF icon, closed sections hide their lessons", () => {
+  const css = fs.readFileSync(path.join(REPO_ROOT, "css/style.css"), "utf8");
+  assert.match(app, /video: '<rect x="3" y="6\.5"/);
+  assert.match(app, /pdf: '<path d="M7 3h7l5 5v13/);
+  assert.match(app, /iconSvg\(mode \? \(rec \? "video" : "wifi"\) : \(live \? "wifi" : "video"\)\)/);
+  assert.match(app, /<span class="cd-topic-ico">\$\{iconSvg\("pdf"\)\}<\/span>/);
+  assert.match(css, /\.cd-sec:not\(\.open\) \.cd-topics-inner \{ padding-bottom: 0; visibility: hidden; \}/);
+});
+
+test("phone hero redesign stays inside the phone breakpoint and long rotating words shrink to fit", () => {
+  const css = fs.readFileSync(path.join(REPO_ROOT, "css/style.css"), "utf8");
+  const i = css.indexOf("/* desk276: phone hero redesign.");
+  assert.ok(i > 0);
+  assert.match(css.slice(i, i + 200), /@media \(max-width: 640px\) \{/);
+  assert.match(css, /\.word-swap\.in \{ animation: hueShift 8s ease-in-out infinite, wsRise \.5s/);
+  assert.match(app, /const fitTyped = \(\) => \{/);
+  assert.match(app, /range\.selectNodeContents\(typedEl\);/);
 });

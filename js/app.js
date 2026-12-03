@@ -3564,6 +3564,8 @@ function iconSvg(name) {
     download: '<path d="M12 4v10"/><path d="m8 10 4 4 4-4"/><path d="M5 18h14"/>',
     flag: '<path d="M5 21V4"/><path d="M5 4h12l-2.2 4L17 12H5"/>',
     play: '<circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5-6-3.5Z" fill="currentColor" stroke="none"/>',
+    video: '<rect x="3" y="6.5" width="13" height="11" rx="2.2"/><path d="m16 10.4 4.2-2.5a.5.5 0 0 1 .8.4v7.4a.5.5 0 0 1-.8.4L16 13.6Z"/><path d="M8.2 9.6v4.8l3.9-2.4-3.9-2.4Z" fill="currentColor" stroke="none"/>',
+    pdf: '<path d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/><path d="M14 3v5h5"/><text x="12.4" y="17.6" text-anchor="middle" font-family="Arial, sans-serif" font-size="5.6" font-weight="800" fill="currentColor" stroke="none">PDF</text>',
     clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4.2l2.4 1.6"/>',
     check: '<path d="m6.5 12.2 3.4 3.4 7.6-7.6"/>',
     gift: '<rect x="3" y="10" width="18" height="11" rx="2"/><path d="M12 7v14"/><path d="M3 10h18"/><path d="M12 7c-2.2-3.4-5.5-1.4-4.2 1.2C9.2 10 12 7 12 7Z"/><path d="M12 7c2.2-3.4 5.5-1.4 4.2 1.2C14.8 10 12 7 12 7Z"/>',
@@ -9528,10 +9530,10 @@ function topicResHTML(it, playable) {
   return `<div class="cd-topic-res">
     ${notes ? `<button type="button" class="cd-res" data-open-notes="${escapeHtml(it.t)}" data-notes="${encodeURIComponent(notes)}" ${playable ? "" : "disabled"}>Notes</button>` : ""}
     ${hasPdfMeta ? (playable && token
-      ? `<button type="button" class="cd-res cd-res-pdf" data-pdf-token="${escapeHtml(token)}">${iconSvg("file")} <span>Download PDF</span></button>`
+      ? `<button type="button" class="cd-res cd-res-pdf" data-pdf-token="${escapeHtml(token)}">${iconSvg("pdf")} <span>Download PDF</span></button>`
       : (playable
         ? `<span class="cd-res cd-res-pending" title="PDF file sync pending">PDF Study Material · Sync pending</span>`
-        : `<button type="button" class="cd-res cd-res-pdf" disabled>${iconSvg("file")} <span>PDF Study Material</span></button>`)) : ""}
+        : `<button type="button" class="cd-res cd-res-pdf" disabled>${iconSvg("pdf")} <span>PDF Study Material</span></button>`)) : ""}
   </div>`;
 }
 
@@ -9545,16 +9547,16 @@ function topicRowHTML(it, playable) {
     const token = href && playable ? registerPdfDownload({ pdf: href, pdfName: it.pdfName, title: it.t }) : "";
     return `<div class="cd-topic-row cd-topic-row--pdf">
       <div class="cd-topic cd-topic--pdf">
-        <span class="cd-topic-ico">${iconSvg("file")}</span>
+        <span class="cd-topic-ico">${iconSvg("pdf")}</span>
         <span class="cd-topic-label">${escapeHtml(it.t)} <span class="cd-pdf-badge">PDF Study Material</span></span>
         ${it.dur ? `<em>${escapeHtml(it.dur)}</em>` : `<em>PDF</em>`}
       </div>
       <div class="cd-topic-res">
         ${token
-          ? `<button type="button" class="cd-res cd-res-pdf" data-pdf-token="${escapeHtml(token)}">${iconSvg("file")} <span>Download PDF</span></button>`
+          ? `<button type="button" class="cd-res cd-res-pdf" data-pdf-token="${escapeHtml(token)}">${iconSvg("pdf")} <span>Download PDF</span></button>`
           : (playable
             ? `<span class="cd-res cd-res-pending" title="PDF file sync pending">Sync pending</span>`
-            : `<button type="button" class="cd-res cd-res-pdf" disabled>${iconSvg("file")} <span>Download PDF</span></button>`)}
+            : `<button type="button" class="cd-res cd-res-pdf" disabled>${iconSvg("pdf")} <span>Download PDF</span></button>`)}
       </div>
     </div>`;
   }
@@ -9574,7 +9576,7 @@ function topicRowHTML(it, playable) {
       : "";
     return `<div class="cd-topic-row">
       <button type="button" class="cd-topic playable${it.lesson === 0 ? " active" : ""}" data-lesson="${it.lesson}">
-        <span class="cd-topic-ico">${iconSvg("play")}</span>
+        <span class="cd-topic-ico">${iconSvg("video")}</span>
         <span class="cd-topic-label">${escapeHtml(it.t)} ${pdfCue}</span>
         ${it.dur ? `<em>${escapeHtml(it.dur)}</em>` : ""}
       </button>
@@ -9596,7 +9598,7 @@ function topicRowHTML(it, playable) {
     : "";
   return `<div class="cd-topic-row">
     <div class="cd-topic">
-      <span class="cd-topic-ico">${iconSvg(rec ? "play" : "wifi")}</span>
+      <span class="cd-topic-ico">${iconSvg(mode ? (rec ? "video" : "wifi") : (live ? "wifi" : "video"))}</span>
       <span class="cd-topic-label">${escapeHtml(it.t)} ${lockedPdfCue}</span>
       ${mode ? `<em>${ended ? "Ended" : live ? "Live" : rec ? "Recorded" : ""}</em>` : ""}
     </div>
@@ -12130,12 +12132,27 @@ async function startPublicBoot() {
       "Stock Market"
     ];
     let wi = 0;
+    // Phone: the word sits on one line, so long ones ("Support & Resistance") shrink to fit.
+    const fitTyped = () => {
+      typedEl.style.fontSize = "";
+      if (!window.matchMedia("(max-width: 640px)").matches) return;
+      const room = typedEl.clientWidth;
+      const range = document.createRange();
+      range.selectNodeContents(typedEl);
+      const need = range.getBoundingClientRect().width;
+      if (room > 0 && need > room) {
+        typedEl.style.fontSize = (parseFloat(getComputedStyle(typedEl).fontSize) * room / need * 0.97).toFixed(1) + "px";
+      }
+    };
+    fitTyped();
+    window.addEventListener("resize", fitTyped, { passive: true });
     const swap = () => {
       typedEl.classList.remove("in");
       typedEl.classList.add("out");
       setTimeout(() => {
         wi = (wi + 1) % words.length;
         typedEl.textContent = words[wi];
+        fitTyped();
         typedEl.classList.remove("out");
         typedEl.classList.add("in");
       }, 420);
