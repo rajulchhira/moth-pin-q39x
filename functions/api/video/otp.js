@@ -1,5 +1,7 @@
 import { pagesHandler } from "../../_shared/adapt.js";
 import { issueOtp, vdoReady } from "../../_shared/vdocipher.js";
+import { readLearnerSession, readStaffSessionToken } from "../../_shared/session.js";
+import { canWatchVideo } from "../../_shared/entitlement.js";
 
 function cors(origin) {
   const allow = [
@@ -37,11 +39,22 @@ async function handler(event) {
   }
   let body = {};
   try { body = JSON.parse(event.body || "{}"); } catch { body = {}; }
+  // Paid lessons: only a signed-in learner who owns the course (or staff previewing it).
+  const staff = readStaffSessionToken(event);
+  const learner = staff ? null : readLearnerSession(event);
+  if (!staff && !learner) {
+    return json(event, { ok: false, code: "signed_out", error: "Please log in to watch this lesson." }, 401);
+  }
+  const email = staff ? staff.email : learner.email;
+  if (!staff) {
+    const access = await canWatchVideo(event.env, email, body.videoId);
+    if (!access.ok) return json(event, { ok: false, code: access.code, error: access.error }, access.status);
+  }
   try {
     const out = await issueOtp({
       videoId: body.videoId,
       name: body.name,
-      email: body.email
+      email // watermark always shows the signed-in account, not a typed value
     });
     return json(event, { ok: true, ...out });
   } catch (err) {

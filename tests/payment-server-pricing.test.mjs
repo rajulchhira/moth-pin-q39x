@@ -1,0 +1,231 @@
+/**
+ * Paid-course path: the server decides price / course / learner, and public endpoints
+ * can no longer write PAID sales from request data.
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+
+import { onRequest as createOrder } from "../functions/api/create-order.js";
+import { onRequest as verifyPayment } from "../functions/api/verify-payment.js";
+import { onRequest as webhook } from "../functions/api/razorpay-webhook.js";
+import { onRequest as welcome } from "../functions/api/welcome.js";
+import { onRequest as commerceApi } from "../functions/api/catalog/commerce.js";
+import { CATALOG_KV_KEY } from "../functions/_shared/catalog.js";
+import { COMMERCE_KV_KEY } from "../functions/_shared/commerce.js";
+
+const KEY_ID = "rzp_test_abc";
+const KEY_SECRET = "secret_xyz";
+const WEBHOOK_SECRET = "whsec_123";
+
+function makeKv(seed = {}) {
+  const store = new Map(Object.entries(seed));
+  return {
+    store,
+    async get(k) { return store.has(k) ? store.get(k) : null; },
+    async put(k, v) { store.set(k, String(v)); },
+    async delete(k) { store.delete(k); },
+    async list({ prefix = "" } = {}) {
+      return { keys: [...store.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true };
+    }
+  };
+}
+
+function makeEnv() {
+  const kv = makeKv({
+    [CATALOG_KV_KEY]: JSON.stringify({
+      version: 1,
+      edits: {
+        slingshot: { price: 449, old: 999, title: "Slingshot", ownerEmail: "creator@example.com" },
+        freebie: { price: 0, title: "Free intro" }
+      },
+      extras: [],
+      hidden: []
+    })
+  });
+  return {
+    SALES: kv,
+    RAZORPAY_KEY_ID: KEY_ID,
+    RAZORPAY_KEY_SECRET: KEY_SECRET,
+    RAZORPAY_WEBHOOK_SECRET: WEBHOOK_SECRET
+  };
+}
+
+function ctx(env, method, path, body, headers = {}) {
+  const init = {
+    method,
+    headers: { "Content-Type": "application/json", Origin: "https://www.bizgarh.com", ...headers }
+  };
+  if (body != null) init.body = typeof body === "string" ? body : JSON.stringify(body);
+  return {
+    env,
+    request: new Request("https://www.bizgarh.com" + path, init),
+    params: {},
+    waitUntil() {}
+  };
+}
+
+function orders(env) {
+  const raw = env.SALES.store.get(COMMERCE_KV_KEY);
+  return raw ? JSON.parse(raw).orders || [] : [];
+}
+
+/** Fake Razorpay API: remembers created orders and serves them back. */
+function stubRazorpay() {
+  const created = new Map();
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u === "https://api.razorpay.com/v1/orders" && init.method === "POST") {
+      const body = JSON.parse(init.body);
+      const id = "order_" + crypto.randomBytes(6).toString("hex");
+      const order = { id, amount: body.amount, currency: body.currency, notes: body.notes || {}, status: "created" };
+      created.set(id, order);
+      return new Response(JSON.stringify(order), { status: 200 });
+    }
+    const m = u.match(/^https:\/\/api\.razorpay\.com\/v1\/orders\/(order_\w+)$/);
+    if (m) {
+      const o = created.get(m[1]);
+      return o ? new Response(JSON.stringify(o), { status: 200 }) : new Response("{}", { status: 404 });
+    }
+    throw new Error("unexpected fetch " + u);
+  };
+  return { created, restore: () => { globalThis.fetch = orig; } };
+}
+
+function sign(orderId, paymentId) {
+  return crypto.createHmac("sha256", KEY_SECRET).update(`${orderId}|${paymentId}`).digest("hex");
+}
+
+test("create-order charges the catalog price, not the browser's amount", async () => {
+  const env = makeEnv();
+  const rz = stubRazorpay();
+  try {
+    const res = await createOrder(ctx(env, "POST", "/api/create-order", {
+      courseId: "slingshot", email: "buyer@example.com", amount: 100 // tampered ₹1
+    }));
+    const out = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(out.amount, 44900);
+    const order = rz.created.get(out.order_id);
+    assert.equal(order.notes.courseId, "slingshot");
+    assert.equal(order.notes.email, "buyer@example.com");
+  } finally { rz.restore(); }
+});
+
+test("create-order still accepts the old body shape (cached app.js sends notes.courseId)", async () => {
+  const env = makeEnv();
+  const rz = stubRazorpay();
+  try {
+    const res = await createOrder(ctx(env, "POST", "/api/create-order", {
+      amount: 99900, notes: { courseId: "slingshot", email: "old@example.com" }
+    }));
+    const out = await res.json();
+    assert.equal(out.amount, 44900);
+  } finally { rz.restore(); }
+});
+
+test("verify-payment records course + amount from the Razorpay order, ignoring the body", async () => {
+  const env = makeEnv();
+  const rz = stubRazorpay();
+  try {
+    const o = await (await createOrder(ctx(env, "POST", "/api/create-order", {
+      courseId: "slingshot", email: "buyer@example.com"
+    }))).json();
+    const res = await verifyPayment(ctx(env, "POST", "/api/verify-payment", {
+      razorpay_order_id: o.order_id,
+      razorpay_payment_id: "pay_AAA111",
+      razorpay_signature: sign(o.order_id, "pay_AAA111"),
+      courseId: "slingshot",
+      email: "buyer@example.com",
+      amount: 1,
+      creatorEmail: "attacker@example.com"
+    }));
+    const out = await res.json();
+    assert.equal(out.ok, true);
+    assert.equal(out.recorded, true);
+    const row = orders(env).find((x) => x.courseId === "slingshot");
+    assert.equal(row.email, "buyer@example.com");
+    assert.equal(Number(row.amount), 449);
+    assert.equal(row.creatorEmail, "creator@example.com");
+    assert.equal(row.status, "PAID");
+  } finally { rz.restore(); }
+});
+
+test("verify-payment rejects a payment made for a different course", async () => {
+  const env = makeEnv();
+  const rz = stubRazorpay();
+  try {
+    const o = await (await createOrder(ctx(env, "POST", "/api/create-order", {
+      courseId: "slingshot", email: "buyer@example.com"
+    }))).json();
+    const res = await verifyPayment(ctx(env, "POST", "/api/verify-payment", {
+      razorpay_order_id: o.order_id,
+      razorpay_payment_id: "pay_BBB222",
+      razorpay_signature: sign(o.order_id, "pay_BBB222"),
+      courseId: "some-other-course",
+      email: "buyer@example.com"
+    }));
+    assert.equal(res.status, 400);
+    assert.equal(orders(env).length, 0);
+  } finally { rz.restore(); }
+});
+
+test("webhook records the sale when the browser never called verify-payment", async () => {
+  const env = makeEnv();
+  const rz = stubRazorpay();
+  try {
+    const o = await (await createOrder(ctx(env, "POST", "/api/create-order", {
+      courseId: "slingshot", email: "upi@example.com"
+    }))).json();
+    const evt = JSON.stringify({
+      event: "order.paid",
+      payload: {
+        payment: { entity: { id: "pay_CCC333", order_id: o.order_id, email: "upi@example.com", notes: {} } },
+        order: { entity: rz.created.get(o.order_id) }
+      }
+    });
+    const sig = crypto.createHmac("sha256", WEBHOOK_SECRET).update(evt).digest("hex");
+    const res = await webhook(ctx(env, "POST", "/api/razorpay-webhook", evt, { "X-Razorpay-Signature": sig }));
+    const out = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(out.recorded, true);
+    const row = orders(env).find((x) => x.email === "upi@example.com");
+    assert.equal(Number(row.amount), 449);
+
+    // Razorpay retries / verify-payment arriving later must not duplicate the order.
+    await webhook(ctx(env, "POST", "/api/razorpay-webhook", evt, { "X-Razorpay-Signature": sig }));
+    assert.equal(orders(env).filter((x) => x.email === "upi@example.com").length, 1);
+  } finally { rz.restore(); }
+});
+
+test("webhook rejects a bad signature", async () => {
+  const env = makeEnv();
+  const res = await webhook(ctx(env, "POST", "/api/razorpay-webhook", "{}", { "X-Razorpay-Signature": "deadbeef" }));
+  assert.equal(res.status, 400);
+});
+
+test("/api/welcome can no longer forge a PAID sale", async () => {
+  const env = makeEnv();
+  const res = await welcome(ctx(env, "POST", "/api/welcome", {
+    email: "freeloader@example.com", courseId: "slingshot", amount: 449, creatorEmail: "attacker@example.com"
+  }));
+  assert.equal(res.status, 403);
+  assert.equal(orders(env).length, 0);
+});
+
+test("public commerce sale beacon can't write a paid sale, but free enrolments still record", async () => {
+  const env = makeEnv();
+  const paid = await (await commerceApi(ctx(env, "POST", "/api/catalog/commerce", {
+    sale: { email: "freeloader@example.com", courseId: "slingshot", amount: 449 }
+  }))).json();
+  assert.equal(paid.appended, false);
+  assert.equal(orders(env).length, 0);
+
+  const free = await (await commerceApi(ctx(env, "POST", "/api/catalog/commerce", {
+    sale: { email: "learner@example.com", courseId: "freebie", amount: 999 }
+  }))).json();
+  assert.equal(free.appended, true);
+  const row = orders(env).find((x) => x.courseId === "freebie");
+  assert.equal(Number(row.amount), 0);
+});

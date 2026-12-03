@@ -1,6 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import "./cloudflare-sockets-loader.mjs";
+import { learnerCookie, staffCookie } from "../functions/_shared/session.js";
+
+// Staff / learner identity now comes from server-signed session cookies.
+process.env.SESSION_SECRET = process.env.SESSION_SECRET || "test-session-secret";
+function staffCookieHeader() {
+  return staffCookie("saurabh@bizgarh.com", "superadmin", true).split(";")[0];
+}
+function learnerCookieHeader(email) {
+  return learnerCookie(email).split(";")[0];
+}
 
 const {
   buildMimeMessage,
@@ -340,8 +350,7 @@ test("POST /api/support saves ticket & records emailDelivery failed when mail fa
       method: "GET",
       headers: {
         Origin: "https://www.bizgarh.com",
-        "X-Staff-Role": "super_admin",
-        "X-Staff-Email": "saurabh@bizgarh.com"
+        Cookie: staffCookieHeader()
       }
     }),
     env: { SALES: kv }
@@ -359,7 +368,7 @@ test("POST /api/support saves ticket & records emailDelivery failed when mail fa
   const learnerGetRes = await supportOnRequest({
     request: new Request("https://www.bizgarh.com/api/support?email=kiran@example.com", {
       method: "GET",
-      headers: { Origin: "https://www.bizgarh.com" }
+      headers: { Origin: "https://www.bizgarh.com", Cookie: learnerCookieHeader("kiran@example.com") }
     }),
     env: { SALES: kv }
   });
@@ -376,8 +385,7 @@ test("POST /api/support saves ticket & records emailDelivery failed when mail fa
       headers: {
         Origin: "https://www.bizgarh.com",
         "Content-Type": "application/json",
-        "X-Staff-Role": "super_admin",
-        "X-Staff-Email": "saurabh@bizgarh.com"
+        Cookie: staffCookieHeader()
       },
       body: JSON.stringify({ id: savedTk.id, action: "retry_email" })
     }),

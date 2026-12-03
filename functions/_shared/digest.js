@@ -321,12 +321,17 @@ export async function flushCompletedDigests(env) {
   const kv = salesKv(env);
   if (!kv || typeof kv.list !== "function") return { sent: 0 };
   const today = istDay();
+  // Once a day is enough: every earlier day is closed after one clean pass. This keeps
+  // KV list operations at ~1/day no matter how many visitors trigger it.
+  const FLUSH_MARK = "digestflush:last";
+  if ((await kv.get(FLUSH_MARK).catch(() => null)) === today) return { sent: 0, skipped: "already_flushed_today" };
   const listed = await kv.list({ prefix: "digest:" });
   const keys = (listed.keys || []).map((k) => k.name).filter((name) => {
     const date = String(name).split(":")[1] || "";
     return date && date < today;
   });
   let sent = 0;
+  let failed = 0;
   for (const key of keys) {
     const row = JSON.parse((await kv.get(key)) || "null");
     if (!row || row.sent || !row.sales) continue;
@@ -337,8 +342,9 @@ export async function flushCompletedDigests(env) {
       await kv.put(key, JSON.stringify(row));
       sent += 1;
     } catch {
-      /* retry on the next request after midnight IST */
+      failed += 1; /* retry on the next request */
     }
   }
+  if (!failed) await kv.put(FLUSH_MARK, today, { expirationTtl: 3 * 24 * 3600 }).catch(() => {});
   return { sent };
 }

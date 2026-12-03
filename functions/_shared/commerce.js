@@ -698,7 +698,7 @@ export async function mergeWriteCommerceDoc(env, body, actorEmail) {
   return writeCommerceDoc(env, merged, actorEmail);
 }
 
-function resolveCourseOwnerEmail(catalogDoc, courseId, explicitEmail) {
+export function resolveCourseOwnerEmail(catalogDoc, courseId, explicitEmail) {
   const direct = canonicalCreatorEmail(explicitEmail);
   if (validEmail(direct)) return direct;
   const cid = String(courseId || "").trim();

@@ -9,6 +9,7 @@
 
 import crypto from "node:crypto";
 import { injectEnv } from "../_shared/adapt.js";
+import { readLearnerSession } from "../_shared/session.js";
 import { mailConfigStatus, resolveSupportToEmail } from "../_shared/mail.js";
 import {
   dispatchSupportEmail,
@@ -104,10 +105,13 @@ async function handleGet(context) {
   const request = context.request;
   const staff = resolveSupportStaff(request);
   const url = new URL(request.url);
-  const queryEmail = normEmail(url.searchParams.get("email") || "");
+  // Learners only ever see their own tickets: the email comes from their session cookie,
+  // not the query string (which let anyone read another person's name / phone / message).
+  const learner = staff ? null : readLearnerSession(request);
+  const queryEmail = learner ? learner.email : "";
 
   if (!staff && !(queryEmail && validEmail(queryEmail) && isTrustedRequest(request))) {
-    return supportJson(request, { ok: false, error: "Sign in as staff to read support tickets", code: "unauthorized" }, 401);
+    return supportJson(request, { ok: false, error: "Please log in to see your support tickets", code: "unauthorized" }, 401);
   }
 
   const { ok, missing, doc, error } = await readSupportDoc(context.env);

@@ -11,6 +11,7 @@ import {
   otpJson,
   verifyOtpChallenge
 } from "../../_shared/otp.js";
+import { withLearnerCookie } from "../../_shared/session.js";
 
 export async function onRequest(context) {
   injectEnv(context.env);
@@ -45,5 +46,11 @@ export async function onRequest(context) {
   });
 
   const { status, ...payload } = result;
-  return otpJson(request, payload, status);
+  const res = otpJson(request, payload, status);
+  // A correct inbox code proves the email: sign the learner in (not for password resets,
+  // which sign in once the new password is saved).
+  if (payload.ok && payload.verified && payload.purpose !== "reset") {
+    return withLearnerCookie(res, payload.email);
+  }
+  return res;
 }

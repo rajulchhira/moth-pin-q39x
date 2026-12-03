@@ -7,6 +7,7 @@
 import { injectEnv } from "../../_shared/adapt.js";
 import { resetAuthUserPassword } from "../../_shared/auth-users.js";
 import { isTrustedRequest, otpCors, otpJson } from "../../_shared/otp.js";
+import { withLearnerCookie } from "../../_shared/session.js";
 
 export async function onRequest(context) {
   injectEnv(context.env);
@@ -40,5 +41,6 @@ export async function onRequest(context) {
   });
 
   const { status, ...payload } = result;
-  return otpJson(request, payload, status);
+  const res = otpJson(request, payload, status);
+  return payload.ok ? withLearnerCookie(res, payload.user?.email || body?.email) : res;
 }

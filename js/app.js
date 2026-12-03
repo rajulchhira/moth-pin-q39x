@@ -1,3 +1,29 @@
+/* Older-browser polyfills (iOS 15 / Safari < 16, Chrome < 103 and in-app WebViews).
+   Without AbortSignal.timeout the boot fetches ran with no timeout at all, so one hung
+   request could leave the page on its loader forever. Must stay first in app.js. */
+(function () {
+  try {
+    if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout !== "function") {
+      AbortSignal.timeout = function (ms) {
+        var c = new AbortController();
+        setTimeout(function () {
+          try { c.abort(new DOMException("The operation timed out.", "TimeoutError")); } catch (e) { c.abort(); }
+        }, ms);
+        return c.signal;
+      };
+    }
+    if (!Array.prototype.toSorted) {
+      Object.defineProperty(Array.prototype, "toSorted", {
+        value: function (cmp) { return Array.prototype.slice.call(this).sort(cmp); },
+        writable: true, configurable: true
+      });
+    }
+    if (typeof window.structuredClone !== "function") {
+      window.structuredClone = function (v) { return v === undefined ? v : JSON.parse(JSON.stringify(v)); };
+    }
+  } catch (e) { /* never block boot */ }
+})();
+
 const BRAND = "Bizgarh";
 
 let brandMarkSeq = 0;
@@ -1275,7 +1301,12 @@ async function fetchVdoOtp(videoId) {
   });
   const data = await res.json().catch(() => ({}));
   if (!data.ok || !data.otp || !data.playbackInfo) {
-    throw new Error(data.error || "Could not unlock this DRM lesson. Add VDOCIPHER_API_SECRET on the server.");
+    const err = new Error(data.error || "Could not unlock this DRM lesson. Add VDOCIPHER_API_SECRET on the server.");
+    err.code = String(data.code || "");
+    if (res.status === 401 && err.code === "signed_out" && typeof forceRelogin === "function") {
+      setTimeout(() => forceRelogin({ reload: true }), 2500);
+    }
+    throw err;
   }
   return data;
 }
@@ -1547,15 +1578,16 @@ const COURSES = [
   {
     id: "slingshot",
     title: "Slingshot: The 5-Minute Trading Edge",
-    instructor: "Aarav Mehta",
+    // Fallback shown only when the live catalog can't load — keep in step with Control.
+    instructor: "Rehan Khan",
     learners: "1,240",
     rating: "4.9",
-    price: 999,
-    old: 2499,
+    price: 449,
+    old: 999,
     cat: "trending",
     cover: "slingshot",
     hours: "5.0",
-    lessons: 12,
+    lessons: 6,
     // Hindi is the original track; English is the translation (Original chip).
     languages: ["Hindi", "English"],
     description: "A focused 5-minute trading edge for Indian desks — written process, invalidation, and size. Education, not tips."
@@ -2707,6 +2739,34 @@ async function hydrateCommerceFromRemote() {
 }
 
 /**
+ * The server no longer recognises this browser's login (no signed session cookie — e.g. it
+ * logged in before secure sessions existed, or the 30-day session expired). Sign out locally
+ * and ask for one fresh login. reload:true when the page is already drawn.
+ */
+function forceRelogin(opts = {}) {
+  if (typeof isAdminPage === "function" && isAdminPage()) return;
+  if (/oauth_ticket=/.test(String(location.search || ""))) return;
+  globalThis.__bgMemUser = null;
+  globalThis.__bgMemUserFallback = false;
+  globalThis.__bgMemEnrolled = null;
+  globalThis.__bgMemEnrolledFallback = false;
+  try { safeStorageRemove(USER_KEY); safeStorageRemove(ENROLL_KEY); } catch { /* ignore */ }
+  try { safeSessionRemove(USER_KEY); safeSessionRemove(ENROLL_KEY); } catch { /* ignore */ }
+  try { sessionStorage.setItem("bgRelogin", "1"); } catch { /* ignore */ }
+  if (opts.reload) location.reload();
+}
+window.forceRelogin = forceRelogin;
+
+/** After boot: open the login box once if forceRelogin() signed this browser out. */
+function promptReloginIfNeeded() {
+  let flagged = false;
+  try { flagged = sessionStorage.getItem("bgRelogin") === "1"; sessionStorage.removeItem("bgRelogin"); } catch { /* ignore */ }
+  if (!flagged || (typeof getUser === "function" && getUser())) return;
+  try { toast("Please log in again to continue"); } catch { /* ignore */ }
+  try { if (document.getElementById("loginModal")) openModal("loginModal"); } catch { /* ignore */ }
+}
+
+/**
  * Public learner: pull this account's enrolls / PAID course ids from shared KV
  * so My Courses works on a second phone (not device-local storage only).
  */
@@ -2724,6 +2784,10 @@ async function hydrateMyEnrollsFromRemote() {
       signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined
     });
     const data = await res.json().catch(() => null);
+    if (res.status === 401 && data?.code === "signed_out") {
+      forceRelogin();
+      return { ok: false, error: "signed_out" };
+    }
     if (!res.ok || !data || !data.ok) {
       return { ok: false, error: data?.error || String(res.status) };
     }
@@ -3854,8 +3918,36 @@ function runPendingAuthNext() {
   return true;
 }
 
+/* A Buy click waits for login at most 30 minutes; after that a later login in the same tab
+   must not jump into checkout on its own. Old plain-id values (no timestamp) still work. */
+const PENDING_BUY_KEY = "tradeshalaPendingBuy";
+const PENDING_BUY_TTL_MS = 30 * 60 * 1000;
+
+function setPendingBuy(id) {
+  try { sessionStorage.setItem(PENDING_BUY_KEY, JSON.stringify({ id: String(id), at: Date.now() })); } catch { /* ignore */ }
+}
+
+function pendingBuyId() {
+  const raw = safeSessionGet(PENDING_BUY_KEY);
+  if (!raw) return "";
+  let id = raw;
+  let at = Date.now();
+  if (raw.charAt(0) === "{") {
+    try {
+      const p = JSON.parse(raw);
+      id = String(p && p.id || "");
+      at = Number(p && p.at) || 0;
+    } catch { id = ""; }
+  }
+  if (!id || Date.now() - at > PENDING_BUY_TTL_MS) {
+    safeSessionRemove(PENDING_BUY_KEY);
+    return "";
+  }
+  return id;
+}
+
 function afterAuthArrive() {
-  const pending = safeSessionGet("tradeshalaPendingBuy");
+  const pending = pendingBuyId();
   if (pending) {
     pendingAuthNext = null;
     location.href = "/course?id=" + encodeURIComponent(pending);
@@ -4587,10 +4679,12 @@ function creatorShareFor(course) {
 }
 
 function pingCreatorDigest() {
+  // Only signed-in visitors nudge the day-close flush (server also runs it once a day max).
+  if (typeof getUser !== "function" || !getUser()) return;
   const key = "tradeshalaDigestPing";
   const last = safeStorageGet(key) || "";
   const now = Date.now();
-  if (last && now - Number(last) < 30 * 60 * 1000) return;
+  if (last && now - Number(last) < 6 * 60 * 60 * 1000) return;
   fetch(mailEndpoint("/api/digest"), { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
     .then(() => safeStorageSet(key, String(now)))
     .catch(() => {});
@@ -8158,7 +8252,11 @@ async function startCourseCheckout(id) {
     const orderRes = await fetch(payApi("/api/create-order"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      // Server prices the order from the live catalog (amount here is only a hint).
       body: JSON.stringify({
+        courseId: id,
+        email: String(u?.email || "").toLowerCase(),
+        name: u?.name || "",
         amount: amountPaise,
         currency: "INR",
         receipt: (`course_${id}`).slice(0, 40),
@@ -8216,7 +8314,7 @@ async function startCourseCheckout(id) {
             paidSale: {
               orderId: response.razorpay_order_id,
               paymentId: response.razorpay_payment_id,
-              amount: Number(course.price || 0),
+              amount: Number(order.amount) > 0 ? Number(order.amount) / 100 : Number(course.price || 0),
               creatorEmail,
               referralCode: u?.referredBy || "",
               recorded: !!verify.recorded
@@ -8249,16 +8347,16 @@ async function startCourseCheckout(id) {
 
 function consumePendingBuy() {
   if (!getUser()) return;
-  const id = sessionStorage.getItem("tradeshalaPendingBuy");
+  const id = pendingBuyId();
   if (!id) return;
-  sessionStorage.removeItem("tradeshalaPendingBuy");
+  safeSessionRemove(PENDING_BUY_KEY);
   startCourseCheckout(id);
 }
 
 function enroll(id) {
-  sessionStorage.setItem("tradeshalaPendingBuy", id);
+  setPendingBuy(id);
   requireAuth(() => {
-    sessionStorage.removeItem("tradeshalaPendingBuy");
+    safeSessionRemove(PENDING_BUY_KEY);
     startCourseCheckout(id);
   });
 }
@@ -11742,20 +11840,28 @@ async function startPublicBoot() {
       } catch { /* ignore */ }
     }
   }
-  if (typeof seedLms === "function") seedLms();
-  ensurePublicDemoUsers();
+  // Storage can throw (cookies/site data blocked, private mode quotas) — never stop boot for it.
+  try { if (typeof seedLms === "function") seedLms(); } catch { /* ignore */ }
+  try { ensurePublicDemoUsers(); } catch { /* ignore */ }
   // Shared KV catalog: public + control both hydrate before painting courses.
-  try { await hydrateCatalogFromRemote(); } catch { /* seed fallback */ }
-  try { await hydrateInstructorsFromRemote(); } catch { /* seed fallback */ }
-  try { await hydrateStaffFromRemote(); } catch { /* seed fallback */ }
-  try { await hydrateWebinarsFromRemote(); } catch { /* local prune fallback */ }
+  // The four reads are independent, so fetch them together (was ~3s back-to-back on mobile).
+  // Control / Creator keep the old order: staff hydrate (ensureRehanCreator) and catalog
+  // hydrate both write course owners there.
+  const settle = (fn) => Promise.resolve().then(fn).catch(() => { /* seed / local fallback */ });
+  const catalogReads = [hydrateCatalogFromRemote, hydrateInstructorsFromRemote, hydrateStaffFromRemote, hydrateWebinarsFromRemote];
+  if (adminPage) {
+    for (const fn of catalogReads) await settle(fn);
+  } else {
+    await Promise.all(catalogReads.map(settle));
+  }
   try { bindControlSyncFlush(); } catch { /* ignore */ }
   // Grant-all enrolls (bizgarh@gmail.com → every public + Control catalog course).
   try { if (typeof ensureCourseAccessGrants === "function") ensureCourseAccessGrants(); } catch { /* ignore */ }
-  // Cross-device My Courses: hydrate this login's enrolls from commerce KV.
-  try { await hydrateMyEnrollsFromRemote(); } catch { /* local enrolls fallback */ }
-  // Public learner counts from PAID sales / enrolls (course cards + buy box).
-  try { await hydrateLearnerCountsFromRemote(); } catch { /* seed learners fallback */ }
+  // Cross-device My Courses (this login's enrolls) + public learner counts — also independent.
+  await Promise.all([
+    settle(hydrateMyEnrollsFromRemote),
+    settle(hydrateLearnerCountsFromRemote)
+  ]);
   try {
     window.addEventListener("bizgarh:learner-counts", () => {
       try {
@@ -11798,6 +11904,7 @@ async function startPublicBoot() {
   syncNotesFromAccount();
   paintNoteBell(false);
   applySignupGate();
+  try { promptReloginIfNeeded(); } catch { /* ignore */ }
   const bootQ = new URLSearchParams(location.search);
   if (bootQ.get("oauth_ticket") || bootQ.get("oauth_error")) await consumeOAuth();
   else restoreOAuthSession();
@@ -12779,3 +12886,5 @@ else setTimeout(startPublicBoot, 0);
 /* cache-bust desk262: cross-device server-side PBKDF2 password auth in SALES KV, safe one-time local password migration, and remove duplicate overlapping toast in auth modals */
 /* cache-bust desk263: direct Create account without forced Email OTP, standard login error copy, and eager keepalive legacy local password migration */
 /* cache-bust desk265: end-of-lesson PDF Study Material popup (stops silent auto-advance), genuine cross-platform PDF downloads, and curriculum/player PDF badges */
+
+/* cache-bust desk266: server-side course pricing, Razorpay webhook backup, verified-only paid sales, pending-buy expiry */

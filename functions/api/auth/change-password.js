@@ -6,8 +6,9 @@
  */
 
 import { injectEnv } from "../../_shared/adapt.js";
-import { changeAuthUserPassword } from "../../_shared/auth-users.js";
+import { changeAuthUserPassword, readAuthUser } from "../../_shared/auth-users.js";
 import { isTrustedRequest, otpCors, otpJson } from "../../_shared/otp.js";
+import { requireProofForEmail } from "../../_shared/auth-guard.js";
 
 export async function onRequest(context) {
   injectEnv(context.env);
@@ -29,6 +30,16 @@ export async function onRequest(context) {
     body = await request.json();
   } catch {
     return otpJson(request, { ok: false, code: "bad_body", error: "Invalid request payload." }, 400);
+  }
+
+  // With no server password yet, the shared helper sets one without a current password —
+  // only allow that for emails with nothing to steal, or a signed-in owner of the email.
+  const existing = await readAuthUser(context.env, body?.email).catch(() => null);
+  if (!(existing && existing.record && existing.record.passwordHash)) {
+    const refusal = await requireProofForEmail(context.env, request, body?.email);
+    if (refusal) {
+      return otpJson(request, { ok: false, code: refusal.code, error: refusal.error }, refusal.status);
+    }
   }
 
   const result = await changeAuthUserPassword({

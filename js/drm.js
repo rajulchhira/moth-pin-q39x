@@ -1,4 +1,28 @@
-const SOCIAL_IN_APP_RE = /Instagram|FBAN|FBAV|FB_IAB|Line\/|Twitter|LinkedInApp|Snapchat|Pinterest|MicroMessenger|BytedanceWebview|musical_ly|TikTok/i;
+// `\bLine\/` (not bare `Line\/`): the regex is case-insensitive, so a bare token also matched
+// unrelated UA fragments such as "Timeline/" or "Pipeline/" and hard-blocked real browsers.
+const SOCIAL_IN_APP_RE = /Instagram|FBAN|FBAV|FB_IAB|\bLine\/|Twitter|LinkedInApp|Snapchat|Pinterest|MicroMessenger|BytedanceWebview|musical_ly|TikTok/i;
+
+/** How long the top-level EME probe may take before we stop waiting and let VdoCipher decide. */
+const DRM_PROBE_TIMEOUT_MS = 8000;
+
+/**
+ * Resolve `promise`, or `onTimeout()` after `ms`. Never rejects because of the timer itself.
+ * Used so a hung EME / script / network call can never leave the player on an endless spinner.
+ */
+function settleWithin(promise, ms, onTimeout) {
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const t = setTimeout(() => {
+      if (done) return;
+      done = true;
+      try { resolve(onTimeout()); } catch (err) { reject(err); }
+    }, ms);
+    Promise.resolve(promise).then(
+      (v) => { if (!done) { done = true; clearTimeout(t); resolve(v); } },
+      (e) => { if (!done) { done = true; clearTimeout(t); reject(e); } }
+    );
+  });
+}
 
 function isIOSDevice(ua, maxTouchPoints) {
   const s = String(ua || "");
@@ -58,10 +82,12 @@ function systemBrowserUrl(loc, ua, maxTouchPoints) {
   return { kind: "open", url: href };
 }
 
-function drmFallbackCopy({ ua, maxTouchPoints, inApp } = {}) {
+function drmFallbackCopy({ ua, maxTouchPoints, inApp, brave } = {}) {
   const ios = isIOSDevice(ua, maxTouchPoints);
   const android = !ios && isAndroidDevice(ua);
   const isInApp = Boolean(inApp);
+  const isBrave = Boolean(brave);
+  const isFirefox = /Firefox\//i.test(String(ua || "")) && !/Seamonkey/i.test(String(ua || ""));
   if (ios) {
     return {
       platform: "ios",
@@ -88,15 +114,25 @@ function drmFallbackCopy({ ua, maxTouchPoints, inApp } = {}) {
       buttonLabel: "Open in Chrome",
       hint: isInApp
         ? "Or tap ⋮ menu → Open in Chrome"
-        : "Try Chrome or check Site settings → Protected content",
+        : (isBrave
+          ? "In Brave, allow Google Widevine when asked (or turn off Shields for this site), then reload — or open in Chrome"
+          : (isFirefox
+            ? "In Firefox, allow DRM-controlled content when asked, then reload — or open in Chrome"
+            : "Try Chrome or check Site settings → Protected content")),
       toastText: "Open in Chrome to play this lesson"
     };
+  }
+  let desktopMessage = "Protected lessons need Chrome, Safari, Edge, or Firefox with DRM playback enabled. Switch to one of those browsers to watch.";
+  if (isBrave) {
+    desktopMessage = "Brave blocks protected video until Google Widevine is enabled. Open brave://settings/extensions, turn on “Google Widevine”, restart Brave and reload this page — or use Chrome, Safari, Edge, or Firefox.";
+  } else if (isFirefox) {
+    desktopMessage = "Firefox needs DRM playback switched on: Settings → General → “Play DRM-controlled content”. If Firefox just installed its DRM component, wait a minute and reload this page.";
   }
   return {
     platform: "desktop",
     targetBrowser: "Chrome",
     title: "Protected playback unavailable in this browser",
-    message: "Protected lessons need Chrome, Safari, Edge, or Firefox with DRM playback enabled. Switch to one of those browsers to watch.",
+    message: desktopMessage,
     buttonLabel: "",
     hint: "",
     toastText: "Use Chrome, Safari, Edge, or Firefox for protected lessons"
@@ -192,7 +228,33 @@ async function probeWidevine(nav) {
   return { ok: false, system: "none", level: "Widevine unavailable", hardware: false };
 }
 
-async function probeDrmSupport(env) {
+/**
+ * DRM capability check with a hard time limit. requestMediaKeySystemAccess can stay pending
+ * indefinitely (Android Chrome "play protected content?" prompt left unanswered, Firefox while
+ * its Widevine CDM is still downloading, some OEM WebViews). Previously that left the lesson on
+ * an endless spinner. On timeout we report an *unverified* pass so the VdoCipher iframe — which
+ * runs its own capability checks and shows its own error — gets a chance to play.
+ */
+function probeDrmSupport(env) {
+  const timeoutMs = Number(env?.timeoutMs) > 0 ? Number(env.timeoutMs) : DRM_PROBE_TIMEOUT_MS;
+  return settleWithin(probeDrmSupportNow(env), timeoutMs, () => ({
+    ok: true,
+    system: "unknown",
+    level: "unverified (DRM check timed out)",
+    hardware: false,
+    inApp: false,
+    unverified: true
+  })).catch(() => ({
+    ok: false,
+    system: "none",
+    level: "DRM check failed",
+    hardware: false,
+    inApp: false,
+    reason: "DRM_UNAVAILABLE"
+  }));
+}
+
+async function probeDrmSupportNow(env) {
   const nav = env?.navigator || (typeof navigator !== "undefined" ? navigator : null);
   const win = env?.window || (typeof window !== "undefined" ? window : null);
   const ua = String(nav?.userAgent || "");
@@ -225,6 +287,18 @@ async function probeDrmSupport(env) {
         ok: true,
         system: "fairplay",
         level: "FairPlay (iOS WebKit)",
+        hardware: true,
+        inApp: false
+      };
+    }
+    // macOS Safari (and Safari-engine browsers such as Orion / DuckDuckGo that send a Safari UA)
+    // never have Widevine, so falling through to the Widevine probe could only hard-block them.
+    // VdoCipher's iframe negotiates FairPlay itself and shows its own error if it truly can't.
+    if (!inApp) {
+      return {
+        ok: true,
+        system: "fairplay",
+        level: "FairPlay (Safari WebKit, unverified)",
         hardware: true,
         inApp: false
       };
@@ -923,10 +997,43 @@ function createVdoPlaybackBridge({ getPlayer, getVideo, isVdoMode, onStateChange
 
 const OVERLAY_HIDE_DELAY_MS = 3000;
 
-function buildVdoEmbedUrl(otp, playbackInfo) {
+/**
+ * VdoCipher iframe URL. Default hides VdoCipher's own UI (`controls=off`) because our overlay drives
+ * the player through the VdoPlayer JS API. When that API is unavailable (api.js blocked by Brave
+ * Shields / uBlock / a firewall, or getInstance() fails) pass `{ nativeControls: true }` so the
+ * learner gets VdoCipher's built-in controls instead of a frozen poster with dead buttons.
+ */
+function buildVdoEmbedUrl(otp, playbackInfo, opts) {
+  const nativeControls = Boolean(opts && opts.nativeControls);
   return "https://player.vdocipher.com/v2/?otp=" + encodeURIComponent(String(otp || ""))
     + "&playbackInfo=" + encodeURIComponent(String(playbackInfo || ""))
-    + "&controls=off&primaryColor=4F46E5";
+    + (nativeControls ? "" : "&controls=off")
+    + "&primaryColor=4F46E5";
+}
+
+/** Learner-facing text for a failed OTP / player start (raw server text stays in ?drmdebug=1). */
+function friendlyVdoErrorMessage(err) {
+  const code = String(err?.code || "");
+  const raw = String(err?.message || "");
+  if (code === "signed_out") {
+    return "Your login has expired. Please log in again to watch this lesson.";
+  }
+  if (code === "not_enrolled") {
+    return "This lesson is part of a course you have not bought on this account. Log in with the email you used to buy it.";
+  }
+  if (code === "OTP_TIMEOUT") {
+    return "This lesson is taking too long to start. Check your internet connection, then tap the lesson again.";
+  }
+  if (err?.name === "TypeError" || /Failed to fetch|NetworkError|Load failed|network|ERR_/i.test(raw)) {
+    return "Couldn't reach the lesson server. Check your internet connection, then tap the lesson again.";
+  }
+  if (/not configured|VDOCIPHER_API_SECRET/i.test(raw)) {
+    return "Protected video playback is temporarily unavailable. Please try again in a few minutes or contact support.";
+  }
+  if (/Invalid video id|not found|does not exist/i.test(raw)) {
+    return "This lesson's video could not be found. Please contact support.";
+  }
+  return "This protected lesson could not start. Refresh the page and try again — if it keeps happening, contact support.";
 }
 
 function createOverlayVisibilityController({
@@ -1098,8 +1205,14 @@ function ytIcon(name) {
 function renderLearnPage() {
   const root = document.getElementById("learnRoot");
   if (!root) return;
-  if (window.top !== window.self) {
-    document.documentElement.replaceChildren();
+  let framed = false;
+  try { framed = window.top !== window.self; } catch { framed = true; }
+  if (framed) {
+    // Anti-framing stays (nothing playable or clickable is left in the framed copy), but instead of a
+    // silent blank page (and `replaceChildren`, which throws on Safari < 14 / Chrome < 86) the learner
+    // gets one way out: open the classroom as a normal top-level page.
+    const href = String(location.href || "/");
+    document.body.innerHTML = `<div class="cr-lock" style="margin:40px auto;max-width:28rem"><h3>Open Bizgarh directly</h3><p>Lessons can't play inside another site or app frame.</p><a class="btn btn-orange" href="${escapeHtml(href)}" target="_top" rel="noopener" style="margin-top:14px">Open classroom</a></div>`;
     return;
   }
   const onCoursePage = Boolean(document.getElementById("courseDetail"));
@@ -1300,11 +1413,20 @@ function renderLearnPage() {
   let overlayCtl = null;
   let vdoIframeUnlocked = false;
   let vdoHasRenderedFrame = false;
+  // True when the VdoPlayer API is unavailable and the iframe shows VdoCipher's own controls.
+  let vdoNativeControls = false;
+  // VdoCipher OTPs are issued with ttl 600s and playback must START inside that window; a learner who
+  // opens the page and presses play 10+ minutes later would otherwise hit an expired-OTP error.
+  let otpIssuedAt = 0;
+  let otpRefreshTimer = 0;
+  // Set once the learner taps the player (iframe focus or our overlay); after that we never auto-reload.
+  let vdoTouched = false;
   window.__drmTeardown = () => {
     painting = false;
     vdoLoadSeq++;
     activeVdoPlayer = null;
     clearInterval(wmTimer);
+    clearTimeout(otpRefreshTimer);
     clearTimeout(waitTimer);
     clearInterval(vdoWatch);
     try { overlayCtl?.destroy(); } catch { /* ignore */ }
@@ -1778,8 +1900,18 @@ ${statusLine}`;
   }
   drmSupport();
 
+  function setVdoNativeControls(on) {
+    vdoNativeControls = Boolean(on);
+    if (vdoOverlay) vdoOverlay.hidden = vdoNativeControls;
+    if (vdoNativeControls) setVdoPreplay(false);
+  }
   function clearVdo() {
     activeVdoPlayer = null;
+    clearTimeout(otpRefreshTimer);
+    otpRefreshTimer = 0;
+    otpIssuedAt = 0;
+    vdoTouched = false;
+    setVdoNativeControls(false);
     stopVdoWatch();
     playbackBridge.reset();
     resetVdoPoster();
@@ -1808,7 +1940,8 @@ ${statusLine}`;
     const copy = drmFallbackCopy({
       ua: navigator.userAgent || "",
       maxTouchPoints: navigator.maxTouchPoints || 0,
-      inApp
+      inApp,
+      brave: Boolean(navigator.brave)
     });
     if (!drmError) return copy;
     drmError.hidden = false;
@@ -1836,7 +1969,7 @@ ${statusLine}`;
     endCard.classList.remove("is-upsell");
     if (endCard.parentElement !== stage) stage.appendChild(endCard);
     if (vdoFrame) vdoFrame.style.pointerEvents = "";
-    if (vdoOverlay) vdoOverlay.hidden = false;
+    if (vdoOverlay) vdoOverlay.hidden = vdoNativeControls;
     const host = document.getElementById("vdoPortal");
     if (host && stage.classList.contains("is-vdo")) host.style.visibility = "";
   }
@@ -1966,7 +2099,7 @@ ${statusLine}`;
     activeStudyMaterials = [];
     if (restorePortal) {
       if (vdoFrame) vdoFrame.style.pointerEvents = "";
-      if (vdoOverlay) vdoOverlay.hidden = false;
+      if (vdoOverlay) vdoOverlay.hidden = vdoNativeControls;
       const host = document.getElementById("vdoPortal");
       if (host && stage.classList.contains("is-vdo")) {
         host.style.visibility = "";
@@ -2125,21 +2258,51 @@ ${statusLine}`;
     mountVdoPortal(badgeLabel, frame);
     reportDrmMode({ mode: "vdocipher", vdoId: videoId, mounted: true });
     if (drmChip) drmChip.textContent = badgeLabel;
-    const data = await fetchVdoOtp(videoId);
+    const data = await fetchLessonOtp(videoId);
     if (isStale()) return;
-    await ensureVdoPlayerApi().catch(() => {});
+    otpIssuedAt = Date.now();
+    // api.js can be blocked (Brave Shields, uBlock, Firefox strict lists, corporate proxies) or hang;
+    // never wait more than 10 s for it, and fall back to VdoCipher's own controls without it.
+    const apiReady = await settleWithin(ensureVdoPlayerApi(), 10000, () => false).then(
+      () => Boolean(window.VdoPlayer && typeof window.VdoPlayer.getInstance === "function"),
+      () => false
+    );
     if (isStale()) return;
-    const src = buildVdoEmbedUrl(data.otp, data.playbackInfo);
-    await new Promise((resolve, reject) => {
-      const t = setTimeout(() => reject(new Error("DRM player timed out")), 20000);
-      const onLoad = () => {
-        clearTimeout(t);
-        resolve();
-      };
-      frame.addEventListener("load", onLoad, { once: true });
+    setVdoNativeControls(!apiReady);
+    const src = buildVdoEmbedUrl(data.otp, data.playbackInfo, { nativeControls: !apiReady });
+    let attached = false;
+    const attachApi = () => {
+      if (attached || isStale()) return;
+      attached = true;
+      sizeVdoShell();
+      let player = null;
+      if (apiReady) {
+        try { player = window.VdoPlayer.getInstance(frame); } catch { player = null; }
+      }
+      if (player && player.video) {
+        activeVdoPlayer = player;
+        playbackBridge.attachVdoPlayer(player);
+        hookVdoEnded(player);
+        armOtpRefresh();
+        if (autoplay) playbackBridge.play();
+        return;
+      }
+      if (apiReady) {
+        // API script loaded but could not bind to this iframe: our overlay buttons would be dead, so
+        // reload the same OTP with VdoCipher's native controls rather than leaving a frozen poster.
+        setVdoNativeControls(true);
+        try { frame.src = buildVdoEmbedUrl(data.otp, data.playbackInfo, { nativeControls: true }); } catch { /* ignore */ }
+      }
+    };
+    // Slow mobile networks can take > 20 s to load the player page. That used to reject with
+    // "DRM player timed out" and tear down an iframe that was about to work; now we stop the
+    // spinner after 20 s and keep the iframe, binding the API whenever "load" finally fires.
+    frame.addEventListener("load", attachApi, { once: true });
+    await new Promise((resolve) => {
+      const t = setTimeout(resolve, 20000);
+      frame.addEventListener("load", () => { clearTimeout(t); resolve(); }, { once: true });
       if (isStale()) {
         clearTimeout(t);
-        frame.removeEventListener("load", onLoad);
         resolve();
         return;
       }
@@ -2151,15 +2314,36 @@ ${statusLine}`;
       return;
     }
     sizeVdoShell();
+  }
+  /** fetchVdoOtp (app.js) with a time limit and learner-friendly error text. */
+  async function fetchLessonOtp(videoId) {
     try {
-      const player = window.VdoPlayer && window.VdoPlayer.getInstance(frame);
-      if (player) {
-        activeVdoPlayer = player;
-        playbackBridge.attachVdoPlayer(player);
-        hookVdoEnded(player);
-        if (autoplay) playbackBridge.play();
-      }
-    } catch { /* iframe still plays without API hooks */ }
+      return await settleWithin(fetchVdoOtp(videoId), 20000, () => {
+        const err = new Error("OTP request timed out");
+        err.code = "OTP_TIMEOUT";
+        throw err;
+      });
+    } catch (err) {
+      const friendly = new Error(friendlyVdoErrorMessage(err));
+      friendly.code = err?.code || "OTP_FAILED";
+      friendly.rawMessage = String(err?.message || "");
+      throw friendly;
+    }
+  }
+  function otpIsStale() {
+    return Boolean(otpIssuedAt) && Date.now() - otpIssuedAt > 9 * 60 * 1000;
+  }
+  /** Re-issue the OTP if the learner still hasn't pressed play ~9 min after it was issued (ttl 600 s). */
+  function refreshOtpIfIdle() {
+    if (!stage.classList.contains("is-vdo") || !activeVdoPlayer || vdoTouched || !otpIsStale()) return;
+    const st = playbackBridge.getState();
+    if (st.playing || st.hasPlayed || ended) return;
+    if (document.fullscreenElement || document.webkitFullscreenElement) return;
+    loadLesson(currentLesson, { autoplay: false });
+  }
+  function armOtpRefresh() {
+    clearTimeout(otpRefreshTimer);
+    otpRefreshTimer = setTimeout(refreshOtpIfIdle, 9 * 60 * 1000 + 5000);
   }
 
   async function loadLesson(i, opts = {}) {
@@ -2235,7 +2419,17 @@ ${statusLine}`;
       clearVdo();
       let playUrl = "";
       let fromBlob = false;
-      if (LESSONS[i].src) {
+      if (typeof resolveLessonPlayUrl === "function") {
+        // app.js resolver: remote src, else R2 /api/media/<fileKey> (HEAD-probed), else this
+        // device's IndexedDB copy. The old code only tried IndexedDB, so fileKey lessons played
+        // solely in the uploader's own browser.
+        const r = await resolveLessonPlayUrl(LESSONS[i]).catch(() => null);
+        if (isStale()) return;
+        playUrl = String(r?.url || "");
+        fromBlob = Boolean(r?.blobUrl);
+        if (fromBlob) blobUrl = playUrl;
+        if (!playUrl && LESSONS[i].src) playUrl = String(LESSONS[i].src);
+      } else if (LESSONS[i].src) {
         playUrl = LESSONS[i].src;
       } else if (LESSONS[i].fileKey && typeof getVideoBlob === "function") {
         const blob = await getVideoBlob(LESSONS[i].fileKey);
@@ -2247,10 +2441,20 @@ ${statusLine}`;
         }
       }
       if (isStale()) return;
+      if (!playUrl && vdoId) {
+        // Open-play file is gone (e.g. R2 media binding missing) but the lesson also has a
+        // VdoCipher id: play that instead of showing an error.
+        reportDrmMode({ mode: "open-play source missing → VdoCipher fallback", mounted: false });
+        await loadVdoLesson(vdoId, { autoplay: Boolean(opts.autoplay), seq: myLoadSeq });
+        if (isStale()) return;
+        loadEl.classList.remove("show");
+        showUi();
+        return;
+      }
       if (!playUrl) {
         clearTimeout(waitTimer);
         loadEl.classList.remove("show");
-        showDrmError("This open-play lesson has no video source.");
+        showDrmError("This lesson's video file isn't available right now. Please try again later or contact support.");
         toast("Lesson video unavailable");
         return;
       }
@@ -2266,7 +2470,7 @@ ${statusLine}`;
           || err?.code === "WIDEVINE_UNAVAILABLE"
           || /Widevine|FairPlay|EME missing|DRM_UNAVAILABLE/i.test(String(err?.message || ""));
         reportDrmMode({
-          mode: noDrm ? "drm missing → open system browser" : ("DRM failed: " + (err.message || "unknown")),
+          mode: noDrm ? "drm missing → open system browser" : ("DRM failed: " + (err.rawMessage || err.message || "unknown")),
           mounted: false
         });
         if (noDrm) {
@@ -2293,8 +2497,32 @@ ${statusLine}`;
       return;
     }
     const bounce = () => {
+      if (isStale()) return;
       const direct = String(LESSONS[i].src || "");
-      if (direct && video.src.startsWith("blob:")) video.src = direct;
+      if (direct && video.src.startsWith("blob:")) {
+        video.addEventListener("error", bounce, { once: true });
+        video.src = direct;
+        return;
+      }
+      clearTimeout(waitTimer);
+      loadEl.classList.remove("show");
+      if (vdoId) {
+        // Direct / R2 file failed to load (404, 503 media_missing, unsupported codec): fall back
+        // to the lesson's VdoCipher copy when it has one.
+        reportDrmMode({ mode: "open-play source failed → VdoCipher fallback", mounted: false });
+        loadVdoLesson(vdoId, { autoplay: false, seq: myLoadSeq }).catch((err) => {
+          if (isStale()) return;
+          clearVdo();
+          if (err?.code === "DRM_UNAVAILABLE") {
+            const copy = showDrmFallback(err.drm);
+            toast(copy.toastText);
+            return;
+          }
+          showDrmError(err?.message || "This lesson video could not be loaded.");
+        });
+        return;
+      }
+      showDrmError("This lesson video could not be loaded. Please try again later or contact support.");
     };
     video.addEventListener("error", bounce, { once: true });
     video.playbackRate = rate;
@@ -2303,7 +2531,7 @@ ${statusLine}`;
     if (!video.src || video.error) {
       clearTimeout(waitTimer);
       loadEl.classList.remove("show");
-      if (video.error) {
+      if (video.error && !vdoId) {
         showDrmError("This lesson video could not be loaded.");
       }
     } else {
@@ -2765,7 +2993,20 @@ ${statusLine}`;
     blackout.classList.add("show");
   };
   const unlock = () => blackout.classList.remove("show");
-  document.addEventListener("visibilitychange", () => { if (document.hidden) lock(); else unlock(); }, drmSig);
+  // A tap inside the cross-origin VdoCipher iframe moves focus into it and blurs this window.
+  window.addEventListener("blur", () => {
+    setTimeout(() => {
+      if (vdoFrame && document.activeElement === vdoFrame) vdoTouched = true;
+    }, 0);
+  }, drmSig);
+  vdoOverlay?.addEventListener("pointerdown", () => { vdoTouched = true; }, drmSig);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) lock();
+    else {
+      unlock();
+      refreshOtpIfIdle();
+    }
+  }, drmSig);
 
   const inClassroom = (el) => Boolean(el?.closest?.("#learnRoot, #drmStage, #vdoPortal"));
   const block = (e) => {
@@ -2779,7 +3020,8 @@ ${statusLine}`;
   document.addEventListener("cut", block, drmSig);
   document.addEventListener("dragstart", block, drmSig);
   document.addEventListener("keydown", (e) => {
-    const k = e.key.toLowerCase();
+    // Chrome autofill / some IMEs dispatch keydown with no `key`; `e.key.toLowerCase()` threw there.
+    const k = String(e.key || "").toLowerCase();
     const bad =
       e.key === "PrintScreen" ||
       (e.ctrlKey && e.shiftKey && ["i", "c"].includes(k)) ||
@@ -2912,6 +3154,8 @@ if (typeof window !== "undefined") {
     pickBestVdoPosterUrl,
     createVdoPlaybackBridge,
     buildVdoEmbedUrl,
+    friendlyVdoErrorMessage,
+    settleWithin,
     createOverlayVisibilityController,
     buildVideoOverlayHTML,
     studyMaterialsForLesson,

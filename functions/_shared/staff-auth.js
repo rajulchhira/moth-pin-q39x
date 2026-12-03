@@ -1,0 +1,202 @@
+/**
+ * Server-side staff (Control / Creator CRM) authentication.
+ *  - Passwords live only on the server, PBKDF2-hashed inside the KV staff roster.
+ *  - The platform owner signs in with OWNER_EMAIL / OWNER_PASSWORD (Cloudflare env),
+ *    replacing the old admin@bizgarh.in / admin123 hard-coded in public JS.
+ *  - A successful login sets the HttpOnly bg_staff cookie (see session.js).
+ */
+
+import crypto from "node:crypto";
+import { readStaffDoc, salesKv } from "./catalog.js";
+import { generatePasswordSalt, hashPassword, verifyPassword, PBKDF2_ITERATIONS } from "./auth-users.js";
+
+export const REHAN_CRM_LOGIN_ID = "rehan@bizgarh.in";
+export const REHAN_CANONICAL_EMAIL = "rrehann3377@gmail.com";
+/** Owner-level accounts (mirrors HARD_ADMIN_EMAILS in social-auth.js). */
+export const OWNER_EMAILS = new Set(["admin@bizgarh.in", "rajulchhira1@gmail.com", "bizgarh@gmail.com"]);
+
+const FAIL_PREFIX = "staff_login_fail:";
+const MAX_FAILS = 8;
+const LOCK_SECONDS = 15 * 60;
+/** Passwords that were hard-coded in public JS for years — never accepted again. */
+export const LEAKED_PASSWORDS = new Set(["admin123", "Rehan8055"]);
+export function isLeakedPassword(pw) { return LEAKED_PASSWORDS.has(String(pw || "")); }
+
+function envGet(key) {
+  const g = globalThis.process && globalThis.process.env ? globalThis.process.env : {};
+  return String(g[key] == null ? "" : g[key]).trim();
+}
+
+export function normEmail(raw) {
+  return String(raw || "").trim().toLowerCase();
+}
+
+export function resolveStaffLoginId(raw) {
+  const v = normEmail(raw);
+  return v === REHAN_CRM_LOGIN_ID ? REHAN_CANONICAL_EMAIL : v;
+}
+
+function safeEqual(a, b) {
+  const x = Buffer.from(String(a || ""), "utf8");
+  const y = Buffer.from(String(b || ""), "utf8");
+  if (!x.length || x.length !== y.length) return false;
+  return crypto.timingSafeEqual(x, y);
+}
+
+function roleOf(row, email) {
+  const r = String((row && row.role) || "").toLowerCase();
+  if (r === "owner" || r === "superadmin") return r;
+  if (OWNER_EMAILS.has(email)) return "superadmin";
+  return r || "subadmin";
+}
+
+/** Strip every password field before a staff row leaves the server. */
+export function stripStaffSecrets(row) {
+  if (!row || typeof row !== "object") return row;
+  const { password, passwordHash, passwordSalt, passwordIterations, ...rest } = row;
+  return { ...rest, hasPassword: Boolean(password || passwordHash) };
+}
+
+/**
+ * Before saving a roster from Control: hash any plaintext password that came in, and keep
+ * the stored hash for rows sent without one (clients never receive passwords back).
+ */
+export async function prepareStaffRosterForWrite(env, body) {
+  const prev = await readStaffDoc(env).catch(() => null);
+  const prevRows = Array.isArray(prev && prev.doc && prev.doc.staff) ? prev.doc.staff : [];
+  const byEmail = new Map(prevRows.map((r) => [normEmail(r && r.email), r]));
+  const incoming = Array.isArray(body && body.staff) ? body.staff : [];
+  const staff = [];
+  for (const raw of incoming) {
+    if (!raw || typeof raw !== "object") continue;
+    const row = { ...raw };
+    const old = byEmail.get(normEmail(row.email)) || {};
+    let plain = typeof row.password === "string" ? row.password : "";
+    if (isLeakedPassword(plain) || OWNER_EMAILS.has(normEmail(row.email))) plain = "";
+    delete row.password;
+    delete row.hasPassword;
+    if (plain) {
+      const salt = generatePasswordSalt();
+      row.passwordSalt = salt;
+      row.passwordHash = await hashPassword(plain, salt, PBKDF2_ITERATIONS);
+      row.passwordIterations = PBKDF2_ITERATIONS;
+    } else if (old.passwordHash) {
+      row.passwordSalt = old.passwordSalt;
+      row.passwordHash = old.passwordHash;
+      row.passwordIterations = old.passwordIterations;
+    } else if (old.password) {
+      // Legacy plaintext row from before this change → hash it now.
+      const salt = generatePasswordSalt();
+      row.passwordSalt = salt;
+      row.passwordHash = await hashPassword(String(old.password), salt, PBKDF2_ITERATIONS);
+      row.passwordIterations = PBKDF2_ITERATIONS;
+    }
+    staff.push(row);
+  }
+  return { ...(body || {}), staff };
+}
+
+async function rowPasswordOk(row, password) {
+  if (!row || !password || isLeakedPassword(password)) return false;
+  if (row.passwordHash && row.passwordSalt) {
+    return verifyPassword(password, {
+      passwordHash: row.passwordHash,
+      passwordSalt: row.passwordSalt,
+      iterations: row.passwordIterations || PBKDF2_ITERATIONS
+    });
+  }
+  if (row.password) return safeEqual(row.password, password); // legacy plaintext, hashed on next save
+  return false;
+}
+
+async function failCount(env, email) {
+  const kv = salesKv(env);
+  if (!kv) return 0;
+  return Number(await kv.get(FAIL_PREFIX + email).catch(() => 0)) || 0;
+}
+
+async function noteFail(env, email) {
+  const kv = salesKv(env);
+  if (!kv) return;
+  const n = (await failCount(env, email)) + 1;
+  await kv.put(FAIL_PREFIX + email, String(n), { expirationTtl: LOCK_SECONDS }).catch(() => {});
+}
+
+async function clearFails(env, email) {
+  const kv = salesKv(env);
+  if (kv) await kv.delete(FAIL_PREFIX + email).catch(() => {});
+}
+
+/**
+ * @returns {{ ok:true, staff:{email,name,role,status,creatorEnabled} } | { ok:false, status, code, error }}
+ */
+export async function loginStaff(env, rawEmail, password) {
+  const email = resolveStaffLoginId(rawEmail);
+  const pass = String(password || "");
+  if (!email || !email.includes("@") || !pass) {
+    return { ok: false, status: 400, code: "bad_input", error: "Enter your email and password." };
+  }
+  // Rehan's CRM must use rehan@bizgarh.in (the canonical gmail is not a CRM login ID).
+  if (email === REHAN_CANONICAL_EMAIL && normEmail(rawEmail) !== REHAN_CRM_LOGIN_ID) {
+    return { ok: false, status: 401, code: "bad_credentials", error: "Wrong email or password" };
+  }
+  if ((await failCount(env, email)) >= MAX_FAILS) {
+    return { ok: false, status: 429, code: "locked", error: "Too many failed logins. Try again in 15 minutes." };
+  }
+
+  const ownerEmail = normEmail(envGet("OWNER_EMAIL") || "admin@bizgarh.in");
+  const ownerPass = envGet("OWNER_PASSWORD");
+  if (email === ownerEmail && ownerPass && safeEqual(ownerPass, pass)) {
+    await clearFails(env, email);
+    return { ok: true, staff: { email, name: "Platform Owner", role: "owner", status: "active", creatorEnabled: true } };
+  }
+
+  const res = await readStaffDoc(env).catch(() => null);
+  const rows = Array.isArray(res && res.doc && res.doc.staff) ? res.doc.staff : [];
+  // The owner signs in with OWNER_PASSWORD only — never a roster row.
+  const row = email === ownerEmail ? null : (rows.find((r) => r && normEmail(r.email) === email) || null);
+  if (!row || !(await rowPasswordOk(row, pass))) {
+    await noteFail(env, email);
+    if (email === ownerEmail && !ownerPass) {
+      return { ok: false, status: 503, code: "owner_password_missing", error: "Owner password is not set yet. Add OWNER_PASSWORD in Cloudflare Pages settings, then redeploy." };
+    }
+    return { ok: false, status: 401, code: "bad_credentials", error: "Wrong email or password" };
+  }
+  const status = String(row.status || "active").toLowerCase();
+  if (status === "suspended" || status === "inactive") {
+    return { ok: false, status: 403, code: "inactive", error: "This account is " + status };
+  }
+  await clearFails(env, email);
+  return {
+    ok: true,
+    staff: {
+      email,
+      name: String(row.name || ""),
+      role: roleOf(row, email),
+      status: "active",
+      creatorEnabled: !!row.creatorEnabled || OWNER_EMAILS.has(email)
+    }
+  };
+}
+
+/**
+ * Staff who sign in on the public site (Google / email code) get a staff session when their
+ * email is an active roster member or an owner email. Rehan always uses the CRM password.
+ */
+export async function staffFromLearnerEmail(env, learnerEmail) {
+  const email = normEmail(learnerEmail);
+  if (!email || email === REHAN_CANONICAL_EMAIL || email === REHAN_CRM_LOGIN_ID) return null;
+  const res = await readStaffDoc(env).catch(() => null);
+  const rows = Array.isArray(res && res.doc && res.doc.staff) ? res.doc.staff : [];
+  const row = rows.find((r) => r && normEmail(r.email) === email) || null;
+  const status = String((row && row.status) || "active").toLowerCase();
+  if (row && (status === "suspended" || status === "inactive")) return null;
+  if (!row && !OWNER_EMAILS.has(email)) return null;
+  return {
+    email,
+    name: String((row && row.name) || ""),
+    role: roleOf(row, email),
+    status: "active",
+    creatorEnabled: !!(row && row.creatorEnabled) || OWNER_EMAILS.has(email)
+  };
+}

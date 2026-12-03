@@ -1,6 +1,6 @@
 import { pagesHandler } from "../_shared/adapt.js";
 import { razorpayReady, verifyPaymentSignature } from "../_shared/razorpay.js";
-import { appendCommerceSale } from "../_shared/commerce.js";
+import { recordVerifiedSale } from "../_shared/sale.js";
 
 function cors(origin) {
   const allow = [
@@ -59,35 +59,29 @@ async function handler(event) {
     return json(event, { ok: false, error: "Payment signature mismatch" }, 400);
   }
 
-  // Atomic single write path: record verified PAID sale (order + payment + enroll + user + commission)
-  // directly into commerce:v1 KV so both Control and Creator CRM reflect it live — for any learner or sub-admin.
+  // Record the verified PAID sale. Course / learner / amount come from Razorpay's order
+  // (written by create-order), not from this request. The Razorpay webhook is the backup
+  // when the learner's tab never comes back from the UPI app.
   let recorded = false;
   let updatedAt = null;
-  const studentEmail = String(body.email || body.studentEmail || "").trim().toLowerCase();
-  const courseId = String(body.courseId || "").trim().slice(0, 80);
-  if (studentEmail && studentEmail.includes("@") && courseId) {
-    try {
-      const doc = await appendCommerceSale(event.env, {
-        studentEmail,
-        studentName: String(body.name || body.studentName || "").trim(),
-        courseId,
-        amount: body.amount,
-        net: body.net != null ? body.net : body.amount,
-        discount: body.discount || 0,
-        creatorEmail: body.creatorEmail || "",
-        referralCode: body.referralCode || "",
-        creatorId: body.creatorId || "",
-        source: body.source || "razorpay",
-        method: "razorpay",
-        tx: paymentId,
-        paymentId,
-        at: new Date().toISOString()
-      });
-      if (doc) {
-        recorded = true;
-        updatedAt = doc.updatedAt || null;
-      }
-    } catch { /* client beacon + welcome still act as fallback */ }
+  try {
+    const out = await recordVerifiedSale(event.env, {
+      orderId,
+      paymentId,
+      email: body.email || body.studentEmail,
+      name: body.name || body.studentName,
+      courseId: body.courseId
+    });
+    if (out.doc) {
+      recorded = true;
+      updatedAt = out.doc.updatedAt || null;
+    }
+  } catch (err) {
+    if (err && (err.status === 400 || err.status === 409)) {
+      return json(event, { ok: false, error: err.message }, err.status);
+    }
+    // KV / network hiccup: the payment itself is genuine — let the learner in;
+    // the webhook will retry the ledger write.
   }
 
   return json(event, { ok: true, recorded, updatedAt });

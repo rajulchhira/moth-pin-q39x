@@ -3,6 +3,8 @@
  * Binding name: MEDIA → bucket bizgarh-media
  */
 
+import { readStaffSessionToken } from "./session.js";
+
 const ALLOW_ORIGINS = [
   "https://bizgarh.com",
   "https://www.bizgarh.com",
@@ -66,7 +68,9 @@ function header(eventOrReq, name) {
 }
 
 export function mediaStaffEmail(request) {
-  return String(header(request, "x-staff-email") || "").trim().toLowerCase();
+  // Server-signed staff cookie only — the X-Staff-Email header is forgeable.
+  const s = readStaffSessionToken(request);
+  return s ? s.email : "";
 }
 
 export function assertMediaWrite(request) {

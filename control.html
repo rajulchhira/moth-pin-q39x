@@ -272,14 +272,14 @@
         loading = true;
         busy(true);
         var files = [
-          "/js/app.js?v=desk265",
-          "/js/lms.js?v=desk265",
-          "/js/admin-core.js?v=desk265",
-          "/js/admin.js?v=desk239",
+          "/js/app.js?v=desk266",
+          "/js/lms.js?v=desk266",
+          "/js/admin-core.js?v=desk267",
+          "/js/admin.js?v=desk267",
           "/js/admin-course.js?v=desk265",
           "/js/admin-mentor.js?v=desk3",
           "/js/admin-webinar.js?v=desk249",
-          "/js/admin-app.js?v=desk265"
+          "/js/admin-app.js?v=desk267"
         ];
         var i = 0;
         function finish() {
@@ -310,31 +310,40 @@
           err("Enter email and password");
           return;
         }
-        if (email === "admin@bizgarh.in" && pass === "admin123") {
+        if (tryLogin.busy) return;
+        tryLogin.busy = true;
+        err("Signing in…");
+        // Checked on the server — it sets an HttpOnly staff cookie; no password lives in this page.
+        fetch("/api/auth/staff-login", {
+          method: "POST",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: email, password: pass })
+        }).then(function (res) {
+          return res.json().catch(function () { return {}; });
+        }).then(function (r) {
+          tryLogin.busy = false;
+          if (!r || !r.ok || !r.staff) {
+            err((r && r.error) || "Wrong email or password");
+            return;
+          }
+          err("");
           try {
             localStorage.removeItem("tradeshalaStaffLoginFails");
             localStorage.setItem("tradeshalaStaffSession", JSON.stringify({
-              name: "Platform Owner",
-              email: email,
-              role: "owner",
-              status: "active"
+              name: r.staff.name || "",
+              email: r.staff.email,
+              role: r.staff.role,
+              status: "active",
+              creatorEnabled: !!r.staff.creatorEnabled
             }));
           } catch (x) {}
           loadDesk(true);
-          return;
-        }
-        if (typeof AdminCore !== "undefined" && AdminCore.login) {
-          var r = AdminCore.login(email, pass, form.totp && form.totp.value);
-          if (r && r.needTotp) {
-            if (totpWrap) totpWrap.className = "field";
-            err(r.error || "Enter the authenticator code");
-            return;
-          }
-          if (r && r.ok) { loadDesk(true); return; }
-          err((r && r.error) || "Wrong email or password");
-          return;
-        }
-        err("Wrong email or password");
+        }).catch(function () {
+          tryLogin.busy = false;
+          err("Network error — check your internet and try again");
+        });
       }
       if (googleBtn) googleBtn.onclick = function () {
         location.href = "/auth/google?next=control";

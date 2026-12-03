@@ -2863,7 +2863,13 @@ function bootAdminUi() {
         const fresh = logs.some((x) => x.ok && x.email === existing.email && Date.now() - new Date(x.at).getTime() < 10 * 60 * 1000);
         if (!fresh) AdminCore.recordSession(existing, true);
       } catch (_) {}
-      readyControlPlane.then(() => showAdmin());
+      readyControlPlane
+        .then(() => (AdminCore.ensureServerSession ? AdminCore.ensureServerSession() : true))
+        .then((ok) => {
+          if (ok) { showAdmin(); return; }
+          cont.classList.add("hidden");
+          note("Session expired — please sign in again");
+        });
     }
   }
 
@@ -2871,11 +2877,12 @@ function bootAdminUi() {
     e.preventDefault();
     readyControlPlane.then(() => {
       if (AdminCore.session()) { showAdmin(); return; }
-      const r = AdminCore.login(e.target.email.value.trim().toLowerCase(), e.target.password.value, e.target.totp.value);
-      if (r.needTotp) { document.getElementById("totpWrap").classList.remove("hidden"); note(r.error); return; }
-      if (!r.ok) { note(r.error); return; }
-      note("Welcome");
-      showAdmin();
+      return Promise.resolve(AdminCore.login(e.target.email.value.trim().toLowerCase(), e.target.password.value, e.target.totp.value)).then((r) => {
+        if (r.needTotp) { document.getElementById("totpWrap").classList.remove("hidden"); note(r.error); return; }
+        if (!r.ok) { note(r.error); return; }
+        note("Welcome");
+        showAdmin();
+      });
     });
   });
   document.getElementById("adminSide")?.addEventListener("scroll", (e) => {

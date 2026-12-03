@@ -18,6 +18,7 @@ import {
   staffPublicRoster,
   writeStaffDoc
 } from "../../_shared/catalog.js";
+import { prepareStaffRosterForWrite, stripStaffSecrets } from "../../_shared/staff-auth.js";
 
 function assertStaffWrite(actor) {
   if (!actor || !actor.email) {
@@ -56,11 +57,11 @@ async function handler(event) {
         updatedBy: doc.updatedBy,
         grantedEmails: doc.grantedEmails || []
       };
-      // Full staff (with passwords) only for signed-in control/staff clients.
+      // Full staff rows for signed-in staff — but never any password / hash.
       if (actor && actor.email) {
         return socialJson(event, {
           ...base,
-          staff: doc.staff || [],
+          staff: (doc.staff || []).map(stripStaffSecrets),
           roster: staffPublicRoster(doc.staff || [])
         });
       }
@@ -75,13 +76,18 @@ async function handler(event) {
       const body = parseJsonBody(event);
       const actor = resolveSocialActor(event, body);
       assertStaffWrite(actor);
-      const doc = await writeStaffDoc(event.env, body, actor.email);
+      // Only owner / superadmin may change the roster (who is staff, roles, passwords).
+      if (!actor.canMutate) {
+        return socialJson(event, { ok: false, error: "Only owner / superadmin can update the admin list", code: "forbidden" }, 403);
+      }
+      const prepared = await prepareStaffRosterForWrite(event.env, body);
+      const doc = await writeStaffDoc(event.env, prepared, actor.email);
       return socialJson(event, {
         ok: true,
         version: doc.version,
         updatedAt: doc.updatedAt,
         updatedBy: doc.updatedBy,
-        staff: doc.staff,
+        staff: (doc.staff || []).map(stripStaffSecrets),
         grantedEmails: doc.grantedEmails,
         roster: staffPublicRoster(doc.staff)
       });

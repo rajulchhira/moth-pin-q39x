@@ -1,0 +1,81 @@
+/** Creator link-in-bio API: small JSON, no inline images, only that creator's public courses. */
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { onRequest as creatorPage } from "../functions/api/creator-page.js";
+import { CATALOG_KV_KEY, INSTRUCTORS_KV_KEY, STAFF_KV_KEY } from "../functions/_shared/catalog.js";
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+function env() {
+  const store = new Map([
+    [CATALOG_KV_KEY, JSON.stringify({
+      version: 1,
+      edits: {
+        slingshot: { title: "Slingshot", instructor: "Rehan Khan", ownerEmail: "rrehann3377@gmail.com", price: 449, old: 999, lessons: 6, hours: "5.0", banner: PNG },
+        draft1: { title: "Secret draft", ownerEmail: "rrehann3377@gmail.com", price: 99, unpublished: true },
+        other: { title: "Someone else", ownerEmail: "x@example.com", price: 10 }
+      },
+      extras: [{ id: "c-neha", title: "Neha's options", ownerEmail: "neha@bizgarh.in", price: 0 }],
+      hidden: []
+    })],
+    [INSTRUCTORS_KV_KEY, JSON.stringify({
+      version: 1,
+      edits: {
+        "rehan-khan": { name: "Rehan Khan", email: "rrehann3377@gmail.com", photo: PNG, years: "8+", learners: "1,240", languages: ["English", "Hindi"] },
+        "neha-kapoor": { name: "Neha Kapoor", email: "neha@bizgarh.in", hidden: false, instagram: "@neha.trades" },
+        "aarav-mehta": { name: "Aarav Mehta", email: "aarav@bizgarh.in", hidden: true }
+      }
+    })],
+    [STAFF_KV_KEY, JSON.stringify({ version: 1, staff: [{ email: "neha@bizgarh.in", youtube: "nehatrades", password: "secret-pw" }] })]
+  ]);
+  return { SALES: { get: async (k) => store.get(k) ?? null, put: async (k, v) => store.set(k, v) } };
+}
+
+function call(e, qs) {
+  return creatorPage({ env: e, request: new Request("https://www.bizgarh.com/api/creator-page?" + qs), params: {}, waitUntil() {} });
+}
+
+test("Rehan's page: small JSON, published courses only, images served by URL", async () => {
+  const res = await call(env(), "slug=rehan-khan");
+  assert.equal(res.status, 200);
+  const text = await res.text();
+  assert.ok(text.length < 4000, "payload stays small");
+  assert.doesNotMatch(text, /base64|secret-pw|Secret draft|Someone else/);
+  const body = JSON.parse(text);
+  assert.deepEqual(body.courses.map((c) => c.id), ["slingshot"]);
+  assert.equal(body.courses[0].price, 449);
+  assert.equal(body.links.telegram, "https://t.me/tradinghouseTH");
+  assert.match(res.headers.get("Cache-Control"), /s-maxage/);
+
+  const photo = await call(env(), "slug=rehan-khan&asset=photo");
+  assert.equal(photo.status, 200);
+  assert.equal(photo.headers.get("Content-Type"), "image/png");
+  const banner = await call(env(), "slug=rehan-khan&asset=banner&course=slingshot");
+  assert.equal(banner.status, 200);
+  const notTheirs = await call(env(), "slug=rehan-khan&asset=banner&course=other");
+  assert.equal(notTheirs.status, 404);
+});
+
+test("any visible creator gets a page; handles become links; hidden or unknown is 404", async () => {
+  const neha = await (await call(env(), "slug=neha-kapoor")).json();
+  assert.equal(neha.name, "Neha Kapoor");
+  assert.equal(neha.links.instagram, "https://www.instagram.com/neha.trades");
+  assert.equal(neha.links.youtube, "https://www.youtube.com/@nehatrades");
+  assert.deepEqual(neha.courses.map((c) => [c.id, c.price]), [["c-neha", 0]]);
+  assert.equal((await call(env(), "slug=aarav-mehta")).status, 404);
+  assert.equal((await call(env(), "slug=nobody-here")).status, 404);
+});
+
+test("/c/<slug> rewrites to the creator page and it no longer loads the full catalog", () => {
+  const redirects = fs.readFileSync(path.join(ROOT, "_redirects"), "utf8");
+  assert.match(redirects, /^\/c\/\* \/rehan 200\r?$/m);
+  const js = fs.readFileSync(path.join(ROOT, "js/creator-links.js"), "utf8");
+  assert.match(js, /\/api\/creator-page\?slug=/);
+  assert.doesNotMatch(js, /\/api\/catalog\/courses/);
+  assert.doesNotMatch(js, /web\.telegram\.org/);
+});

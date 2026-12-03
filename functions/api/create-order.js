@@ -4,6 +4,7 @@ import {
   razorpayKeyId,
   razorpayReady
 } from "../_shared/razorpay.js";
+import { serverCoursePrice } from "../_shared/pricing.js";
 
 function cors(origin) {
   const allow = [
@@ -46,14 +47,26 @@ async function handler(event) {
   let body = {};
   try { body = JSON.parse(event.body || "{}"); } catch { body = {}; }
 
-  const amount = Number(body.amount);
-  if (!Number.isFinite(amount) || amount < 100 || !Number.isInteger(amount)) {
-    return json(event, { ok: false, error: "amount must be an integer >= 100 (paise)" }, 400);
+  // The price always comes from the KV catalog — never from the browser — so a stale
+  // seed price (or a tampered request) can't charge the wrong amount.
+  const clientNotes = body.notes && typeof body.notes === "object" ? body.notes : {};
+  const courseId = String(body.courseId || clientNotes.courseId || "").trim().slice(0, 80);
+  if (!courseId || !/^[A-Za-z0-9_-]+$/.test(courseId)) {
+    return json(event, { ok: false, error: "courseId is required" }, 400);
+  }
+  const priced = await serverCoursePrice(event.env, courseId);
+  if (!priced.ok) {
+    return json(event, { ok: false, error: "Could not load the course price. Please refresh and try again." }, 503);
+  }
+  const amount = Math.round(priced.price * 100);
+  if (!Number.isInteger(amount) || amount < 100) {
+    return json(event, { ok: false, error: "This course is free — no payment needed.", free: true }, 400);
   }
 
-  const currency = String(body.currency || "INR").toUpperCase() || "INR";
-  const receipt = body.receipt ? String(body.receipt).slice(0, 40) : undefined;
-  const notes = body.notes && typeof body.notes === "object" ? body.notes : undefined;
+  const currency = "INR";
+  const receipt = (`course_${courseId}`).slice(0, 40);
+  const email = String(body.email || clientNotes.email || "").trim().toLowerCase().slice(0, 120);
+  const notes = { courseId, email, name: String(body.name || clientNotes.name || "").trim().slice(0, 80) };
 
   try {
     const order = await createRazorpayOrder({ amount, currency, receipt, notes });

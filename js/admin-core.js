@@ -105,7 +105,6 @@ AdminCore.brandEmail = (email) => String(email || "").replace(/@tradeshala\.in$/
 
 /** Rehan Khan — same staff row as /control KV (courses, students, referral). */
 const REHAN_CANONICAL_EMAIL = "rrehann3377@gmail.com";
-const REHAN_CRM_PASSWORD = "Rehan8055";
 /** Only CRM login ID allowed for Rehan (aliases blocked for security). */
 const REHAN_CRM_LOGIN_ID = "rehan@bizgarh.in";
 const REHAN_FACE_KEY = "rehan-khan";
@@ -613,9 +612,10 @@ AdminCore.ensureRehanCreator = () => {
     || REHAN_STOCK_PHOTO;
   // Prefer local staff password over remote — change-password writes local first and
   // KV push is async; remote can briefly lag and must not clobber the new password.
+  // Passwords live on the server only (hashed); never seed one in the browser.
   const seededPassword = (prev && prev.password)
     || (fromStaff && fromStaff.password)
-    || REHAN_CRM_PASSWORD;
+    || "";
   const next = {
     ...(prev || {}),
     name: (fromStaff && fromStaff.name) || (prev && prev.name) || fromRoster?.name || "Rehan Khan",
@@ -938,7 +938,7 @@ AdminCore.migrateStaff = () => {
     list.unshift({
       name: "Platform Owner",
       email: "admin@bizgarh.in",
-      password: "admin123",
+      password: "",
       role: "owner",
       status: "active",
       creatorEnabled: false,
@@ -1245,94 +1245,83 @@ AdminCore.staffPassword = (rowOrEmail) => {
   let row = rowOrEmail;
   if (typeof rowOrEmail === "string") row = AdminCore.staffRow(rowOrEmail);
   const pw = String(row?.password || "");
-  if (pw) return pw;
-  if (row && AdminCore.isRehanStaffEmail(row.email)) return REHAN_CRM_PASSWORD;
-  return "";
+  return pw;
+};
+
+/** JSON call to our own /api/auth/* endpoints (cookies ride along). */
+AdminCore.authCall = async (path, body) => {
+  const init = { method: body ? "POST" : "GET", credentials: "same-origin", cache: "no-store", headers: {} };
+  if (body) {
+    init.headers["Content-Type"] = "application/json";
+    init.body = JSON.stringify(body);
+  }
+  const res = await fetch(path, init);
+  let data = {};
+  try { data = await res.json(); } catch { data = {}; }
+  return { status: res.status, ...(data && typeof data === "object" ? data : {}) };
 };
 
 AdminCore.changeStaffPassword = async (email, currentPassword, newPassword) => {
   const rawId = String(email || "").trim().toLowerCase();
   email = AdminCore.resolveStaffLoginId(email);
-  if (email === REHAN_CANONICAL_EMAIL) {
-    try { AdminCore.ensureRehanCreator(); } catch { /* ignore */ }
-    if (rawId && rawId !== REHAN_CRM_LOGIN_ID && rawId !== REHAN_CANONICAL_EMAIL) {
-      return { ok: false, error: "Wrong account" };
-    }
-  }
-  const row = AdminCore.staffRow(email);
-  if (!row) return { ok: false, error: "Account not found" };
-  const expected = AdminCore.staffPassword(row);
-  if (!currentPassword || currentPassword !== expected) {
-    return { ok: false, error: "Current password is incorrect" };
+  if (email === REHAN_CANONICAL_EMAIL && rawId && rawId !== REHAN_CRM_LOGIN_ID && rawId !== REHAN_CANONICAL_EMAIL) {
+    return { ok: false, error: "Wrong account" };
   }
   const next = String(newPassword || "");
-  if (next.length < 4) return { ok: false, error: "New password must be at least 4 characters" };
+  if (!currentPassword) return { ok: false, error: "Current password is incorrect" };
+  if (next.length < 8) return { ok: false, error: "New password must be at least 8 characters" };
   if (next === currentPassword) return { ok: false, error: "New password must be different" };
-  AdminCore.saveStaff({
-    ...row,
-    password: next,
-    googleAuth: false
-  });
-  // Push immediately so other devices / next hydrate see the new password.
-  if (typeof pushStaffRemote === "function") {
-    try { await pushStaffRemote({ silent: true }); } catch { /* local save still holds */ }
+  let r;
+  try {
+    r = await AdminCore.authCall("/api/auth/staff-password", { currentPassword, newPassword: next });
+  } catch {
+    return { ok: false, error: "Network error — try again" };
   }
+  if (!r.ok) return { ok: false, error: r.error || "Could not change password" };
   if (AdminCore.isRehanStaffEmail(email)) AdminCore.markRehanCrmPasswordOk();
   AdminCore.audit("password_change", email, "", "ok");
   return { ok: true };
 };
 
-AdminCore.login = (email, password, totp) => {
+/**
+ * Staff sign-in is checked on the server (/api/auth/staff-login), which sets an HttpOnly
+ * staff cookie. The browser never sees or compares passwords. Returns a Promise.
+ */
+AdminCore.login = async (email, password, totp) => {
   const rawId = String(email || "").trim().toLowerCase();
   email = AdminCore.resolveStaffLoginId(email);
-  // Ensure Rehan staff row exists before password check (preserves changed CRM password).
   if (email === REHAN_CANONICAL_EMAIL) {
     try { AdminCore.ensureRehanCreator(); } catch { /* ignore */ }
-    // CRM must use rehan@bizgarh.in only (aliases already blocked upstream).
+    // CRM must use rehan@bizgarh.in only (aliases blocked).
     if (rawId && rawId !== REHAN_CRM_LOGIN_ID && rawId !== REHAN_CANONICAL_EMAIL) {
-      AdminCore.noteLoginFail();
       AdminCore.clearRehanCrmPasswordOk();
       return { ok: false, error: "Wrong email or password" };
     }
   }
-  const ownerOk = email === "admin@bizgarh.in" && password === "admin123";
-  if (!ownerOk && AdminCore.loginLocked()) {
-    return { ok: false, error: "Too many failed logins. Try again in 15 minutes." };
+  if (!password) return { ok: false, error: "Wrong email or password" };
+  let r;
+  try {
+    r = await AdminCore.authCall("/api/auth/staff-login", { email: rawId || email, password });
+  } catch {
+    return { ok: false, error: "Network error — check your internet and try again" };
   }
-  const row = AdminCore.staffRow(email) || (ownerOk
-    ? { name: "Platform Owner", email, role: "owner", status: "active" }
-    : null);
-  if (email === REHAN_CANONICAL_EMAIL) {
-    // Hard require a password match against the staff store — no empty / Google bypass.
-    const expected = AdminCore.staffPassword(row);
-    if (!password || !expected || password !== expected) {
-      AdminCore.noteLoginFail();
-      AdminCore.recordSession({ email }, false);
-      AdminCore.clearRehanCrmPasswordOk();
-      return { ok: false, error: "Wrong email or password" };
-    }
-  }
-  if (!ownerOk && row && (row.googleAuth || !row.password) && !(row.password && password === row.password)
-      && !(AdminCore.isRehanStaffEmail(email) && password === AdminCore.staffPassword(row))) {
-    AdminCore.noteLoginFail();
-    return { ok: false, error: "This admin signs in with Google on the public site." };
-  }
-  const passOk = ownerOk
-    || (row && row.password && row.password === password)
-    || (row && AdminCore.isRehanStaffEmail(email) && password === AdminCore.staffPassword(row));
-  if (!row || !passOk) {
-    AdminCore.noteLoginFail();
+  if (!r.ok || !r.staff) {
     AdminCore.recordSession({ email }, false);
-    return { ok: false, error: "Wrong email or password" };
+    if (email === REHAN_CANONICAL_EMAIL) AdminCore.clearRehanCrmPasswordOk();
+    return { ok: false, error: r.error || "Wrong email or password" };
   }
-  const staff = AdminCore.normalizeStaff(row);
-  if (staff.status === "suspended" || staff.status === "inactive") {
-    return { ok: false, error: "This account is " + staff.status };
+  const local = AdminCore.staffRow(r.staff.email) || {};
+  const staff = AdminCore.normalizeStaff({ ...local, ...r.staff, password: undefined });
+  if (!["owner", "superadmin"].includes(staff.role) && staff.totp && totp !== "000000") {
+    return { ok: false, needTotp: true, error: "Enter authenticator code (demo 000000)" };
   }
-  if (!ownerOk && staff.totp && totp !== "000000") return { ok: false, needTotp: true, error: "Enter authenticator code (demo 000000)" };
+  try { sessionStorage.removeItem("bgStaffDenied"); } catch { /* ignore */ }
   AdminCore.clearLoginFails();
   staff.lastLogin = AdminCore.now();
-  AdminCore.saveStaff(staff);
+  if (AdminCore.staffRow(staff.email)) {
+    const { password: _pw, ...keep } = local;
+    AdminCore.saveStaff({ ...keep, lastLogin: staff.lastLogin });
+  }
   AdminCore.recordSession(staff, true);
   setStaffSession({ ...staff, password: undefined });
   if (email === REHAN_CANONICAL_EMAIL) AdminCore.markRehanCrmPasswordOk();
@@ -1340,9 +1329,36 @@ AdminCore.login = (email, password, totp) => {
   return { ok: true, staff };
 };
 
+/**
+ * Make sure the server agrees with the local staff session (HttpOnly bg_staff cookie).
+ * A public-site login (Google / email code) is upgraded once. Resolves false — and clears
+ * the local session — only when the server clearly says "not staff".
+ */
+AdminCore.ensureServerSession = async () => {
+  const local = AdminCore.session();
+  let r;
+  try { r = await AdminCore.authCall("/api/auth/session"); } catch { return true; }
+  if (r.status !== 200 || !r.ok) return true; // offline / local preview: keep going
+  const want = local ? String(local.email || "").toLowerCase() : "";
+  if (r.staff && (!want || String(r.staff.email).toLowerCase() === want)) return true;
+  if (r.learner && (!want || String(r.learner.email).toLowerCase() === want)
+      && !AdminCore.isRehanStaffEmail(r.learner.email)) {
+    try {
+      const up = await AdminCore.authCall("/api/auth/session", { staff: true });
+      if (up.ok) return true;
+      if (up.status !== 401 && up.status !== 403) return true;
+    } catch { return true; }
+  }
+  try { if (want) sessionStorage.setItem("bgStaffDenied", want); } catch { /* ignore */ }
+  clearStaffSession();
+  return false;
+};
+
 AdminCore.adoptPublicUser = () => {
   const u = typeof getUser === "function" ? getUser() : null;
   if (!u?.email) return false;
+  // Server already refused this email once this tab — don't loop.
+  try { if (sessionStorage.getItem("bgStaffDenied") === normEmail(u.email)) return false; } catch { /* ignore */ }
   // Never passwordless-adopt Rehan into Creator CRM / staff session.
   if (AdminCore.isRehanStaffEmail(u.email)) return false;
   const role = typeof staffAccessRole === "function" ? staffAccessRole(u.email) : "";
@@ -1364,6 +1380,8 @@ AdminCore.adoptPublicUser = () => {
   AdminCore.saveStaff(staff);
   AdminCore.recordSession(staff, true);
   setStaffSession({ ...staff, password: undefined });
+  // Get the server-side staff cookie; if the server says no, drop back to the login card.
+  AdminCore.ensureServerSession().then((ok) => { if (!ok) location.reload(); });
   return true;
 };
 
@@ -1428,6 +1446,9 @@ AdminCore.logout = () => {
     if (AdminCore.isRehanStaffEmail(s.email)) AdminCore.clearRehanCrmPasswordOk();
   }
   clearStaffSession();
+  try {
+    fetch("/api/auth/logout", { method: "POST", credentials: "same-origin", keepalive: true }).catch(() => {});
+  } catch { /* ignore */ }
 };
 
 AdminCore.forceLogout = (email) => {

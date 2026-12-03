@@ -1,4 +1,4 @@
-const OWNER = { name: "Platform Owner", email: "admin@bizgarh.in", password: "admin123", role: "owner" };
+const OWNER = { name: "Platform Owner", email: "admin@bizgarh.in", password: "", role: "owner" };
 
 /** Legacy no-op — Control metrics must never re-seed sample students/enrolls. */
 function seedAdminDemo() {
@@ -553,7 +553,7 @@ document.addEventListener("DOMContentLoaded", () => {
     e.preventDefault();
     const email = e.target.email.value.trim().toLowerCase();
     const password = e.target.password.value;
-    if (email === OWNER.email && password === OWNER.password) {
+    if (OWNER.password && email === OWNER.email && password === OWNER.password) {
       setStaffSession(OWNER);
       toast("Logged in as owner");
       showApp();

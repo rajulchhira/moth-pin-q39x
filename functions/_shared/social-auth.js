@@ -1,10 +1,11 @@
 /**
  * RBAC for Social Growth Tracker APIs.
- * Staff identity is asserted via headers (matches localStorage control-plane session).
+ * Staff identity comes from the server-signed bg_staff session cookie (session.js).
  * Collect / system jobs authenticate with SOCIAL_COLLECT_SECRET.
  */
 
 import { socialCollectSecret, normEmail } from "./social-growth.js";
+import { readStaffSessionToken } from "./session.js";
 
 const ALLOW_ORIGINS = [
   "https://bizgarh.com",
@@ -103,13 +104,16 @@ export function resolveSocialActor(event, body) {
     };
   }
 
-  if (!isTrustedBrowserOrigin(event)) return null;
+  if (!isTrustedBrowserOrigin(event) && String(event.httpMethod || "GET").toUpperCase() !== "GET") return null;
 
-  const b = body && typeof body === "object" ? body : {};
-  const email = normEmail(header(event, "x-staff-email") || b.actorEmail || "");
-  const role = String(header(event, "x-staff-role") || b.actorRole || "").toLowerCase();
-  const creatorFlag = header(event, "x-staff-creator") || b.actorCreator || "";
-  const creatorEnabled = creatorFlag === "1" || creatorFlag === "true" || creatorFlag === true;
+  // Staff identity comes ONLY from the server-signed HttpOnly bg_staff cookie
+  // (POST /api/auth/staff-login). X-Staff-* headers / actor* body fields are ignored:
+  // anyone could set those.
+  const session = readStaffSessionToken(event);
+  if (!session) return null;
+  const email = session.email;
+  const role = session.role;
+  const creatorEnabled = !!session.creator;
 
   if (!email || !email.includes("@")) return null;
 

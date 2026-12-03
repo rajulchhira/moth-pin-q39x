@@ -31,6 +31,16 @@ function json(request, body, status) {
   });
 }
 
+/** Lesson media only — never HTML/JS/SVG, which would run on www.bizgarh.com. */
+function safeMediaType(raw, fallback) {
+  const t = String(raw || "").split(";")[0].trim().toLowerCase();
+  if (/^(video|audio)\/[a-z0-9.+-]+$/.test(t)) return t;
+  if (t === "application/pdf" || t === "application/vnd.apple.mpegurl" || t === "application/x-mpegurl") return t;
+  if (/^image\/(png|jpe?g|webp|gif|avif)$/.test(t)) return t;
+  if (t === "application/octet-stream" || !t) return fallback;
+  return "";
+}
+
 function keyFromContext(context) {
   const raw = context.params && context.params.key;
   if (Array.isArray(raw)) return sanitizeMediaKey(raw.filter(Boolean).join("/"));
@@ -90,6 +100,13 @@ async function handleGet(context, key, headOnly) {
     headers.set("Content-Type", "application/pdf");
   }
   headers.set("X-Content-Type-Options", "nosniff");
+  // An old object with an HTML/SVG/JS type must never render on our origin: sandbox it and
+  // force a download. (Not applied to PDFs/video — Chrome's PDF viewer refuses sandboxed docs.)
+  if (!safeMediaType(headers.get("Content-Type"), "application/octet-stream")) {
+    headers.set("Content-Security-Policy", "sandbox");
+    headers.set("Content-Type", "application/octet-stream");
+    headers.set("Content-Disposition", buildAttachmentHeader("", key));
+  }
   if (wantDownload) {
     const requestedName = url.searchParams.get("filename") || "";
     headers.set("Content-Disposition", buildAttachmentHeader(requestedName, key));
@@ -123,9 +140,12 @@ async function handlePut(context, key) {
     return json(context.request, { ok: true, partNumber, etag: part.etag });
   }
 
-  const contentType = context.request.headers.get("Content-Type") || "application/octet-stream";
+  const contentType = safeMediaType(context.request.headers.get("Content-Type"), /\.pdf$/i.test(key) ? "application/pdf" : "video/mp4");
+  if (!contentType) {
+    return json(context.request, { ok: false, error: "Only video, audio, PDF or image files can be uploaded", code: "bad_type" }, 415);
+  }
   await bucket.put(key, context.request.body, {
-    httpMetadata: { contentType: contentType.split(";")[0].trim() || "video/mp4" }
+    httpMetadata: { contentType }
   });
   return json(context.request, { ok: true, key, src: "/api/media/" + encodeURIComponent(key).replace(/%2F/gi, "/") });
 }
@@ -142,9 +162,10 @@ async function handlePost(context, key) {
   try { body = await context.request.json(); } catch { body = {}; }
 
   if (action === "multipart-init" || action === "init") {
-    const contentType = String(body.contentType || context.request.headers.get("Content-Type") || "video/mp4")
-      .split(";")[0]
-      .trim() || "video/mp4";
+    const contentType = safeMediaType(body.contentType || context.request.headers.get("Content-Type"), "video/mp4");
+    if (!contentType) {
+      return json(context.request, { ok: false, error: "Only video, audio, PDF or image files can be uploaded", code: "bad_type" }, 415);
+    }
     const multipart = await bucket.createMultipartUpload(key, {
       httpMetadata: { contentType }
     });

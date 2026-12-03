@@ -16,3 +16,4 @@ http://bizgarh.com/* https://www.bizgarh.com/:splat 301
 /instructor/* /instructor?id=:splat 200
 /help /contact 301
 /community /courses 301
+/c/* /rehan 200

@@ -45,7 +45,7 @@
     if (typeof seedLms === "function") seedLms();
     if (typeof AdminCore !== "undefined" && AdminCore.migrateStaff) AdminCore.migrateStaff();
     if (typeof AdminCore !== "undefined" && AdminCore.seedControlPlane) AdminCore.seedControlPlane();
-    // Rehan Khan CRM: same staff email as /control KV + password Rehan8055
+    // Rehan Khan CRM: same staff email as /control KV (password checked on the server)
     if (typeof AdminCore !== "undefined" && AdminCore.ensureRehanCreator) {
       try { AdminCore.ensureRehanCreator(); } catch { /* ignore */ }
     }
@@ -3878,8 +3878,13 @@
       if (err) err.textContent = "Wrong email or password";
       return false;
     }
-    // Password checked against Control-linked staff store (AdminCore.login).
-    const r = AdminCore.login(email, password, ($("#crmTotp")?.value || ""));
+    // Password checked on the server (/api/auth/staff-login via AdminCore.login).
+    if (err) err.textContent = "";
+    Promise.resolve(AdminCore.login(email, password, ($("#crmTotp")?.value || ""))).then((r) => finishCrmLogin(r, err));
+    return false;
+  }
+
+  function finishCrmLogin(r, err) {
     if (r?.needTotp) {
       $("#crmTotpWrap")?.classList.remove("crm-hidden");
       if (err) err.textContent = r.error || "Enter authenticator code";
@@ -3916,6 +3921,10 @@
       showLogin();
     } else if (existing && isCreatorStaff(existing)) {
       showApp();
+      // Confirm the server-side staff cookie; drop to login if it is gone.
+      if (typeof AdminCore !== "undefined" && AdminCore.ensureServerSession) {
+        AdminCore.ensureServerSession().then((ok) => { if (!ok) showLogin(); });
+      }
     } else if (typeof AdminCore !== "undefined" && AdminCore.adoptPublicUser && AdminCore.adoptPublicUser()) {
       const s = session();
       if (s && isCreatorStaff(s) && !(AdminCore.isRehanStaffEmail && AdminCore.isRehanStaffEmail(s.email))) showApp();

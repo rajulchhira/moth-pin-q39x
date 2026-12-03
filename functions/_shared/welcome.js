@@ -1,7 +1,9 @@
 import { publicOrigin } from "./auth.js";
 import { sendSmtp } from "./mail.js";
 import { flushCompletedDigests, recordCreatorSale } from "./digest.js";
-import { appendCommerceSale } from "./commerce.js";
+import { appendCommerceSale, readCommerceDoc, resolveCourseOwnerEmail } from "./commerce.js";
+import { paidOrderFor, serverCoursePrice, serverCreatorShare } from "./pricing.js";
+import { readLearnerAccess, recordLearnerAccess } from "./entitlement.js";
 
 function corsHeaders(event) {
   const origin = String((event.headers || {}).origin || (event.headers || {}).Origin || "");
@@ -189,28 +191,49 @@ export async function handler(event) {
   if (!validEmail(email) || !courseId || !/^[a-z0-9-]+$/i.test(courseId)) {
     return json(event, { error: "Invalid student" }, 400);
   }
+  // This endpoint is public, so it must never write a PAID sale from request data
+  // (that let anyone unlock courses / mint commissions). Paid sales are recorded only by
+  // /api/verify-payment and /api/razorpay-webhook; here we just confirm one exists.
+  const priced = await serverCoursePrice(event.env, courseId).catch(() => ({ ok: false }));
+  const isFree = priced.ok && priced.price === 0;
+  if (!isFree) {
+    let paid = null;
+    for (let attempt = 0; attempt < 2 && !paid; attempt++) {
+      if (attempt) await new Promise((r) => setTimeout(r, 1500));
+      const own = await readLearnerAccess(event.env, email);
+      if (own.courseIds.includes(courseId)) { paid = { courseId }; break; }
+      const ledger = await readCommerceDoc(event.env).catch(() => null);
+      paid = paidOrderFor(ledger && ledger.doc, email, courseId);
+    }
+    if (!paid) return json(event, { ok: false, error: "No purchase found for this classroom" }, 403);
+  }
   const first = firstName(name);
-  const payload = { first, title, instructor, hours, lessons, courseId };
+  const serverTitle = priced.ok && priced.title && priced.title !== courseId ? priced.title : title;
+  const payload = { first, title: serverTitle, instructor, hours, lessons, courseId };
   try {
-    await recordCreatorSale(event.env, {
-      creatorEmail: body.creatorEmail,
-      creatorName: body.creatorName,
-      studentEmail: email,
-      courseId,
-      title,
-      amount: body.amount,
-      shareType: body.shareType,
-      shareRate: body.shareRate
-    }).catch(() => null);
-    // Idempotent atomic mirror into commerce:v1 (covers free/direct enrolls & backup if beacon drops).
-    await appendCommerceSale(event.env, {
-      creatorEmail: body.creatorEmail || "",
-      studentEmail: email,
-      studentName: name,
-      courseId,
-      amount: body.amount,
-      source: body.creatorEmail ? "course_owner" : "welcome"
-    }).catch(() => null);
+    if (isFree) {
+      // Free classroom: record the enrolment (amount 0) with owner/commission from the server.
+      const owner = resolveCourseOwnerEmail(priced.catalogDoc, courseId, "");
+      const share = owner ? await serverCreatorShare(event.env, owner, courseId).catch(() => null) : null;
+      if (share) {
+        await recordCreatorSale(event.env, {
+          ...share,
+          studentEmail: email,
+          courseId,
+          title: serverTitle,
+          amount: 0
+        }).catch(() => null);
+      }
+      await recordLearnerAccess(event.env, email, courseId, { amount: 0 }).catch(() => null);
+      await appendCommerceSale(event.env, {
+        creatorEmail: "",
+        studentEmail: email,
+        studentName: name,
+        courseId,
+        amount: 0,
+        source: owner ? "course_owner" : "welcome"
+      }).catch(() => null);
+    }
     if (typeof event.waitUntil === "function") {
       event.waitUntil(flushCompletedDigests(event.env).catch(() => {}));
     }

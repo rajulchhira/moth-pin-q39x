@@ -44,6 +44,38 @@ export function verifyPaymentSignature({ orderId, paymentId, signature }) {
   return timingSafeEqualHex(expected, String(signature || "").trim());
 }
 
+export function razorpayWebhookSecret() {
+  return envGet("RAZORPAY_WEBHOOK_SECRET");
+}
+
+/** Razorpay webhook: X-Razorpay-Signature = hex HMAC-SHA256(raw body, webhook secret). */
+export function verifyWebhookSignature(rawBody, signature) {
+  const secret = razorpayWebhookSecret();
+  if (!secret) return false;
+  const expected = crypto.createHmac("sha256", secret).update(String(rawBody || ""), "utf8").digest("hex");
+  return timingSafeEqualHex(expected, String(signature || "").trim());
+}
+
+/** GET /v1/orders/:id — the server's own record of amount + notes (courseId, email). */
+export async function fetchRazorpayOrder(orderId) {
+  const auth = razorpayAuthHeader();
+  const id = String(orderId || "").trim();
+  if (!auth || !/^order_[A-Za-z0-9]+$/.test(id)) return null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(`https://api.razorpay.com/v1/orders/${id}`, {
+        headers: { Authorization: auth, Accept: "application/json" }
+      });
+      if (res.ok) {
+        const data = await res.json().catch(() => null);
+        if (data && data.id === id) return data;
+      }
+      if (res.status >= 400 && res.status < 500) return null;
+    } catch { /* retry once */ }
+  }
+  return null;
+}
+
 export async function createRazorpayOrder({ amount, currency, receipt, notes }) {
   const auth = razorpayAuthHeader();
   if (!auth) {

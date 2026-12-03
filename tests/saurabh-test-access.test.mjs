@@ -24,6 +24,7 @@ import {
 } from "../functions/_shared/commerce.js";
 import { CATALOG_KV_KEY } from "../functions/_shared/catalog.js";
 import { onRequest as commerceOnRequest } from "../functions/api/catalog/commerce.js";
+import { learnerCookie } from "../functions/_shared/session.js";
 
 const { recordCreatorSale } = await import("../functions/_shared/digest.js");
 
@@ -288,13 +289,17 @@ test("POST /api/catalog/commerce gives saurabh.rajak.9@gmail.com all KV catalog 
     [COMMERCE_KV_KEY]: JSON.stringify(fixture),
     [CATALOG_KV_KEY]: JSON.stringify(catalogDoc)
   });
-  const env = { SALES: kv };
+  process.env.SESSION_SECRET = process.env.SESSION_SECRET || "test-session-secret-0123456789";
+  const env = { SALES: kv, SESSION_SECRET: process.env.SESSION_SECRET };
+  // my_enrolls needs the signed learner session for that email.
+  const sessionCookie = learnerCookie(TEST_EMAIL_MIXED).split(";")[0];
   const makeReq = (body) => ({
     request: new Request("https://www.bizgarh.com/api/catalog/commerce", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Origin: "https://www.bizgarh.com"
+        Origin: "https://www.bizgarh.com",
+        Cookie: sessionCookie
       },
       body: JSON.stringify(body)
     }),

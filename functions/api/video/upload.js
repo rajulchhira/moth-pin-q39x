@@ -1,5 +1,6 @@
 import { pagesHandler } from "../../_shared/adapt.js";
 import { createUpload, vdoReady } from "../../_shared/vdocipher.js";
+import { readStaffSessionToken } from "../../_shared/session.js";
 
 function cors(origin) {
   const allow = [
@@ -34,6 +35,9 @@ async function handler(event) {
   }
   if (event.httpMethod !== "POST") {
     return json(event, { ok: false, error: "POST only", ready: vdoReady() }, 405);
+  }
+  if (!readStaffSessionToken(event)) {
+    return json(event, { ok: false, error: "Sign in as staff to upload DRM videos", code: "unauthorized", ready: vdoReady() }, 401);
   }
   let body = {};
   try { body = JSON.parse(event.body || "{}"); } catch { body = {}; }

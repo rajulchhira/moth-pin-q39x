@@ -8,6 +8,7 @@
 import crypto from "node:crypto";
 import { salesKv } from "./catalog.js";
 import { mediaBucket, parseRange } from "./media.js";
+import { readStaffSessionToken } from "./session.js";
 
 export const SUPPORT_TICKETS_KV_KEY = "support:tickets:v1";
 export const SUPPORT_ATT_KV_PREFIX = "support:att:";
@@ -178,15 +179,10 @@ export function supportJson(request, body, status) {
 
 export function resolveSupportStaff(request) {
   if (!isTrustedRequest(request)) return null;
-  const email = normEmail(request.headers.get("X-Staff-Email") || "");
-  if (!email || !email.includes("@")) return null;
-  const role = String(request.headers.get("X-Staff-Role") || "").trim().toLowerCase() || "subadmin";
-  const creatorFlag = String(request.headers.get("X-Staff-Creator") || "");
-  return {
-    email,
-    role,
-    creatorEnabled: creatorFlag === "1" || creatorFlag === "true"
-  };
+  // Staff identity = server-signed bg_staff cookie only (X-Staff-* headers are forgeable).
+  const s = readStaffSessionToken(request);
+  if (!s || !s.email || !s.email.includes("@")) return null;
+  return { email: s.email, role: s.role || "subadmin", creatorEnabled: !!s.creator };
 }
 
 export function sanitizeFilename(raw, fallbackExt) {

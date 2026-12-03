@@ -4,8 +4,8 @@
  * PUT  /api/catalog/commerce — control merge write (staff session).
  * POST /api/catalog/commerce —
  *   Staff: merge write (same as PUT).
- *   Trusted origin + body.sale: append one PAID sale (public purchase beacon;
- *   any sub-admin/creator course — same trust model as /api/welcome).
+ *   Trusted origin + body.sale: append one FREE enrolment (public beacon). Paid sales
+ *   are accepted here only from staff; learners' paid sales go through verify-payment.
  *   Trusted origin + body.action=my_enrolls + email: learner's enrolls/courseIds
  *   only (cross-device My Courses hydrate — no full ledger).
  *   Trusted origin + body.action=learner_counts: per-course unique PAID/enroll
@@ -20,6 +20,9 @@ import {
   socialJson
 } from "../../_shared/social-auth.js";
 import { readCatalogDoc } from "../../_shared/catalog.js";
+import { serverCoursePrice } from "../../_shared/pricing.js";
+import { learnerAccessFromDoc, readLearnerAccess } from "../../_shared/entitlement.js";
+import { readLearnerSession } from "../../_shared/session.js";
 import {
   appendCommerceSale,
   catalogCourseIdsForTestAccess,
@@ -87,18 +90,6 @@ function normEmail(email) {
   return String(email || "").trim().toLowerCase();
 }
 
-/** Learner-safe slice: enroll rows + PAID (non-refunded) course ids for one email. */
-function learnerAccessFromDoc(doc, email) {
-  const mail = normEmail(email);
-  const enrolls = (doc?.enrolls || []).filter((e) => e && normEmail(e.email) === mail && e.courseId);
-  const courseIds = new Set(enrolls.map((e) => String(e.courseId)));
-  (doc?.orders || []).forEach((o) => {
-    if (!o || normEmail(o.email) !== mail || !o.courseId) return;
-    if (String(o.status || "").toUpperCase() === "REFUNDED") return;
-    courseIds.add(String(o.courseId));
-  });
-  return { enrolls, courseIds: Array.from(courseIds) };
-}
 
 async function handler(event) {
   const origin = String((event.headers || {}).origin || (event.headers || {}).Origin || "");
@@ -181,7 +172,17 @@ async function handler(event) {
         if (!isTrustedBrowserOrigin(event) && !actor?.email) {
           return socialJson(event, { ok: false, error: "Forbidden", code: "forbidden" }, 403);
         }
-        const email = normEmail(body.email || actor?.email || "");
+        // Learners only see their OWN purchases (signed session); staff may look up anyone.
+        let email = "";
+        if (actor?.email) {
+          email = normEmail(body.email || actor.email);
+        } else {
+          const learner = readLearnerSession(event);
+          if (!learner) {
+            return socialJson(event, { ok: false, error: "Please log in again.", code: "signed_out" }, 401);
+          }
+          email = normEmail(learner.email);
+        }
         if (!email || !email.includes("@")) {
           return socialJson(event, { ok: false, error: "Email required", code: "bad_email" }, 400);
         }
@@ -215,6 +216,13 @@ async function handler(event) {
           }, 503);
         }
         const access = learnerAccessFromDoc(doc || emptyCommerceDoc(), email);
+        const own = await readLearnerAccess(event.env, email);
+        own.courseIds.forEach((cid) => {
+          if (access.courseIds.includes(cid)) return;
+          access.courseIds.push(cid);
+          const item = own.items.find((x) => String(x.courseId) === cid) || {};
+          access.enrolls.push({ email, courseId: cid, at: item.at || "", source: "purchase" });
+        });
         return socialJson(event, {
           ok: true,
           email,
@@ -237,6 +245,17 @@ async function handler(event) {
             appended: false,
             skipped: "test_access"
           });
+        }
+        // Public callers may only record FREE enrolments. Paid sales are written solely by
+        // /api/verify-payment and /api/razorpay-webhook after Razorpay confirms the payment.
+        if (!actor?.email) {
+          const priced = await serverCoursePrice(event.env, sale.courseId).catch(() => ({ ok: false }));
+          if (!priced.ok || priced.price !== 0) {
+            return socialJson(event, { ok: true, appended: false, skipped: "paid_requires_verify" });
+          }
+          sale.amount = 0;
+          sale.net = 0;
+          sale.creatorEmail = "";
         }
         const doc = await appendCommerceSale(event.env, {
           creatorEmail: sale.creatorEmail,
