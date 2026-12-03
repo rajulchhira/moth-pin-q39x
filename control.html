@@ -18,8 +18,8 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="/css/fonts.css?v=hang1">
-  <link rel="stylesheet" href="/css/style.css?v=desk269">
+  <link rel="stylesheet" href="/css/fonts.css?v=desk271">
+  <link rel="stylesheet" href="/css/style.css?v=desk272">
   <link rel="stylesheet" href="/css/admin.css?v=desk265">
   <style>
     .hidden{display:none!important}
@@ -75,8 +75,8 @@
       <button type="button" class="btn btn-primary btn-block" id="staffGoogleBtn">Continue with Google</button>
       <button type="button" class="btn btn-ghost btn-block hidden" id="staffContinue">Continue as <span></span></button>
       <p class="auth-or"><span>or password</span></p>
-      <div class="field"><label>Email</label><input name="email" type="text" inputmode="email" autocomplete="username" placeholder="admin email"></div>
-      <div class="field"><label>Password</label><input name="password" type="password" autocomplete="current-password"></div>
+      <div class="field"><label for="ctlLoginEmail">Email</label><input id="ctlLoginEmail" name="email" type="text" inputmode="email" autocomplete="username" placeholder="admin email"></div>
+      <div class="field"><label for="ctlLoginPassword">Password</label><input id="ctlLoginPassword" name="password" type="password" autocomplete="current-password"></div>
       <div class="field hidden" id="totpWrap"><label>Authenticator code</label><input name="totp" placeholder="000000"></div>
       <p id="staffErr" style="color:#b91c1c;font-weight:800;margin:0;min-height:1.2em"></p>
       <button class="btn btn-primary btn-block" id="staffPassBtn" type="button">Login with password</button>
@@ -272,11 +272,11 @@
         loading = true;
         busy(true);
         var files = [
-          "/js/app.js?v=desk270",
+          "/js/app.js?v=desk272",
           "/js/lms.js?v=desk270",
           "/js/admin-core.js?v=desk270",
           "/js/admin.js?v=desk267",
-          "/js/admin-course.js?v=desk265",
+          "/js/admin-course.js?v=desk272",
           "/js/admin-mentor.js?v=desk3",
           "/js/admin-webinar.js?v=desk249",
           "/js/admin-app.js?v=desk270"

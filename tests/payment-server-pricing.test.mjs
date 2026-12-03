@@ -229,3 +229,14 @@ test("public commerce sale beacon can't write a paid sale, but free enrolments s
   const row = orders(env).find((x) => x.courseId === "freebie");
   assert.equal(Number(row.amount), 0);
 });
+
+test("create-order refuses an order with no learner email (nobody to unlock after paying)", async () => {
+  const env = makeEnv();
+  const rz = stubRazorpay();
+  try {
+    const res = await createOrder(ctx(env, "POST", "/api/create-order", { courseId: "slingshot" }));
+    assert.equal(res.status, 401);
+    assert.equal((await res.json()).code, "signed_out");
+    assert.equal(rz.created.size, 0);
+  } finally { rz.restore(); }
+});

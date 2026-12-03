@@ -5,6 +5,7 @@ import {
   razorpayReady
 } from "../_shared/razorpay.js";
 import { serverCoursePrice } from "../_shared/pricing.js";
+import { readLearnerSession } from "../_shared/session.js";
 
 function cors(origin) {
   const allow = [
@@ -65,7 +66,14 @@ async function handler(event) {
 
   const currency = "INR";
   const receipt = (`course_${courseId}`).slice(0, 40);
-  const email = String(body.email || clientNotes.email || "").trim().toLowerCase().slice(0, 120);
+  // The paid course is unlocked for this email, so an order must carry one: the signed-in
+  // session's email when there is one, else the logged-in browser's. Never an order nobody
+  // can be matched to after paying.
+  const session = readLearnerSession(event);
+  const email = String((session && session.email) || body.email || clientNotes.email || "").trim().toLowerCase().slice(0, 120);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return json(event, { ok: false, code: "signed_out", error: "Please log in before buying this course." }, 401);
+  }
   const notes = { courseId, email, name: String(body.name || clientNotes.name || "").trim().slice(0, 80) };
 
   try {

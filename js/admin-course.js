@@ -382,8 +382,9 @@ const CourseAdmin = {
           <textarea name="description" required ${can ? "" : "readonly"} placeholder="2–4 lines. Plain words.">${adEsc(c.description || "")}</textarea>
         </label>
         <details class="cb-more">
-          <summary>More (hours)</summary>
+          <summary>More (hours, offline learners)</summary>
           <label>Hours<input name="hours" value="${adEsc(c.hours || "")}" ${can ? "" : "readonly"}></label>
+          <label>Offline learners <small>(sold before the course came online; added to Learners Enrolled)</small><input name="offlineLearners" type="number" min="0" step="1" value="${adEsc(c.offlineLearners || "")}" ${can ? "" : "readonly"}></label>
         </details>
         <div class="cb-block">
           <p class="cb-say">What You Will Learn <small>minimum 5, required</small></p>
@@ -1261,6 +1262,7 @@ const CourseAdmin = {
         price: Number(form.price.value),
         old: Number(form.old.value || form.price.value),
         hours: form.hours?.value || c.hours,
+        offlineLearners: Math.max(0, Math.floor(Number(form.offlineLearners?.value) || 0)),
         description: form.description.value.trim(),
         banner,
         learn,

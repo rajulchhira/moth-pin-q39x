@@ -3,7 +3,7 @@
   --teal-dark: #3730a3;
   --teal-soft: #eef2ff;
   --ink: #1e293b;
-  --muted: #64748b;
+  --muted: #5b697e;
   --line: #e2e8f0;
   --bg: #ffffff;
   --gold: #f59e0b;
@@ -2288,6 +2288,7 @@ body.nav-dim::before {
   gap: 32px 40px;
   padding-top: 8px;
 }
+.footer h2,
 .footer h4 {
   color: #e2e8f0;
   font-size: 11px;
@@ -10445,3 +10446,29 @@ html.sm-modal-open body {
 
 /* desk269: course columns never grow past the screen on narrow Android phones. */
 .cd-layout > * { min-width: 0; }
+
+/* desk272: design-skill audit (WCAG AA). Same look: readable grey on white, bigger tap areas, no layout shift. */
+.explore-tile em,
+.explore-trust span,
+.wb-crumb,
+.wb-crumb a,
+.help-faq-hint,
+[data-help-count],
+.mp-head small,
+.mp-ov-facts small,
+.ip-list-copy em { color: var(--muted); }
+.view-all,
+.tr-all { display: inline-block; padding-block: 11px; margin-block: -11px; }
+.wb-crumb a,
+.cd-crumb a { display: inline-block; padding: 13px 4px; margin: -13px -4px; }
+.desk-stars button { padding: 0 3px; margin: 0 -3px; }
+#workingTraders ul.tr-metrics span,
+.help-faq-meta small,
+.wb-list-head p,
+.bc-multi-summary.is-placeholder { color: var(--muted); }
+html:not([data-theme="dark"]) .star { color: #a16207; }
+html:not([data-theme="dark"]) .save { color: #c2410c; }
+html:not([data-theme="dark"]) .review-stars { color: #d97706; }
+.ip-crumb a,
+.cd-ov-meta a { display: inline-block; padding: 13px 4px; margin: -13px -4px; }
+html:not([data-theme="dark"]) .cd-stars span { color: #d97706; }

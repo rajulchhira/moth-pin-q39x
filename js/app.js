@@ -2337,19 +2337,51 @@ function courseLearnerCount(c) {
   const id = String(c?.id || c || "");
   if (!id) return 0;
   const map = getLearnerCountsDoc().counts || {};
-  if (Object.prototype.hasOwnProperty.call(map, id)) return Math.max(0, Number(map[id]) || 0);
-  if (__learnerCountsHydrated) return 0;
+  const offline = courseOfflineLearners(c);
+  if (Object.prototype.hasOwnProperty.call(map, id)) return Math.max(0, Number(map[id]) || 0) + offline;
+  if (__learnerCountsHydrated || offline > 0) return offline;
   const seed = Number(String(c?.learners || "0").replace(/,/g, "")) || 0;
   return seed;
+}
+
+/** Learners who bought the course offline before it came online (Control, course page, More). */
+function courseOfflineLearners(c) {
+  if (!c || typeof c !== "object") return 0;
+  const n = Math.floor(Number(String(c.offlineLearners ?? "0").replace(/,/g, "")) || 0);
+  return Math.max(0, Math.min(n, 10000000));
 }
 
 function courseLearnersDisplay(c) {
   const id = String(c?.id || "");
   const map = getLearnerCountsDoc().counts || {};
-  const hasLive = Object.prototype.hasOwnProperty.call(map, id) || __learnerCountsHydrated;
+  const hasLive = Object.prototype.hasOwnProperty.call(map, id) || __learnerCountsHydrated || courseOfflineLearners(c) > 0;
   const n = courseLearnerCount(c);
   if (hasLive) return n > 0 ? formatLearnerCount(n) : "New";
   return c?.learners || "New";
+}
+
+/** Count the "Learners Enrolled" figure up from 0, once per course per page load. */
+const __countedUp = new Set();
+function animateLearnerCounts(root) {
+  const els = root ? root.querySelectorAll("[data-count-up]") : [];
+  const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  els.forEach((el) => {
+    const target = Math.floor(Number(el.getAttribute("data-count-up")) || 0);
+    const key = el.getAttribute("data-count-key") || "";
+    if (target < 2 || still || __countedUp.has(key)) return;
+    __countedUp.add(key);
+    const start = performance.now();
+    const dur = Math.min(1600, 600 + target / 2);
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / dur);
+      el.textContent = formatLearnerCount(Math.round(target * (1 - Math.pow(1 - t, 3))));
+      if (t < 1) requestAnimationFrame(step);
+    };
+    el.textContent = "0";
+    requestAnimationFrame(step);
+    // Background tabs pause animation frames: always land on the real figure.
+    setTimeout(() => { el.textContent = formatLearnerCount(target); }, dur + 250);
+  });
 }
 
 /** Optimistic +1 after a successful purchase on this device (until next hydrate). */
@@ -7455,7 +7487,7 @@ function footerHTML() {
         </div>
         <nav class="footer-nav" aria-label="Footer">
           <div>
-            <h4>Classroom</h4>
+            <h2>Classroom</h2>
             <a href="/courses">All Courses</a>
             <a href="/option-trading-course">Option trading course</a>
             <a href="/technical-analysis-course">Technical analysis Courses</a>
@@ -7463,7 +7495,7 @@ function footerHTML() {
             <a href="/mentorship">Trading mentorship</a>
           </div>
           <div>
-            <h4>Company</h4>
+            <h2>Company</h2>
             <a href="/about">About Us</a>
             <a href="/become-a-creator">Become a Creator</a>
             <a href="/instructors">Instructors</a>
@@ -9876,7 +9908,7 @@ function courseBuyBoxHTML(c, langs, watchers, extraClass) {
   const commOpen = typeof courseCommunityUnlocked === "function" ? courseCommunityUnlocked(c, false) : false;
   return `<aside class="cd-buy${extraClass ? ` ${extraClass}` : ""}">
         <ul class="cd-facts">
-          <li>${iconSvg("badge")} <span>${typeof courseLearnersDisplay === "function" ? courseLearnersDisplay(c) : c.learners} Learners Enrolled</span></li>
+          <li>${iconSvg("badge")} <span><span data-count-up="${courseLearnerCount(c)}" data-count-key="${escapeHtml(String(c.id || ""))}">${courseLearnersDisplay(c)}</span> Learners Enrolled</span></li>
           <li>${iconSvg("bars")} <span>${courseLevel(c)}</span></li>
           <li>${iconSvg("wifi")} <span>${c.hours} hrs of Content</span></li>
           <li>${iconSvg("chat")} <span>${langs.join(", ")}</span></li>
@@ -10074,6 +10106,7 @@ function renderCoursePage() {
   bindFaqs(box);
   bindOverviewExtras(box);
   if (typeof bindWbMotion === "function") bindWbMotion(box);
+  animateLearnerCounts(box);
 }
 
 function courseThumbHTML(c) {
@@ -12945,6 +12978,53 @@ async function startPublicBoot() {
   });
   window.BizgarhLoader?.done?.();
 }
+/* Accessibility without visual change: tie each `.field` label to its control, name the
+   placeholder-only inputs for screen readers, and add a skip link that shows only on keyboard focus. */
+let __a11ySeq = 0;
+function bizgarhA11yPass(root) {
+  const scope = root && root.querySelectorAll ? root : document;
+  scope.querySelectorAll(".field > label:not([for])").forEach((label) => {
+    if (label.querySelector("input,select,textarea")) return;
+    let ctl = label.nextElementSibling;
+    if (ctl && !/^(INPUT|SELECT|TEXTAREA)$/.test(ctl.tagName)) ctl = ctl.querySelector("input,select,textarea");
+    if (!ctl || ctl.type === "hidden") return;
+    if (!ctl.id) ctl.id = "bg-f" + (++__a11ySeq);
+    label.htmlFor = ctl.id;
+  });
+  scope.querySelectorAll("input[placeholder]:not([aria-label]):not([type=hidden]), textarea[placeholder]:not([aria-label])").forEach((el) => {
+    if ((el.labels && el.labels.length) || el.getAttribute("aria-labelledby")) return;
+    el.setAttribute("aria-label", el.getAttribute("placeholder"));
+  });
+}
+function bizgarhSkipLink() {
+  const main = document.querySelector("main");
+  if (!main || document.querySelector(".bg-skip-link")) return;
+  if (!main.id) main.id = "main-content";
+  if (!main.hasAttribute("tabindex")) main.setAttribute("tabindex", "-1");
+  const style = document.createElement("style");
+  style.textContent = ".bg-skip-link{position:absolute;left:-9999px;top:8px;z-index:100000;padding:10px 16px;border-radius:10px;background:#111827;color:#fff;font-weight:700;text-decoration:none}.bg-skip-link:focus{left:12px}#" + main.id + ":focus{outline:none}";
+  document.head.appendChild(style);
+  const a = document.createElement("a");
+  a.className = "bg-skip-link";
+  a.href = "#" + main.id;
+  a.textContent = "Skip to content";
+  document.body.insertBefore(a, document.body.firstChild);
+}
+function startA11y() {
+  try {
+    bizgarhSkipLink();
+    bizgarhA11yPass(document);
+    let queued = false;
+    new MutationObserver(() => {
+      if (queued) return;
+      queued = true;
+      setTimeout(() => { queued = false; bizgarhA11yPass(document); }, 600);
+    }).observe(document.body, { childList: true, subtree: true });
+  } catch { /* never block the page */ }
+}
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startA11y);
+else setTimeout(startA11y, 0);
+
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startPublicBoot);
 else setTimeout(startPublicBoot, 0);
 /* cache-bust desk200: Creator CRM finance/learning/support + pic4 mesh + profile API connect */

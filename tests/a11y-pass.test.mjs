@@ -1,0 +1,37 @@
+/**
+ * Accessibility pass (no visual change): field labels tied to their controls,
+ * placeholder-only inputs named, keyboard-only skip link.
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const app = fs.readFileSync(path.join(REPO_ROOT, "js/app.js"), "utf8");
+
+test("app.js links .field labels, names placeholder inputs and adds a skip link", () => {
+  assert.match(app, /function bizgarhA11yPass\(root\)/);
+  assert.match(app, /label\.htmlFor = ctl\.id;/);
+  assert.match(app, /el\.setAttribute\("aria-label", el\.getAttribute\("placeholder"\)\)/);
+  assert.match(app, /\.bg-skip-link\{position:absolute;left:-9999px/);
+  assert.match(app, /\.bg-skip-link:focus\{left:12px\}/);
+});
+
+test("Control login fields have real labels", () => {
+  const html = fs.readFileSync(path.join(REPO_ROOT, "control.html"), "utf8");
+  assert.match(html, /<label for="ctlLoginEmail">Email<\/label><input id="ctlLoginEmail"/);
+  assert.match(html, /<label for="ctlLoginPassword">Password<\/label><input id="ctlLoginPassword"/);
+});
+
+test("design-skill audit CSS: readable grey, tap areas, footer headings in order", () => {
+  const css = fs.readFileSync(path.join(REPO_ROOT, "css/style.css"), "utf8");
+  assert.match(css, /--muted: #5b697e;/);
+  assert.match(css, /\.cd-crumb a \{ display: inline-block; padding: 13px 4px; margin: -13px -4px; \}/);
+  assert.match(css, /html:not\(\[data-theme="dark"\]\) \.star \{ color: #a16207; \}/);
+  assert.match(css, /\.footer h2,\n\.footer h4 \{/);
+  assert.match(app, /<h2>Classroom<\/h2>/);
+  const index = fs.readFileSync(path.join(REPO_ROOT, "index.html"), "utf8");
+  assert.match(index, /\/css\/style\.css\?v=desk272/);
+});

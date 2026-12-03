@@ -281,7 +281,8 @@ html.crm-html[data-crm-reduce-motion="1"] .crm-mesh-waves {
   padding: 32px 16px;
 }
 .crm-login-card {
-  width: min(420px, 100%);
+  /* content-box: 54px of padding + border sit outside this width, so keep it inside small phones */
+  width: min(420px, calc(100% - 54px));
   background: var(--crm-login-card-bg);
   border: 1px solid var(--crm-line);
   border-radius: 20px;
