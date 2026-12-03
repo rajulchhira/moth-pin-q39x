@@ -10110,3 +10110,331 @@ html[data-theme="dark"] .contact-file-item { background: #3b414d; border-color: 
 html[data-theme="dark"] .contact-file-name { color: #f1f5f9; }
 html[data-theme="dark"] .contact-attach-err { background: rgba(185, 28, 28, .22); border-top-color: rgba(248, 113, 113, .4); color: #fecaca; }
 html[data-theme="dark"] .tk-att-chip { background: #3b414d; border-color: #555c6b; color: #f1f5f9; }
+
+/* End-of-lesson Study Material popup, live materials bar, and curriculum PDF badges (light theme) */
+html.sm-modal-open,
+html.sm-modal-open body {
+  overflow: hidden;
+}
+.sm-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  background: rgba(15, 23, 42, .52);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: grid;
+  place-items: center;
+  padding: 20px 16px;
+  overflow-y: auto;
+}
+.sm-modal[hidden] { display: none !important; }
+.sm-card {
+  width: min(560px, 100%);
+  max-height: min(90vh, 720px);
+  overflow-y: auto;
+  background: #ffffff;
+  color: #0f172a;
+  border: 1px solid #e2e8f0;
+  border-radius: 22px;
+  padding: 24px 24px 22px;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, .22);
+  text-align: left;
+}
+.sm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.sm-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: #eef2ff;
+  border: 1px solid #c7d2fe;
+  color: #4338ca;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: .02em;
+}
+.sm-pill svg { width: 15px; height: 15px; flex: 0 0 auto; }
+.sm-close-x {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+}
+.sm-close-x:hover { background: #eef2ff; color: #312e81; border-color: #c7d2fe; }
+.sm-eyebrow {
+  font-size: 13px;
+  font-weight: 700;
+  color: #475569;
+  margin: 0 0 6px;
+}
+.sm-title {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -.02em;
+  color: #0f172a;
+  margin: 0 0 6px;
+  line-height: 1.25;
+}
+.sm-sub {
+  font-size: 14px;
+  font-weight: 600;
+  color: #64748b;
+  margin: 0 0 18px;
+  line-height: 1.5;
+}
+.sm-list {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.sm-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 16px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+.sm-item-ico {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: #eef2ff;
+  color: #4f46e5;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+}
+.sm-item-ico svg { width: 22px; height: 22px; }
+.sm-item-info {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: grid;
+  gap: 2px;
+}
+.sm-item-title {
+  font-size: 15px;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.3;
+  word-break: break-word;
+}
+.sm-item-file {
+  font-size: 12px;
+  font-weight: 600;
+  color: #64748b;
+  word-break: break-all;
+}
+.sm-dl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 42px;
+  padding: 0 16px;
+  border-radius: 12px;
+  border: 0;
+  background: #4f46e5;
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 800;
+  cursor: pointer;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  box-shadow: 0 6px 16px rgba(79, 70, 229, .24);
+}
+.sm-dl-btn svg { width: 16px; height: 16px; flex: 0 0 auto; }
+.sm-dl-btn:hover { background: #4338ca; }
+.sm-pending-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fde68a;
+  font-size: 12px;
+  font-weight: 800;
+  flex: 0 0 auto;
+}
+.sm-pending-note {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #92400e;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin: 0 0 14px;
+  line-height: 1.45;
+}
+.sm-next-hint {
+  font-size: 13px;
+  font-weight: 600;
+  color: #475569;
+  margin: 0 0 14px;
+}
+.sm-next-hint strong { color: #0f172a; font-weight: 800; }
+.sm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid #e2e8f0;
+}
+.sm-next-btn {
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 12px;
+  border: 0;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 auto;
+}
+.sm-next-btn:hover { background: #1e293b; }
+.sm-sec-btn {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 12px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 13.5px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.sm-sec-btn:hover { background: #f8fafc; border-color: #94a3b8; color: #0f172a; }
+
+/* In-lesson always-visible PDF Study Material bar */
+.cr-study-bar {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #f5f7ff;
+  border: 1px solid #c7d2fe;
+}
+.cr-study-bar[hidden] { display: none !important; }
+.cr-study-bar-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+}
+.cr-study-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #3730a3;
+}
+.cr-study-badge svg { width: 16px; height: 16px; color: #4f46e5; flex: 0 0 auto; }
+.cr-study-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cr-study-dl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 0;
+  background: #4f46e5;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.cr-study-dl svg { width: 15px; height: 15px; flex: 0 0 auto; }
+.cr-study-dl:hover { background: #4338ca; }
+.cr-study-pending {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: #fef3c7;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+/* Curriculum & lesson list PDF Study Material badges */
+.cd-topic-label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.cd-pdf-badge,
+.cr-item-pdf-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #eef2ff;
+  border: 1px solid #c7d2fe;
+  color: #4338ca;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.cd-res-pdf {
+  gap: 6px;
+  background: #4f46e5;
+  border-color: #4f46e5;
+  color: #ffffff;
+}
+.cd-res-pdf:hover:not([disabled]) { background: #4338ca; border-color: #4338ca; }
+.cd-res-pdf svg { width: 14px; height: 14px; flex: 0 0 auto; }
+.cd-res-pending {
+  background: #fef3c7;
+  border-color: #fde68a;
+  color: #92400e;
+  cursor: default;
+}
+
+@media (max-width: 640px) {
+  .sm-card { padding: 20px 16px 18px; border-radius: 18px; }
+  .sm-title { font-size: 19px; }
+  .sm-item { flex-wrap: wrap; align-items: flex-start; }
+  .sm-dl-btn { width: 100%; }
+  .sm-actions { flex-direction: column; }
+  .sm-next-btn,
+  .sm-sec-btn { width: 100%; }
+  .cr-study-bar-inner { align-items: stretch; }
+  .cr-study-btns,
+  .cr-study-dl { width: 100%; justify-content: center; }
+}

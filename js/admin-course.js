@@ -1154,12 +1154,24 @@ const CourseAdmin = {
         const file = form.pdfFile?.files?.[0];
         if (!file) { toast("Pick a PDF from this computer"); return; }
         let pdfName = file.name;
-        const pdf = await new Promise((resolve, reject) => {
-          const r = new FileReader();
-          r.onload = () => resolve(r.result);
-          r.onerror = () => reject(new Error("Could not read that PDF"));
-          r.readAsDataURL(file);
-        });
+        let pdf = "";
+        const safeSlug = String(file.name || "study-material.pdf").replace(/[^a-zA-Z0-9._-]+/g, "_");
+        if (typeof mediaRemoteReady === "function" && typeof putMediaRemote === "function" && await mediaRemoteReady()) {
+          const uploaded = await putMediaRemote(`pdfs/${courseId}/${Date.now()}-${safeSlug}`, file);
+          pdf = uploaded.src || "";
+        }
+        if (!pdf) {
+          if (file.size > 3 * 1024 * 1024) {
+            toast("Keep PDF under 3 MB for instant site sync (or enable R2 MEDIA storage)");
+            return;
+          }
+          pdf = await new Promise((resolve, reject) => {
+            const r = new FileReader();
+            r.onload = () => resolve(r.result);
+            r.onerror = () => reject(new Error("Could not read that PDF"));
+            r.readAsDataURL(file);
+          });
+        }
         const lesson = {
           id: "v-" + Date.now(),
           t: title,
