@@ -343,11 +343,11 @@ test("Desktop Chrome with Widevine plays while desktop browser without CDM stays
   assert.match(copy.toastText, /Chrome, Safari, Edge, or Firefox/);
 });
 
-test("course.html cache-busts drm.js and app.js to desk259 and drm.js has no contradictory hardcoded toast", () => {
+test("course.html cache-busts drm.js and app.js to desk260 and drm.js has no contradictory hardcoded toast", () => {
   const courseHtml = fs.readFileSync(path.join(REPO_ROOT, "course.html"), "utf8");
-  assert.match(courseHtml, /\/js\/drm\.js\?v=desk259/);
-  assert.match(courseHtml, /\/js\/app\.js\?v=desk259/);
-  assert.match(courseHtml, /\/css\/style\.css\?v=desk259/);
+  assert.match(courseHtml, /\/js\/drm\.js\?v=desk260/);
+  assert.match(courseHtml, /\/js\/app\.js\?v=desk260/);
+  assert.match(courseHtml, /\/css\/style\.css\?v=desk260/);
 
   const drmSrc = fs.readFileSync(path.join(REPO_ROOT, "js/drm.js"), "utf8");
   assert.doesNotMatch(drmSrc, /Open in browser \/ Open in Chrome/);
@@ -674,4 +674,94 @@ test("single-iframe portal guards, non-blocking overlays, and clean single movin
   assert.equal(marks.length, 1, "Must send 1 clean dynamic watermark instead of overlapping stacked annotations");
   assert.equal(marks[0].type, "rtext");
   assert.match(marks[0].text, /saurabh\.rajak\.9@gmail\.com/);
+});
+
+test("poster extraction, non-optimistic play rejection, preplay gesture pass-through, and mobile note-panel bounds", async () => {
+  const Drm = loadDrmModule();
+
+  // Highest-resolution HTTPS poster is selected from VdoCipher getMetaData() posters
+  assert.equal(
+    Drm.pickBestVdoPosterUrl({
+      posters: [
+        { url: "https://cdn01.vdocipher.com/poster/abc.360.jpeg", height: 360 },
+        { url: "https://cdn01.vdocipher.com/poster/abc.720.jpeg", height: 720 },
+        { url: "https://cdn01.vdocipher.com/poster/abc.480.jpeg", height: 480 }
+      ]
+    }),
+    "https://cdn01.vdocipher.com/poster/abc.720.jpeg"
+  );
+  assert.equal(Drm.pickBestVdoPosterUrl({ poster: "https://cdn01.vdocipher.com/poster/fallback.jpeg" }), "https://cdn01.vdocipher.com/poster/fallback.jpeg");
+  assert.equal(Drm.pickBestVdoPosterUrl({ posters: [{ url: "javascript:alert(1)", height: 720 }] }), "");
+
+  // Cross-origin NotAllowedError (or silent postMessage rejection with no 'play' event) must NEVER
+  // flip state.playing to true (prevents stuck Pause icon over a black 0:00 frame on mobile).
+  let latest = null;
+  let blockedCalls = 0;
+  let metaReceived = null;
+  const silentBlockedVideo = {
+    currentTime: 0,
+    duration: 314,
+    paused: true,
+    play() {
+      return Promise.reject(Object.assign(new Error("play() failed"), { name: "NotAllowedError" }));
+    },
+    pause() { this.paused = true; },
+    addEventListener() {},
+    removeEventListener() {}
+  };
+  const fakePlayer = {
+    video: silentBlockedVideo,
+    api: {
+      getMetaData: () => Promise.resolve({
+        duration: 314,
+        posters: [{ url: "https://cdn01.vdocipher.com/poster/test.720.jpeg", height: 720 }]
+      })
+    }
+  };
+  const bridge = Drm.createVdoPlaybackBridge({
+    getPlayer: () => fakePlayer,
+    getVideo: () => null,
+    isVdoMode: () => true,
+    onStateChange: (st) => { latest = st; },
+    onPlayBlocked: () => { blockedCalls++; },
+    onMeta: (m) => { metaReceived = m; }
+  });
+  bridge.attachVdoPlayer(fakePlayer);
+  bridge.play();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(latest.playing, false, "rejected play() must keep playing=false");
+  assert.equal(blockedCalls, 1, "onPlayBlocked must fire on rejected play()");
+  assert.equal(Drm.pickBestVdoPosterUrl(metaReceived), "https://cdn01.vdocipher.com/poster/test.720.jpeg");
+
+  // Even when VdoCipher postMessage play() returns undefined without firing 'play', state.playing stays false
+  const postMsgNoEventVideo = {
+    currentTime: 0,
+    duration: 314,
+    paused: true,
+    play() { return undefined; },
+    pause() { this.paused = true; },
+    addEventListener() {},
+    removeEventListener() {}
+  };
+  const bridge2 = Drm.createVdoPlaybackBridge({
+    getPlayer: () => ({ video: postMsgNoEventVideo }),
+    getVideo: () => null,
+    isVdoMode: () => true,
+    onStateChange: (st) => { latest = st; }
+  });
+  bridge2.attachVdoPlayer({ video: postMsgNoEventVideo });
+  bridge2.play();
+  assert.equal(latest.playing, false, "unconfirmed postMessage play() must not optimistically set playing=true");
+
+  // CSS rules: poster sits above iframe with pointer-events:none; preplay lets center Play & backdrop pass into iframe;
+  // mobile .note-panel uses fixed viewport-clamped inset above .vdo-portal.
+  const cssSrc = fs.readFileSync(path.join(REPO_ROOT, "css/style.css"), "utf8");
+  assert.match(cssSrc, /\.vdo-poster\s*\{[^}]*z-index:\s*4;[^}]*pointer-events:\s*none;/s);
+  assert.match(cssSrc, /\.vdo-overlay\.is-visible\.is-preplay \.vdo-ov-btn-play\s*\{[^}]*pointer-events:\s*none;/s);
+  assert.match(cssSrc, /\.vdo-overlay\.is-visible\.is-preplay \.vdo-ov-btn:not\(\.vdo-ov-btn-play\)[^{]*\{[^}]*pointer-events:\s*auto;/s);
+
+  const vdoPortalZ = Number(cssSrc.match(/\.vdo-portal\s*\{[^}]*z-index:\s*(\d+)\s*;/s)?.[1] || 0);
+  const notePanelZ = Number(cssSrc.match(/\.note-panel\s*\{[^}]*z-index:\s*(\d+)\s*;/s)?.[1] || 0);
+  assert.ok(notePanelZ > vdoPortalZ, `expected .note-panel z-index (${notePanelZ}) > .vdo-portal (${vdoPortalZ})`);
+  assert.match(cssSrc, /@media \(max-width: 980px\)\s*\{\s*\.note-panel\s*\{[^}]*position:\s*fixed;[^}]*left:\s*12px;[^}]*right:\s*12px;/s);
 });

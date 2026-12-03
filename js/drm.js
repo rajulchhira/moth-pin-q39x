@@ -322,10 +322,30 @@ function computeSeekTarget(currentTime, duration, deltaSec) {
   return raw;
 }
 
-function createVdoPlaybackBridge({ getPlayer, getVideo, isVdoMode, onStateChange } = {}) {
+function pickBestVdoPosterUrl(meta) {
+  const posters = Array.isArray(meta?.posters) ? meta.posters : [];
+  let bestUrl = "";
+  let bestScore = -1;
+  for (const p of posters) {
+    const url = typeof p === "string" ? p : String(p?.url || p?.posterUrl || "");
+    if (!url || !/^https?:\/\//i.test(url)) continue;
+    const score = Number(p?.height || p?.width || 0);
+    if (score >= bestScore) {
+      bestScore = score;
+      bestUrl = url;
+    }
+  }
+  if (!bestUrl && typeof meta?.poster === "string" && /^https?:\/\//i.test(meta.poster)) {
+    bestUrl = meta.poster;
+  }
+  return bestUrl;
+}
+
+function createVdoPlaybackBridge({ getPlayer, getVideo, isVdoMode, onStateChange, onPlayBlocked, onMeta } = {}) {
   const state = {
     playing: false,
     ended: false,
+    hasPlayed: false,
     currentTime: 0,
     duration: 0,
     ready: false
@@ -371,6 +391,7 @@ function createVdoPlaybackBridge({ getPlayer, getVideo, isVdoMode, onStateChange
       detachVdoListeners();
       state.playing = false;
       state.ended = false;
+      state.hasPlayed = false;
       state.currentTime = 0;
       state.duration = 0;
       state.ready = false;
@@ -382,6 +403,7 @@ function createVdoPlaybackBridge({ getPlayer, getVideo, isVdoMode, onStateChange
       state.ended = Boolean(v.ended);
       state.currentTime = Number.isFinite(v.currentTime) ? v.currentTime : 0;
       state.duration = Number.isFinite(v.duration) ? v.duration : 0;
+      if (state.playing && state.currentTime > 0.05) state.hasPlayed = true;
       state.ready = true;
       emit();
     },
@@ -391,6 +413,7 @@ function createVdoPlaybackBridge({ getPlayer, getVideo, isVdoMode, onStateChange
       if (!v) return;
       boundVideo = v;
       state.ready = true;
+      state.hasPlayed = false;
       const bind = (ev, fn) => {
         try {
           v.addEventListener?.(ev, fn);
@@ -406,6 +429,7 @@ function createVdoPlaybackBridge({ getPlayer, getVideo, isVdoMode, onStateChange
       bind("playing", () => {
         state.playing = true;
         state.ended = false;
+        state.hasPlayed = true;
         readVdoMetrics(v);
         emit();
       });
@@ -422,6 +446,7 @@ function createVdoPlaybackBridge({ getPlayer, getVideo, isVdoMode, onStateChange
       });
       bind("timeupdate", () => {
         readVdoMetrics(v);
+        if (state.playing && state.currentTime > 0.05) state.hasPlayed = true;
         emit();
       });
       bind("seeked", () => {
@@ -444,11 +469,13 @@ function createVdoPlaybackBridge({ getPlayer, getVideo, isVdoMode, onStateChange
         const metaP = player.api?.getMetaData?.();
         if (metaP && typeof metaP.then === "function") {
           metaP.then((m) => {
+            if (boundVideo !== v) return;
             const d = Number(m?.duration || 0);
             if (Number.isFinite(d) && d > 0 && state.duration <= 0) {
               state.duration = d;
               emit();
             }
+            if (typeof onMeta === "function") onMeta(m);
           }).catch(() => {});
         }
       } catch { /* ignore */ }
@@ -462,12 +489,35 @@ function createVdoPlaybackBridge({ getPlayer, getVideo, isVdoMode, onStateChange
           state.currentTime = 0;
           state.ended = false;
         }
+        // Do NOT optimistically force state.playing = true: cross-origin VdoCipher play()
+        // can reject with NotAllowedError on mobile when the iframe has no user gesture yet.
+        // Real play/playing events (or a resolved non-paused state) confirm playback.
         try {
           const p = vdo.play?.();
-          if (p && typeof p.catch === "function") p.catch(() => {});
-        } catch { /* ignore */ }
-        state.playing = true;
-        emit();
+          if (p && typeof p.then === "function") {
+            p.then(
+              () => {
+                if (boundVideo !== vdo) return;
+                readVdoMetrics(vdo);
+                if (typeof vdo.paused === "boolean" && !vdo.paused && !state.playing) {
+                  state.playing = true;
+                  emit();
+                }
+              },
+              (err) => {
+                if (boundVideo !== vdo) return;
+                readVdoMetrics(vdo);
+                state.playing = false;
+                emit();
+                if (typeof onPlayBlocked === "function") onPlayBlocked(err);
+              }
+            );
+          }
+        } catch (err) {
+          state.playing = false;
+          emit();
+          if (typeof onPlayBlocked === "function") onPlayBlocked(err);
+        }
         return true;
       }
       const hv = activeHtmlVideo();
@@ -478,8 +528,21 @@ function createVdoPlaybackBridge({ getPlayer, getVideo, isVdoMode, onStateChange
       }
       try {
         const p = hv.play?.();
-        if (p && typeof p.catch === "function") p.catch(() => {});
-      } catch { /* ignore */ }
+        if (p && typeof p.then === "function") {
+          p.then(
+            () => {},
+            (err) => {
+              state.playing = false;
+              emit();
+              if (typeof onPlayBlocked === "function") onPlayBlocked(err);
+            }
+          );
+        }
+      } catch (err) {
+        state.playing = false;
+        emit();
+        if (typeof onPlayBlocked === "function") onPlayBlocked(err);
+      }
       return true;
     },
     pause() {
@@ -934,6 +997,8 @@ function renderLearnPage() {
   let overlayScrubbing = false;
   let pseudoFsActive = false;
   let overlayCtl = null;
+  let vdoIframeUnlocked = false;
+  let vdoHasRenderedFrame = false;
   window.__drmTeardown = () => {
     painting = false;
     vdoLoadSeq++;
@@ -1151,10 +1216,36 @@ function renderLearnPage() {
       host.id = "vdoPortal";
       host.className = "vdo-portal";
       host.hidden = true;
-      host.innerHTML = `<span class="vdo-corner tl"></span><span class="vdo-corner tr"></span><span class="vdo-corner bl"></span><span class="vdo-corner br"></span>`;
+      host.innerHTML = `<img id="vdoPoster" class="vdo-poster" alt="" aria-hidden="true" hidden><span class="vdo-corner tl"></span><span class="vdo-corner tr"></span><span class="vdo-corner bl"></span><span class="vdo-corner br"></span>`;
       document.body.appendChild(host);
     }
     return host;
+  }
+  function setVdoPreplay(on) {
+    vdoIframeUnlocked = !on;
+    if (!vdoOverlay) return;
+    vdoOverlay.classList.toggle("is-preplay", Boolean(on) && stage.classList.contains("is-vdo"));
+  }
+  function showVdoPoster(url) {
+    const img = document.getElementById("vdoPoster");
+    if (!img) return;
+    if (!url || vdoHasRenderedFrame) {
+      img.hidden = true;
+      return;
+    }
+    img.src = url;
+    img.hidden = false;
+  }
+  function hideVdoPoster() {
+    const img = document.getElementById("vdoPoster");
+    if (img) img.hidden = true;
+  }
+  function resetVdoPoster() {
+    vdoHasRenderedFrame = false;
+    const img = document.getElementById("vdoPoster");
+    if (!img) return;
+    img.hidden = true;
+    img.removeAttribute("src");
   }
   function placeVdoPortal() {
     const host = document.getElementById("vdoPortal");
@@ -1261,7 +1352,24 @@ function renderLearnPage() {
     getPlayer: () => activeVdoPlayer,
     getVideo: () => video,
     isVdoMode: () => stage.classList.contains("is-vdo"),
+    onMeta: (m) => {
+      const posterUrl = pickBestVdoPosterUrl(m);
+      if (posterUrl) showVdoPoster(posterUrl);
+    },
+    onPlayBlocked: () => {
+      if (stage.classList.contains("is-vdo") && !vdoIframeUnlocked) {
+        setVdoPreplay(true);
+      }
+      overlayCtl?.show(false);
+    },
     onStateChange: (st) => {
+      if (stage.classList.contains("is-vdo") && st?.playing) {
+        setVdoPreplay(false);
+      }
+      if (st?.hasPlayed) {
+        vdoHasRenderedFrame = true;
+        hideVdoPoster();
+      }
       syncControlBar(st);
       overlayCtl?.onPlaybackChange(Boolean(st?.playing));
     }
@@ -1368,7 +1476,9 @@ ${statusLine}`;
     activeVdoPlayer = null;
     stopVdoWatch();
     playbackBridge.reset();
+    resetVdoPoster();
     stage.classList.remove("is-vdo");
+    setVdoPreplay(false);
     stage.style.height = "";
     unmountVdoPortal();
     if (drmChip) drmChip.textContent = "Protected";
@@ -1544,6 +1654,7 @@ ${statusLine}`;
     const frame = createFreshVdoFrame();
     vdoFrame = frame;
     stage.classList.add("is-vdo");
+    setVdoPreplay(true);
     sizeVdoShell();
     mountVdoPortal(badgeLabel, frame);
     reportDrmMode({ mode: "vdocipher", vdoId: videoId, mounted: true });
@@ -2322,6 +2433,7 @@ if (typeof window !== "undefined") {
     buildOrderedVideoSequence,
     getAdjacentLessonIndex,
     computeSeekTarget,
+    pickBestVdoPosterUrl,
     createVdoPlaybackBridge,
     buildVdoEmbedUrl,
     createOverlayVisibilityController,
