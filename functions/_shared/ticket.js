@@ -18,9 +18,12 @@ export async function handler(event) {
   const row = readTicket(id);
   if (!row) return json({ error: "Login ticket expired. Try again." }, 400);
   const out = json({ user: row.user, provider: row.provider || "telegram" });
-  // Telegram tickets are server-signed after Telegram's own hash check → sign the learner in.
-  // (Google still goes through the email-code step, which signs in at verify-otp.)
-  if ((row.provider || "telegram") === "telegram" && row.user && row.user.email) {
+  // Tickets are server-signed: Telegram after its own hash check, Google after our server
+  // exchanged the OAuth code with Google itself. Sign the learner in for a Telegram login or
+  // a Google address Google has verified (Control's Google button relies on this too).
+  const provider = row.provider || "telegram";
+  const verifiedGoogle = provider === "google" && row.user && row.user.emailVerified === true;
+  if ((provider === "telegram" || verifiedGoogle) && row.user && row.user.email) {
     const cookie = learnerCookie(row.user.email);
     if (cookie) out.headers["Set-Cookie"] = cookie;
   }

@@ -1550,7 +1550,8 @@ function studentDrawer(email) {
     <p>Attribution: ${adEsc(u.referredBy||"direct")} ${u.referredAt ? "· "+new Date(u.referredAt).toLocaleDateString("en-IN") : ""}</p>
     <h4>Enrollments & progress</h4>${ens.map((e)=>{
       const p = typeof courseCompletion === "function" ? courseCompletion(email, e.courseId) : { pct: 0 };
-      return `<p>${adEsc(adTitle(e.courseId))} · ${p.pct}%</p>`;
+      const opened = typeof AdminCore.lessonsOpened === "function" ? AdminCore.lessonsOpened(email, e.courseId) : 0;
+      return `<p>${adEsc(adTitle(e.courseId))} · ${p.pct}%${opened ? ` · ${opened} lesson${opened === 1 ? "" : "s"} opened` : ""}</p>`;
     }).join("")||"<p class='muted'>None</p>"}
     <h4>Orders</h4>${ords.map((o)=>`<p>${adEsc(o.id)} · ${badge(o.status)} · ${AdminCore.inr(o.net)} · ${adEsc(o.creatorEmail||"direct")}</p>`).join("")||"<p class='muted'>None</p>"}
     <h4>Certificates</h4>${certList.map((c)=>`<p>${adEsc(adTitle(c.courseId))}</p>`).join("")||"<p class='muted'>None</p>"}
@@ -2692,6 +2693,13 @@ function showAdmin() {
   try {
     applyAdminRoute(parseAdminRoute());
     paint();
+    // Learners' watch progress lives on the server; pull it once and repaint if it changed.
+    if (!window.__bgProgressPulled && typeof AdminCore.hydrateLearnerProgress === "function") {
+      window.__bgProgressPulled = true;
+      AdminCore.hydrateLearnerProgress().then((changed) => {
+        if (changed) { try { paint(); } catch (_) {} }
+      }).catch(() => {});
+    }
   } catch (err) {
     console.error(err);
     const view = document.getElementById("adminView");

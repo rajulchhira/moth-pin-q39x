@@ -2,6 +2,7 @@ import { pagesHandler } from "../../_shared/adapt.js";
 import { issueOtp, vdoReady } from "../../_shared/vdocipher.js";
 import { readLearnerSession, readStaffSessionToken } from "../../_shared/session.js";
 import { canWatchVideo } from "../../_shared/entitlement.js";
+import { recordLearnerProgress } from "../../_shared/progress.js";
 
 function cors(origin) {
   const allow = [
@@ -46,8 +47,9 @@ async function handler(event) {
     return json(event, { ok: false, code: "signed_out", error: "Please log in to watch this lesson." }, 401);
   }
   const email = staff ? staff.email : learner.email;
+  let access = null;
   if (!staff) {
-    const access = await canWatchVideo(event.env, email, body.videoId);
+    access = await canWatchVideo(event.env, email, body.videoId);
     if (!access.ok) return json(event, { ok: false, code: access.code, error: access.error }, access.status);
   }
   try {
@@ -56,6 +58,11 @@ async function handler(event) {
       name: body.name,
       email // watermark always shows the signed-in account, not a typed value
     });
+    // Server-side proof the learner opened this lesson (Control / Creator CRM progress).
+    if (access && access.courseId && access.lessonId) {
+      await recordLearnerProgress(event.env, email, [{ courseId: access.courseId, lessonId: access.lessonId, kind: "open" }])
+        .catch(() => 0);
+    }
     return json(event, { ok: true, ...out });
   } catch (err) {
     return json(event, { ok: false, error: err.message || "Could not unlock this lesson", ready: vdoReady() }, err.status || 500);

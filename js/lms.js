@@ -86,6 +86,12 @@ function markLessonDone(email, courseId, idx) {
   const cur = learnerProgress(email, courseId);
   const lessons = { ...cur.lessons, [idx]: true };
   patchProgress(email, courseId, { lessons });
+  // Also save on the server so Control / Creator CRM and the learner's other devices see it.
+  try {
+    if (typeof window !== "undefined" && typeof window.bizgarhProgressSync === "function") {
+      window.bizgarhProgressSync(email, courseId, idx);
+    }
+  } catch { /* ignore */ }
   return maybeIssueCert(email, courseId);
 }
 function lessonNeedsWatch(l) {

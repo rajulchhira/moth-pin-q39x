@@ -1004,6 +1004,13 @@
     if (app) app.classList.remove("crm-hidden");
     renderShell();
     ensureCrmMesh({ restart: true });
+    // Learners' watch progress lives on the server; pull it once and repaint if it changed.
+    if (!window.__bgProgressPulled && typeof AdminCore !== "undefined" && typeof AdminCore.hydrateLearnerProgress === "function") {
+      window.__bgProgressPulled = true;
+      AdminCore.hydrateLearnerProgress().then((changed) => {
+        if (changed) { try { renderShell(); } catch (_) {} }
+      }).catch(() => {});
+    }
   }
 
   function navSections() {

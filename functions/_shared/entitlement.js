@@ -81,6 +81,14 @@ export function coursesForVideo(catalogDoc, videoId) {
   return out;
 }
 
+/** The lesson id inside this course whose VdoCipher id is videoId ("" if none). */
+export function lessonForVideo(catalogDoc, courseId, videoId) {
+  const id = String(videoId || "").trim();
+  const lessons = catalogDoc && catalogDoc.videos && Array.isArray(catalogDoc.videos[courseId]) ? catalogDoc.videos[courseId] : [];
+  const hit = lessons.find((l) => l && String(l.vdoId || "").trim() === id);
+  return hit && hit.id ? String(hit.id) : "";
+}
+
 function priceOf(catalogDoc, courseId) {
   const edit = catalogDoc?.edits?.[courseId] || {};
   const extra = (Array.isArray(catalogDoc?.extras) ? catalogDoc.extras : []).find((c) => c && String(c.id) === courseId) || {};
@@ -91,9 +99,18 @@ function priceOf(catalogDoc, courseId) {
 
 /**
  * May this learner watch this VdoCipher video?
- * @returns {{ ok:true, courseId } | { ok:false, status, code, error }}
+ * @returns {{ ok:true, courseId, lessonId } | { ok:false, status, code, error }}
  */
 export async function canWatchVideo(env, email, videoId) {
+  const res = await canWatchVideoInner(env, email, videoId);
+  if (res.ok && res.catalog) {
+    res.lessonId = lessonForVideo(res.catalog, res.courseId, videoId);
+    delete res.catalog;
+  }
+  return res;
+}
+
+async function canWatchVideoInner(env, email, videoId) {
   const mail = normEmail(email);
   const cat = await readCatalogDoc(env).catch(() => null);
   if (!cat || !cat.ok) {
@@ -106,15 +123,15 @@ export async function canWatchVideo(env, email, videoId) {
   if (isTestAccessEmail(mail)) {
     const all = new Set(catalogCourseIdsForTestAccess(cat.doc).map(String));
     const hit = courseIds.find((c) => all.has(c)) || courseIds[0];
-    return { ok: true, courseId: hit };
+    return { ok: true, courseId: hit, catalog: cat.doc };
   }
   const free = courseIds.find((c) => priceOf(cat.doc, c) === 0);
-  if (free) return { ok: true, courseId: free };
+  if (free) return { ok: true, courseId: free, catalog: cat.doc };
 
   // Small per-learner key first (cheap, never races); then the shared ledger.
   const own = await readLearnerAccess(env, mail);
   const quick = courseIds.find((c) => own.courseIds.includes(c));
-  if (quick) return { ok: true, courseId: quick };
+  if (quick) return { ok: true, courseId: quick, catalog: cat.doc };
   const res = await readCommerceDoc(env).catch(() => null);
   if (!res || !res.ok) {
     return { ok: false, status: 503, code: "ledger_unavailable", error: "Could not check your course access. Please try again." };
@@ -122,6 +139,6 @@ export async function canWatchVideo(env, email, videoId) {
   const access = learnerAccessFromDoc(res.doc || emptyCommerceDoc(), mail);
   const owned = new Set(access.courseIds);
   const hit = courseIds.find((c) => owned.has(c));
-  if (hit) return { ok: true, courseId: hit };
+  if (hit) return { ok: true, courseId: hit, catalog: cat.doc };
   return { ok: false, status: 403, code: "not_enrolled", error: "This lesson is part of a course you have not bought on this account." };
 }

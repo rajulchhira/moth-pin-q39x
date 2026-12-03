@@ -146,7 +146,8 @@ export function oauthUserFromGoogle(info) {
     password: "",
     providers: ["google"],
     providerId: String((info && info.sub) || email),
-    emailVerified: true,
+    // Google says whether it verified this address; only verified ones get a session.
+    emailVerified: !!(info && (info.email_verified === true || info.email_verified === "true")),
     status: "active",
     created: new Date().toISOString(),
     referredBy: ""

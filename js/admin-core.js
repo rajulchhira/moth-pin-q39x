@@ -1354,6 +1354,43 @@ AdminCore.ensureServerSession = async () => {
   return false;
 };
 
+/**
+ * Pull every learner's watch progress from the server (/api/progress, staff only) into the
+ * local progress store that the Students / Completion views read. Resolves true when
+ * something changed so the caller can repaint. Also keeps "lessons opened" counts.
+ */
+AdminCore.hydrateLearnerProgress = async () => {
+  let data = null;
+  try {
+    const res = await fetch("/api/progress", { credentials: "same-origin", cache: "no-store" });
+    if (!res.ok) return false;
+    data = await res.json().catch(() => null);
+  } catch { return false; }
+  if (!data || !data.ok || !data.learners || typeof data.learners !== "object") return false;
+  const merge = typeof window.bizgarhMergeServerProgress === "function" ? window.bizgarhMergeServerProgress : null;
+  const opened = {};
+  let changed = false;
+  Object.entries(data.learners).forEach(([email, courses]) => {
+    const mail = String(email || "").trim().toLowerCase();
+    if (!mail || !courses || typeof courses !== "object") return;
+    opened[mail] = {};
+    Object.entries(courses).forEach(([cid, c]) => {
+      opened[mail][cid] = Object.keys((c && c.opened) || {}).length;
+      if (merge && merge(mail, cid, c)) changed = true;
+    });
+  });
+  const prevOpened = JSON.stringify(window.__bgLessonsOpened || {});
+  window.__bgLessonsOpened = opened;
+  return changed || prevOpened !== JSON.stringify(opened);
+};
+
+/** Lessons this learner has opened in a course (server-recorded when the video unlocks). */
+AdminCore.lessonsOpened = (email, courseId) => {
+  const m = window.__bgLessonsOpened || {};
+  const row = m[String(email || "").trim().toLowerCase()] || {};
+  return Number(row[courseId] || 0);
+};
+
 AdminCore.adoptPublicUser = () => {
   const u = typeof getUser === "function" ? getUser() : null;
   if (!u?.email) return false;

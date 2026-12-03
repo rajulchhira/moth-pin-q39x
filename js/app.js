@@ -2902,6 +2902,107 @@ async function hydrateMyEnrollsFromRemote() {
   }
 }
 
+/* desk269: watch progress is also saved on the server (/api/progress), so Control,
+   Creator CRM and the learner's other devices see it — it used to live only here. */
+const PROGRESS_API = "/api/progress";
+const __progressQueue = new Map(); // courseId -> Map(idx -> lessonId)
+let __progressTimer = 0;
+function lessonIdAt(courseId, idx) {
+  try {
+    const l = (typeof lessonsFor === "function" ? lessonsFor(courseId) : [])[Number(idx)];
+    return l && l.id ? String(l.id) : "";
+  } catch { return ""; }
+}
+function flushProgressQueue() {
+  __progressTimer = 0;
+  for (const [courseId, items] of Array.from(__progressQueue.entries())) {
+    __progressQueue.delete(courseId);
+    const lessons = Array.from(items.entries()).map(([idx, lessonId]) => ({ idx: Number(idx), lessonId }));
+    if (!lessons.length) continue;
+    try {
+      fetch(PROGRESS_API, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        keepalive: true,
+        body: JSON.stringify({ courseId, lessons })
+      }).catch(() => {});
+    } catch { /* ignore */ }
+  }
+}
+window.bizgarhProgressSync = function (email, courseId, idx) {
+  const u = typeof getUser === "function" ? getUser() : null;
+  if (!u?.email || !courseId || normEmail(u.email) !== normEmail(email)) return;
+  if (typeof isAdminPage === "function" && isAdminPage()) return;
+  const key = String(courseId);
+  const m = __progressQueue.get(key) || new Map();
+  m.set(String(idx), lessonIdAt(key, idx));
+  __progressQueue.set(key, m);
+  if (!__progressTimer) __progressTimer = setTimeout(flushProgressQueue, 600);
+};
+try {
+  window.addEventListener("pagehide", () => {
+    if (__progressTimer) { clearTimeout(__progressTimer); flushProgressQueue(); }
+  });
+} catch { /* ignore */ }
+
+/** Merge one course's server progress into the local store. Lesson ids win; indexes are a fallback. */
+function mergeServerProgress(email, courseId, c) {
+  if (typeof learnerProgress !== "function" || typeof patchProgress !== "function" || !c) return false;
+  const list = typeof lessonsFor === "function" ? lessonsFor(courseId) : [];
+  const done = c.done && typeof c.done === "object" ? c.done : {};
+  const doneIdx = c.doneIdx && typeof c.doneIdx === "object" ? c.doneIdx : {};
+  const byId = Object.keys(done).length > 0;
+  const cur = learnerProgress(email, courseId);
+  const lessons = { ...(cur.lessons || {}) };
+  let changed = false;
+  list.forEach((l, i) => {
+    const hit = byId ? Boolean(l && l.id && done[l.id]) : Boolean(doneIdx[String(i)]);
+    if (hit && !lessons[i]) { lessons[i] = true; changed = true; }
+  });
+  if (changed) patchProgress(email, courseId, { lessons });
+  return changed;
+}
+window.bizgarhMergeServerProgress = mergeServerProgress;
+
+async function hydrateMyProgressFromRemote() {
+  const u = typeof getUser === "function" ? getUser() : null;
+  if (!u?.email) return { ok: false, skipped: "no_user" };
+  if (typeof isAdminPage === "function" && isAdminPage()) return { ok: false, skipped: "admin" };
+  try {
+    const res = await fetch(PROGRESS_API, {
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined
+    });
+    if (!res.ok) return { ok: false, status: res.status };
+    const data = await res.json().catch(() => null);
+    if (!data?.ok || !data.courses) return { ok: false };
+    const mail = normEmail(u.email);
+    let changed = 0;
+    Object.entries(data.courses).forEach(([cid, c]) => { if (mergeServerProgress(mail, cid, c)) changed += 1; });
+    // Upload lessons this device finished before progress was saved on the server.
+    let uploaded = 0;
+    try {
+      const mine = (typeof progressStore === "function" ? progressStore() : {})[mail] || {};
+      Object.entries(mine).forEach(([cid, p]) => {
+        const server = data.courses[cid] || {};
+        const list = typeof lessonsFor === "function" ? lessonsFor(cid) : [];
+        Object.keys((p && p.lessons) || {}).forEach((i) => {
+          if (!p.lessons[i]) return;
+          const lid = list[Number(i)] && list[Number(i)].id;
+          const known = (lid && server.done && server.done[lid]) || (server.doneIdx && server.doneIdx[i]);
+          if (!known) { window.bizgarhProgressSync(mail, cid, Number(i)); uploaded += 1; }
+        });
+      });
+    } catch { /* ignore */ }
+    return { ok: true, changed, uploaded };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+}
+window.hydrateMyProgressFromRemote = hydrateMyProgressFromRemote;
+
 window.hydrateCommerceFromRemote = hydrateCommerceFromRemote;
 window.hydrateMyEnrollsFromRemote = hydrateMyEnrollsFromRemote;
 window.pushCommerceRemote = pushCommerceRemote;
@@ -11907,7 +12008,8 @@ async function startPublicBoot() {
   // Cross-device My Courses (this login's enrolls) + public learner counts — also independent.
   await Promise.all([
     settle(hydrateMyEnrollsFromRemote),
-    settle(hydrateLearnerCountsFromRemote)
+    settle(hydrateLearnerCountsFromRemote),
+    settle(hydrateMyProgressFromRemote)
   ]);
   try {
     window.addEventListener("bizgarh:learner-counts", () => {
