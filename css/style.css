@@ -105,9 +105,10 @@ html.bg-waiting { overflow: hidden; }
 .header {
   position: sticky;
   top: 0;
-  z-index: 70;
+  z-index: 90;
   background: #fff;
   border-bottom: 1px solid var(--line);
+  overflow: visible;
 }
 .header-inner {
   height: var(--header-h);
@@ -115,6 +116,7 @@ html.bg-waiting { overflow: hidden; }
   align-items: center;
   gap: 16px;
   min-width: 0;
+  overflow: visible;
 }
 .logo {
   display: flex;
@@ -241,22 +243,24 @@ html.bg-waiting { overflow: hidden; }
   cursor: pointer;
   font-size: 14.5px;
 }
-.header-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; flex-shrink: 0; }
-.acct-wrap { position: relative; }
+.header-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; flex-shrink: 0; overflow: visible; }
+.acct-wrap { position: relative; overflow: visible; }
 .acct-btn { gap: 4px; }
 .acct-caret { font-size: 11px; opacity: .7; }
 .acct-menu {
   display: none;
   position: absolute;
   right: 0;
-  top: calc(100% + 8px);
-  min-width: 188px;
+  top: calc(100% + 12px);
+  min-width: 210px;
+  width: max-content;
+  max-width: calc(100vw - 24px);
   background: #fff;
-  border: 1px solid var(--line);
+  border: 1px solid #e2e8f0;
   border-radius: 16px;
   padding: 8px;
-  box-shadow: 0 18px 40px rgba(15, 23, 42, .12);
-  z-index: 80;
+  box-shadow: 0 18px 44px rgba(15, 23, 42, .16);
+  z-index: 120;
 }
 .acct-wrap.open .acct-menu,
 .acct-wrap:focus-within .acct-menu { display: grid; gap: 2px; }
@@ -5322,9 +5326,10 @@ a.cd-room:hover {
 }
 
 /* VdoCipher iframe lives on body so no ancestor filter/radius/transform can break HW capture path. */
+/* Keep z-index below sticky header (90), dropdowns (120), mobile nav (86), and modals; raise only in fullscreen. */
 .vdo-portal {
   position: fixed;
-  z-index: 2147483000;
+  z-index: 20;
   margin: 0;
   padding: 0;
   border: 0;
@@ -5342,6 +5347,29 @@ a.cd-room:hover {
   aspect-ratio: auto !important;
   box-shadow: none;
   pointer-events: auto;
+}
+.vdo-portal.is-fs,
+.vdo-portal.is-pseudo-fs {
+  z-index: 2147483000 !important;
+}
+.vdo-portal.is-pseudo-fs,
+.player-shell.is-pseudo-fs {
+  position: fixed !important;
+  inset: 0 !important;
+  left: 0 !important;
+  top: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  max-height: none !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  background: #000 !important;
+  z-index: 2147483000 !important;
+}
+html.vdo-pseudo-fs-lock,
+html.vdo-pseudo-fs-lock body {
+  overflow: hidden !important;
 }
 .vdo-portal[hidden] { display: none !important; }
 .vdo-portal .vdo-frame {
@@ -5376,125 +5404,258 @@ a.cd-room:hover {
   border: 1px solid rgba(255,255,255,.16);
   font-family: Roboto, Arial, sans-serif;
 }
-/* Classroom 5-button playback & lesson navigation bar (below player, light theme, touch-first) */
-.cr-ctrl-bar {
-  margin-top: 10px;
-  padding: 10px 12px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+/* Unified YouTube-style in-video playback & lesson navigation overlay */
+.vdo-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  justify-content: space-between;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  cursor: pointer;
 }
-.cr-ctrl-row {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 8px;
+.vdo-overlay[hidden] { display: none !important; }
+.vdo-ov-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.48) 0%,
+    rgba(0, 0, 0, 0.18) 36%,
+    rgba(0, 0, 0, 0.18) 64%,
+    rgba(0, 0, 0, 0.76) 100%
+  );
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s ease;
+}
+.vdo-overlay.is-visible .vdo-ov-scrim {
+  opacity: 1;
+}
+.vdo-ov-top {
+  position: relative;
+  z-index: 2;
+  display: flex;
   align-items: center;
+  justify-content: flex-start;
+  padding: 10px 84px 0 12px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s ease;
 }
-.cr-ctrl-btn {
+.vdo-overlay.is-visible .vdo-ov-top {
+  opacity: 1;
+}
+.vdo-ov-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.vdo-ov-pill:empty { display: none; }
+.vdo-ov-center {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(10px, 3.2vw, 24px);
+  padding: 0 10px;
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.96);
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+.vdo-overlay.is-visible .vdo-ov-center {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+.vdo-ov-btn {
   appearance: none;
   -webkit-appearance: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-height: 44px;
-  padding: 8px 10px;
-  border-radius: 10px;
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
-  color: #0f172a;
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 1;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(15, 23, 42, 0.66);
+  color: #ffffff;
   cursor: pointer;
   touch-action: manipulation;
-  user-select: none;
-  -webkit-user-select: none;
-  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease, color 0.15s ease;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, transform 0.12s ease, opacity 0.15s ease, border-color 0.15s ease;
 }
-.cr-ctrl-btn:hover:not(:disabled) {
-  background: #eef2ff;
-  border-color: #c7d2fe;
-  color: #3730a3;
+.vdo-ov-btn:hover:not(:disabled) {
+  background: rgba(15, 23, 42, 0.86);
+  border-color: rgba(255, 255, 255, 0.42);
 }
-.cr-ctrl-btn:active:not(:disabled) {
-  transform: scale(0.97);
+.vdo-ov-btn:active:not(:disabled) {
+  transform: scale(0.92);
 }
-.cr-ctrl-btn:focus-visible {
-  outline: 2px solid #4f46e5;
+.vdo-ov-btn:focus-visible {
+  outline: 2px solid #818cf8;
   outline-offset: 2px;
 }
-.cr-ctrl-btn:disabled,
-.cr-ctrl-btn[aria-disabled="true"] {
-  opacity: 0.38;
+.vdo-ov-btn:disabled,
+.vdo-ov-btn[aria-disabled="true"] {
+  opacity: 0.34;
   cursor: not-allowed;
-  background: #f8fafc;
-  color: #64748b;
-  border-color: #e2e8f0;
 }
-.cr-ctrl-btn-primary {
-  background: #4f46e5;
-  border-color: #4f46e5;
-  color: #ffffff;
-  box-shadow: 0 2px 6px rgba(79, 70, 229, 0.25);
-}
-.cr-ctrl-btn-primary:hover:not(:disabled) {
-  background: #4338ca;
-  border-color: #4338ca;
-  color: #ffffff;
-}
-.cr-ctrl-ico {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  flex-shrink: 0;
-}
-.cr-ctrl-ico svg {
-  width: 20px;
-  height: 20px;
+.vdo-ov-btn svg {
+  width: 22px;
+  height: 22px;
   display: block;
 }
-.cr-ctrl-lbl {
-  white-space: nowrap;
+.vdo-ov-btn-play {
+  width: 58px;
+  height: 58px;
+  background: rgba(15, 23, 42, 0.82);
+  border: 1.5px solid rgba(255, 255, 255, 0.34);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.38);
 }
-.cr-ctrl-meta {
+.vdo-ov-btn-play:hover:not(:disabled) {
+  background: rgba(79, 70, 229, 0.92);
+  border-color: rgba(255, 255, 255, 0.55);
+}
+.vdo-ov-btn-play svg {
+  width: 30px;
+  height: 30px;
+}
+.vdo-ov-bottom {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 12px 8px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s ease;
+}
+.vdo-overlay.is-visible .vdo-ov-bottom {
+  opacity: 1;
+  pointer-events: auto;
+}
+.vdo-seek-track {
+  position: relative;
+  width: 100%;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  touch-action: none;
+}
+.vdo-seek-rail {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.28);
+  overflow: visible;
+}
+.vdo-seek-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 0%;
+  border-radius: 999px;
+  background: #6366f1;
+}
+.vdo-seek-thumb {
+  position: absolute;
+  top: 50%;
+  left: 0%;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.vdo-ov-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 0 2px;
+}
+.vdo-ov-time {
+  color: #f8fafc;
   font-size: 12px;
   font-weight: 600;
-  color: #64748b;
   font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
+}
+.vdo-ov-fs {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #ffffff;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.vdo-ov-fs:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+.vdo-ov-fs svg {
+  width: 22px;
+  height: 22px;
+  display: block;
+}
+.player-shell.has-vdo-overlay .player-ui,
+.player-shell.has-vdo-overlay .yt-bigplay,
+.player-shell.has-vdo-overlay .yt-skip-side,
+.player-shell.has-vdo-overlay .yt-bezel {
+  display: none !important;
 }
 @media (max-width: 560px) {
-  .cr-ctrl-bar {
-    padding: 8px;
-    gap: 6px;
+  .vdo-ov-center {
+    gap: 10px;
   }
-  .cr-ctrl-row {
-    gap: 5px;
+  .vdo-ov-btn {
+    width: 40px;
+    height: 40px;
   }
-  .cr-ctrl-btn {
-    flex-direction: column;
-    gap: 3px;
-    min-height: 50px;
-    padding: 6px 4px;
-    font-size: 11px;
-    border-radius: 9px;
+  .vdo-ov-btn svg {
+    width: 20px;
+    height: 20px;
   }
-  .cr-ctrl-ico,
-  .cr-ctrl-ico svg {
-    width: 19px;
-    height: 19px;
+  .vdo-ov-btn-play {
+    width: 52px;
+    height: 52px;
+  }
+  .vdo-ov-btn-play svg {
+    width: 28px;
+    height: 28px;
+  }
+  .vdo-ov-bottom {
+    padding: 0 10px 6px;
   }
 }
 /* Fake the rounded look with corner cut-outs: clipping the iframe itself would
@@ -5510,7 +5671,8 @@ a.cd-room:hover {
 .vdo-corner.tr { top: 0; right: 0; background: radial-gradient(circle 14px at 0 100%, transparent 0 13.4px, var(--vdo-surround, #fff) 13.6px); }
 .vdo-corner.bl { bottom: 0; left: 0; background: radial-gradient(circle 14px at 100% 0, transparent 0 13.4px, var(--vdo-surround, #fff) 13.6px); }
 .vdo-corner.br { bottom: 0; right: 0; background: radial-gradient(circle 14px at 0 0, transparent 0 13.4px, var(--vdo-surround, #fff) 13.6px); }
-.vdo-portal.is-fs .vdo-corner { display: none; }
+.vdo-portal.is-fs .vdo-corner,
+.vdo-portal.is-pseudo-fs .vdo-corner { display: none; }
 .drm-debug {
   position: fixed;
   right: 12px;
@@ -6260,7 +6422,7 @@ html.drm-vdo .player-shell.is-vdo {
   position: fixed;
   inset: 0;
   background: rgba(7, 11, 24, .46);
-  z-index: 65;
+  z-index: 85;
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
 }
@@ -6273,7 +6435,7 @@ html.drm-vdo .player-shell.is-vdo {
   bottom: 0;
   width: min(360px, 88vw);
   background: #fff;
-  z-index: 66;
+  z-index: 86;
   padding: calc(var(--header-h) + env(safe-area-inset-top, 0px) + 12px) 20px calc(20px + env(safe-area-inset-bottom, 0px));
   transform: translateX(108%);
   transition: transform .34s cubic-bezier(.22, 1, .36, 1);
@@ -6333,7 +6495,14 @@ html.drm-vdo .player-shell.is-vdo {
 @media (max-width: 980px) {
   :root { --header-h: 60px; }
   .mobile-nav { display: flex; }
-  .header { z-index: 80; }
+  .header { z-index: 90; }
+  .acct-menu {
+    right: -44px;
+    top: calc(100% + 12px);
+    min-width: 210px;
+    max-width: calc(100vw - 24px);
+    z-index: 120;
+  }
   .header-inner { gap: 10px; justify-content: space-between; }
   .menu-toggle { margin-left: auto; z-index: 82; }
   .logo { min-width: 0; }

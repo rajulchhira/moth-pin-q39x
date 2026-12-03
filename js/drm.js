@@ -440,6 +440,18 @@ function createVdoPlaybackBridge({ getPlayer, getVideo, isVdoMode, onStateChange
       try {
         if (typeof v.paused === "boolean") state.playing = !v.paused;
       } catch { /* ignore */ }
+      try {
+        const metaP = player.api?.getMetaData?.();
+        if (metaP && typeof metaP.then === "function") {
+          metaP.then((m) => {
+            const d = Number(m?.duration || 0);
+            if (Number.isFinite(d) && d > 0 && state.duration <= 0) {
+              state.duration = d;
+              emit();
+            }
+          }).catch(() => {});
+        }
+      } catch { /* ignore */ }
       emit();
     },
     play() {
@@ -517,37 +529,162 @@ function createVdoPlaybackBridge({ getPlayer, getVideo, isVdoMode, onStateChange
       state.ended = false;
       emit();
       return target;
+    },
+    seekToTime(sec) {
+      const target = computeSeekTarget(0, state.duration, Number(sec) || 0);
+      const vdo = activeVdoVideo();
+      if (vdo) {
+        readVdoMetrics(vdo);
+        const clamped = computeSeekTarget(0, state.duration, Number(sec) || 0);
+        try { vdo.currentTime = clamped; } catch { /* ignore */ }
+        state.currentTime = clamped;
+        if (clamped < state.duration || !state.duration) state.ended = false;
+        emit();
+        return clamped;
+      }
+      const hv = activeHtmlVideo();
+      if (!hv) return 0;
+      const dur = Number.isFinite(hv.duration) && hv.duration > 0 ? hv.duration : state.duration;
+      const clamped = computeSeekTarget(0, dur, Number(sec) || 0);
+      hv.currentTime = clamped;
+      state.currentTime = clamped;
+      if (dur > 0) state.duration = dur;
+      state.ended = false;
+      emit();
+      return clamped;
+    },
+    seekToRatio(ratio) {
+      const clampedRatio = Math.max(0, Math.min(1, Number(ratio) || 0));
+      const vdo = activeVdoVideo();
+      if (vdo) readVdoMetrics(vdo);
+      const hv = activeHtmlVideo();
+      const dur = vdo
+        ? state.duration
+        : (Number.isFinite(hv?.duration) && hv.duration > 0 ? hv.duration : state.duration);
+      if (!(dur > 0)) return 0;
+      return this.seekToTime(dur * clampedRatio);
     }
   };
 }
 
-function buildPlayerControlBarHTML() {
-  return `<div class="cr-ctrl-bar" id="playerCtrlBar" role="region" aria-label="Playback and lesson controls">
-    <div class="cr-ctrl-row">
-      <button type="button" class="cr-ctrl-btn" id="ctrlPrevLesson" data-ctrl="prev-lesson" aria-label="Previous video" title="Previous video (Shift+P)">
-        <span class="cr-ctrl-ico">${ytIcon("prevLesson")}</span>
-        <span class="cr-ctrl-lbl">Prev</span>
-      </button>
-      <button type="button" class="cr-ctrl-btn" id="ctrlBack10" data-ctrl="back-10" aria-label="Rewind 10 seconds" title="Back 10 seconds (J)">
-        <span class="cr-ctrl-ico">${ytIcon("back10")}</span>
-        <span class="cr-ctrl-lbl">-10s</span>
-      </button>
-      <button type="button" class="cr-ctrl-btn cr-ctrl-btn-primary" id="ctrlPlayPause" data-ctrl="play-pause" aria-label="Play" aria-pressed="false" title="Play / Pause (K)">
-        <span class="cr-ctrl-ico" id="ctrlPlayIco">${ytIcon("play")}</span>
-        <span class="cr-ctrl-lbl" id="ctrlPlayLbl">Play</span>
-      </button>
-      <button type="button" class="cr-ctrl-btn" id="ctrlFwd10" data-ctrl="fwd-10" aria-label="Forward 10 seconds" title="Forward 10 seconds (L)">
-        <span class="cr-ctrl-ico">${ytIcon("fwd10")}</span>
-        <span class="cr-ctrl-lbl">+10s</span>
-      </button>
-      <button type="button" class="cr-ctrl-btn" id="ctrlNextLesson" data-ctrl="next-lesson" aria-label="Next video" title="Next video (Shift+N)">
-        <span class="cr-ctrl-ico">${ytIcon("nextLesson")}</span>
-        <span class="cr-ctrl-lbl">Next</span>
-      </button>
+const OVERLAY_HIDE_DELAY_MS = 3000;
+
+function buildVdoEmbedUrl(otp, playbackInfo) {
+  return "https://player.vdocipher.com/v2/?otp=" + encodeURIComponent(String(otp || ""))
+    + "&playbackInfo=" + encodeURIComponent(String(playbackInfo || ""))
+    + "&controls=off&primaryColor=4F46E5";
+}
+
+function createOverlayVisibilityController({
+  delayMs = OVERLAY_HIDE_DELAY_MS,
+  isPlaying = () => false,
+  isScrubbing = () => false,
+  onVisibilityChange = () => {},
+  schedule = (fn, ms) => setTimeout(fn, ms),
+  cancel = (id) => clearTimeout(id)
+} = {}) {
+  let visible = true;
+  let timer = null;
+  let lastPlaying = Boolean(isPlaying());
+
+  const clearHideTimer = () => {
+    if (timer != null) {
+      cancel(timer);
+      timer = null;
+    }
+  };
+  const setVis = (next) => {
+    const b = Boolean(next);
+    if (visible !== b) {
+      visible = b;
+      onVisibilityChange(visible);
+    }
+  };
+  const armHideTimer = () => {
+    clearHideTimer();
+    if (!visible || !isPlaying() || isScrubbing()) return;
+    timer = schedule(() => {
+      timer = null;
+      if (isPlaying() && !isScrubbing()) setVis(false);
+    }, delayMs);
+  };
+
+  return {
+    isVisible() {
+      return visible;
+    },
+    show(autoHideIfPlaying = true) {
+      setVis(true);
+      if (autoHideIfPlaying) armHideTimer();
+      else clearHideTimer();
+    },
+    hide(force = false) {
+      clearHideTimer();
+      if (!force && (!isPlaying() || isScrubbing())) return;
+      setVis(false);
+    },
+    toggleOnBackdropTap() {
+      if (!visible) {
+        this.show(true);
+        return true;
+      }
+      if (isPlaying() && !isScrubbing()) {
+        this.hide(true);
+        return false;
+      }
+      this.show(false);
+      return true;
+    },
+    onControlInteract() {
+      this.show(true);
+    },
+    onPlaybackChange(playing) {
+      const nowPlaying = Boolean(playing);
+      if (nowPlaying) {
+        if (visible && timer == null) armHideTimer();
+      } else if (lastPlaying) {
+        this.show(false);
+      }
+      lastPlaying = nowPlaying;
+    },
+    onScrubChange(scrubbing) {
+      if (scrubbing) {
+        clearHideTimer();
+        setVis(true);
+      } else if (visible) {
+        armHideTimer();
+      }
+    },
+    destroy() {
+      clearHideTimer();
+    }
+  };
+}
+
+function buildVideoOverlayHTML() {
+  return `<div class="vdo-overlay is-visible" id="vdoOverlay" role="region" aria-label="Video player controls">
+    <div class="vdo-ov-scrim" aria-hidden="true"></div>
+    <div class="vdo-ov-top">
+      <span class="vdo-ov-pill" id="ctrlLessonPos"></span>
     </div>
-    <div class="cr-ctrl-meta">
-      <span class="cr-ctrl-pos" id="ctrlLessonPos"></span>
-      <span class="cr-ctrl-time" id="ctrlTime">0:00</span>
+    <div class="vdo-ov-center">
+      <button type="button" class="vdo-ov-btn" id="ctrlPrevLesson" data-ctrl="prev-lesson" aria-label="Previous video" title="Previous video (Shift+P)">${ytIcon("prevLesson")}</button>
+      <button type="button" class="vdo-ov-btn" id="ctrlBack10" data-ctrl="back-10" aria-label="Rewind 10 seconds" title="Back 10 seconds (J)">${ytIcon("back10")}</button>
+      <button type="button" class="vdo-ov-btn vdo-ov-btn-play" id="ctrlPlayPause" data-ctrl="play-pause" aria-label="Play" aria-pressed="false" title="Play / Pause (K)"><span id="ctrlPlayIco">${ytIcon("play")}</span></button>
+      <button type="button" class="vdo-ov-btn" id="ctrlFwd10" data-ctrl="fwd-10" aria-label="Forward 10 seconds" title="Forward 10 seconds (L)">${ytIcon("fwd10")}</button>
+      <button type="button" class="vdo-ov-btn" id="ctrlNextLesson" data-ctrl="next-lesson" aria-label="Next video" title="Next video (Shift+N)">${ytIcon("nextLesson")}</button>
+    </div>
+    <div class="vdo-ov-bottom">
+      <div class="vdo-seek-track" id="vdoSeekTrack" role="slider" aria-label="Seek video" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
+        <div class="vdo-seek-rail">
+          <div class="vdo-seek-fill" id="vdoSeekFill"></div>
+          <div class="vdo-seek-thumb" id="vdoSeekThumb"></div>
+        </div>
+      </div>
+      <div class="vdo-ov-meta">
+        <span class="vdo-ov-time" id="ctrlTime">0:00 / 0:00</span>
+        <button type="button" class="vdo-ov-fs" id="ctrlFullscreen" data-ctrl="fullscreen" aria-label="Full screen" title="Full screen (F)">${ytIcon("fs")}</button>
+      </div>
     </div>
   </div>`;
 }
@@ -717,8 +854,8 @@ function renderLearnPage() {
             </ul>
             <button type="button" class="btn btn-primary" id="keysClose">Got it</button>
           </div>
+          ${buildVideoOverlayHTML()}
         </div>
-        ${buildPlayerControlBarHTML()}
         ${onCoursePage ? `<h2 class="cr-lesson-title" id="lessonTitle">${escapeHtml(LESSONS[0].t)}</h2>` : `<h1 class="cr-lesson-title" id="lessonTitle">${escapeHtml(LESSONS[0].t)}</h1>`}
         <p class="muted" style="margin-top:6px">${c.title} · ${c.instructor}</p>
         ${onCoursePage ? `<p class="cr-note">Watermarked to <strong>${escapeHtml(user.email)}</strong>. Recording or sharing is a license breach.</p>` : ""}
@@ -751,16 +888,21 @@ function renderLearnPage() {
   const blackout = document.getElementById("drmBlackout");
   const loadEl = document.getElementById("playerLoad");
   const stage = document.getElementById("drmStage");
+  stage?.classList.add("has-vdo-overlay");
   const titleEl = document.getElementById("lessonTitle");
+  const vdoOverlay = document.getElementById("vdoOverlay");
   const ctrlPrevLesson = document.getElementById("ctrlPrevLesson");
   const ctrlBack10 = document.getElementById("ctrlBack10");
   const ctrlPlayPause = document.getElementById("ctrlPlayPause");
   const ctrlPlayIco = document.getElementById("ctrlPlayIco");
-  const ctrlPlayLbl = document.getElementById("ctrlPlayLbl");
   const ctrlFwd10 = document.getElementById("ctrlFwd10");
   const ctrlNextLesson = document.getElementById("ctrlNextLesson");
   const ctrlLessonPos = document.getElementById("ctrlLessonPos");
   const ctrlTime = document.getElementById("ctrlTime");
+  const ctrlFullscreen = document.getElementById("ctrlFullscreen");
+  const vdoSeekTrack = document.getElementById("vdoSeekTrack");
+  const vdoSeekFill = document.getElementById("vdoSeekFill");
+  const vdoSeekThumb = document.getElementById("vdoSeekThumb");
   const seekWrap = document.getElementById("seekWrap");
   const bufBar = document.getElementById("bufBar");
   const playBar = document.getElementById("playBar");
@@ -789,6 +931,9 @@ function renderLearnPage() {
   let vdoLoadSeq = 0;
   let activeVdoPlayer = null;
   let stageResizeObs = null;
+  let overlayScrubbing = false;
+  let pseudoFsActive = false;
+  let overlayCtl = null;
   window.__drmTeardown = () => {
     painting = false;
     vdoLoadSeq++;
@@ -796,8 +941,13 @@ function renderLearnPage() {
     clearInterval(wmTimer);
     clearTimeout(waitTimer);
     clearInterval(vdoWatch);
+    try { overlayCtl?.destroy(); } catch { /* ignore */ }
     try { stageResizeObs?.disconnect(); } catch { /* ignore */ }
     stageResizeObs = null;
+    document.documentElement.classList.remove("vdo-pseudo-fs-lock");
+    stage?.classList.remove("is-pseudo-fs");
+    const host = document.getElementById("vdoPortal");
+    if (host) host.classList.remove("is-pseudo-fs", "is-fs");
     clearVdo();
     drmCtl.abort();
   };
@@ -1009,8 +1159,11 @@ function renderLearnPage() {
   function placeVdoPortal() {
     const host = document.getElementById("vdoPortal");
     if (!host || host.hidden || !stage.classList.contains("is-vdo")) return;
-    const fs = document.fullscreenElement === host || document.fullscreenElement === stage;
-    host.classList.toggle("is-fs", fs);
+    const nativeFs = document.fullscreenElement === host || document.fullscreenElement === stage
+      || document.webkitFullscreenElement === host || document.webkitFullscreenElement === stage;
+    const fs = nativeFs || pseudoFsActive;
+    host.classList.toggle("is-fs", nativeFs);
+    host.classList.toggle("is-pseudo-fs", !nativeFs && pseudoFsActive);
     if (fs) {
       host.style.left = "0";
       host.style.top = "0";
@@ -1054,6 +1207,15 @@ function renderLearnPage() {
       try { el.remove(); } catch { /* ignore */ }
     });
   }
+  function syncOverlayVisibility(vis) {
+    if (!vdoOverlay) return;
+    vdoOverlay.classList.toggle("is-visible", Boolean(vis));
+    vdoOverlay.classList.toggle("is-hidden", !vis);
+  }
+  function attachOverlayTo(container) {
+    if (!vdoOverlay || !container) return;
+    if (vdoOverlay.parentElement !== container) container.appendChild(vdoOverlay);
+  }
   function syncControlBar(st) {
     const prevIdx = getAdjacentLessonIndex(videoSequence, currentLesson, -1);
     const nextIdx = getAdjacentLessonIndex(videoSequence, currentLesson, 1);
@@ -1070,31 +1232,47 @@ function renderLearnPage() {
     }
     if (ctrlLessonPos) {
       if (seqPos >= 0 && videoSequence.length > 0) {
-        ctrlLessonPos.textContent = `Lesson ${seqPos + 1} of ${videoSequence.length}`;
+        ctrlLessonPos.textContent = `Lesson ${seqPos + 1} / ${videoSequence.length}`;
       } else {
         ctrlLessonPos.textContent = "";
       }
     }
     const isPlaying = Boolean(st?.playing);
     const isEnded = Boolean(st?.ended);
-    if (ctrlPlayPause && ctrlPlayIco && ctrlPlayLbl) {
+    if (ctrlPlayPause && ctrlPlayIco) {
       ctrlPlayIco.innerHTML = ytIcon(isPlaying ? "pause" : (isEnded ? "replay" : "play"));
-      ctrlPlayLbl.textContent = isPlaying ? "Pause" : (isEnded ? "Replay" : "Play");
       ctrlPlayPause.setAttribute("aria-label", isPlaying ? "Pause" : (isEnded ? "Replay" : "Play"));
       ctrlPlayPause.setAttribute("aria-pressed", isPlaying ? "true" : "false");
     }
+    const cur = Math.max(0, Number(st?.currentTime || 0));
+    const dur = Math.max(0, Number(st?.duration || 0));
+    const pct = dur > 0 ? Math.max(0, Math.min(100, (cur / dur) * 100)) : 0;
     if (ctrlTime) {
-      const cur = Number(st?.currentTime || 0);
-      const dur = Number(st?.duration || 0);
-      ctrlTime.textContent = dur > 0 ? `${fmt(cur)} / ${fmt(dur)}` : fmt(cur);
+      ctrlTime.textContent = dur > 0 ? `${fmt(cur)} / ${fmt(dur)}` : `${fmt(cur)} / 0:00`;
+    }
+    if (vdoSeekFill) vdoSeekFill.style.width = pct.toFixed(2) + "%";
+    if (vdoSeekThumb) vdoSeekThumb.style.left = pct.toFixed(2) + "%";
+    if (vdoSeekTrack) {
+      vdoSeekTrack.setAttribute("aria-valuenow", String(Math.round(pct)));
+      vdoSeekTrack.setAttribute("aria-valuetext", dur > 0 ? `${fmt(cur)} of ${fmt(dur)}` : fmt(cur));
     }
   }
   const playbackBridge = createVdoPlaybackBridge({
     getPlayer: () => activeVdoPlayer,
     getVideo: () => video,
     isVdoMode: () => stage.classList.contains("is-vdo"),
-    onStateChange: (st) => syncControlBar(st)
+    onStateChange: (st) => {
+      syncControlBar(st);
+      overlayCtl?.onPlaybackChange(Boolean(st?.playing));
+    }
   });
+  overlayCtl = createOverlayVisibilityController({
+    delayMs: OVERLAY_HIDE_DELAY_MS,
+    isPlaying: () => Boolean(playbackBridge.getState().playing),
+    isScrubbing: () => overlayScrubbing,
+    onVisibilityChange: syncOverlayVisibility
+  });
+  syncOverlayVisibility(true);
 
   function mountVdoPortal(badgeText, frameEl) {
     const targetFrame = frameEl || vdoFrame;
@@ -1103,6 +1281,7 @@ function renderLearnPage() {
     // Always purge any stale iframe so #vdoPortal can never stack two DRM iframes on top of each other.
     purgeVdoPortalFrames(targetFrame);
     if (targetFrame.parentElement !== host) host.appendChild(targetFrame);
+    attachOverlayTo(host);
     let badge = host.querySelector(".vdo-drm-badge");
     if (!badge) {
       badge = document.createElement("span");
@@ -1120,8 +1299,12 @@ function renderLearnPage() {
   }
   function unmountVdoPortal() {
     purgeVdoPortalFrames(null);
+    attachOverlayTo(stage);
     const host = document.getElementById("vdoPortal");
-    if (host) host.hidden = true;
+    if (host) {
+      host.classList.remove("is-pseudo-fs", "is-fs");
+      host.hidden = true;
+    }
     document.documentElement.classList.remove("drm-vdo");
   }
   const DRM_DEBUG = new URLSearchParams(location.search).get("drmdebug") === "1";
@@ -1237,6 +1420,7 @@ ${statusLine}`;
     endCard.classList.remove("is-upsell");
     if (endCard.parentElement !== stage) stage.appendChild(endCard);
     if (vdoFrame) vdoFrame.style.pointerEvents = "";
+    if (vdoOverlay) vdoOverlay.hidden = false;
     const host = document.getElementById("vdoPortal");
     if (host && stage.classList.contains("is-vdo")) host.style.visibility = "";
   }
@@ -1250,6 +1434,7 @@ ${statusLine}`;
     const nextIdx = getAdjacentLessonIndex(videoSequence, currentLesson, 1);
     const hasNextLesson = nextIdx >= 0;
     endCard.hidden = false;
+    if (vdoOverlay) vdoOverlay.hidden = true;
     if (vdoFrame) vdoFrame.style.pointerEvents = "none";
     const host = document.getElementById("vdoPortal");
     if (host && stage.classList.contains("is-vdo")) {
@@ -1367,9 +1552,7 @@ ${statusLine}`;
     if (isStale()) return;
     await ensureVdoPlayerApi().catch(() => {});
     if (isStale()) return;
-    const src = "https://player.vdocipher.com/v2/?otp=" + encodeURIComponent(data.otp)
-      + "&playbackInfo=" + encodeURIComponent(data.playbackInfo)
-      + "&primaryColor=4F46E5";
+    const src = buildVdoEmbedUrl(data.otp, data.playbackInfo);
     await new Promise((resolve, reject) => {
       const t = setTimeout(() => reject(new Error("DRM player timed out")), 20000);
       const onLoad = () => {
@@ -1408,6 +1591,7 @@ ${statusLine}`;
     const isStale = () => drmCtl.signal.aborted || myLoadSeq !== vdoLoadSeq;
     currentLesson = i;
     syncControlBar(playbackBridge.getState());
+    overlayCtl?.show(false);
     const watcher = getUser();
     if (watcher && c?.id && typeof patchProgress === "function") {
       patchProgress(watcher.email, c.id, { lastIdx: i });
@@ -1576,24 +1760,84 @@ ${statusLine}`;
   }
   ctrlPrevLesson?.addEventListener("click", (e) => {
     e.stopPropagation();
+    overlayCtl?.onControlInteract();
     goPrevLesson();
   });
   ctrlBack10?.addEventListener("click", (e) => {
     e.stopPropagation();
+    overlayCtl?.onControlInteract();
     playbackBridge.seekBy(-10);
   });
   ctrlPlayPause?.addEventListener("click", (e) => {
     e.stopPropagation();
     playbackBridge.togglePlay();
+    overlayCtl?.onControlInteract();
   });
   ctrlFwd10?.addEventListener("click", (e) => {
     e.stopPropagation();
+    overlayCtl?.onControlInteract();
     playbackBridge.seekBy(10);
   });
   ctrlNextLesson?.addEventListener("click", (e) => {
     e.stopPropagation();
+    overlayCtl?.onControlInteract();
     goNextLesson({ allowComplete: false });
   });
+  if (vdoOverlay) {
+    vdoOverlay.addEventListener("click", (e) => {
+      if (e.target.closest("button, .vdo-seek-track")) return;
+      e.stopPropagation();
+      overlayCtl?.toggleOnBackdropTap();
+    });
+    vdoOverlay.addEventListener("pointermove", (e) => {
+      if (e.pointerType === "mouse") overlayCtl?.onControlInteract();
+    });
+  }
+  if (vdoSeekTrack) {
+    const ratioFromClientX = (clientX) => {
+      const r = vdoSeekTrack.getBoundingClientRect();
+      if (!(r.width > 0)) return 0;
+      return Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+    };
+    vdoSeekTrack.addEventListener("click", (e) => e.stopPropagation());
+    vdoSeekTrack.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      overlayScrubbing = true;
+      vdoSeekTrack.classList.add("is-scrubbing");
+      overlayCtl?.onScrubChange(true);
+      try { vdoSeekTrack.setPointerCapture?.(e.pointerId); } catch { /* ignore */ }
+      playbackBridge.seekToRatio(ratioFromClientX(e.clientX));
+    });
+    vdoSeekTrack.addEventListener("pointermove", (e) => {
+      if (!overlayScrubbing) return;
+      e.stopPropagation();
+      playbackBridge.seekToRatio(ratioFromClientX(e.clientX));
+    });
+    const finishOverlayScrub = (e) => {
+      if (!overlayScrubbing) return;
+      e.stopPropagation();
+      overlayScrubbing = false;
+      vdoSeekTrack.classList.remove("is-scrubbing");
+      try { vdoSeekTrack.releasePointerCapture?.(e.pointerId); } catch { /* ignore */ }
+      overlayCtl?.onScrubChange(false);
+    };
+    vdoSeekTrack.addEventListener("pointerup", finishOverlayScrub);
+    vdoSeekTrack.addEventListener("pointercancel", finishOverlayScrub);
+    vdoSeekTrack.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        e.stopPropagation();
+        playbackBridge.seekBy(-10);
+        overlayCtl?.onControlInteract();
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        e.stopPropagation();
+        playbackBridge.seekBy(10);
+        overlayCtl?.onControlInteract();
+      }
+    });
+  }
   document.getElementById("nextBtn").addEventListener("click", (e) => {
     e.stopPropagation();
     goNextLesson();
@@ -1670,22 +1914,88 @@ ${statusLine}`;
     e.currentTarget.innerHTML = ytIcon(wrap.classList.contains("theater") ? "theaterOff" : "theater");
     sizeCanvas();
   });
-  function setFs(on) {
-    document.getElementById("fsBtn").innerHTML = ytIcon(on ? "fsExit" : "fs");
-    document.getElementById("fsBtn").dataset.tip = on ? "Exit full screen (f)" : "Full screen (f)";
+  function isAnyFullscreen() {
+    return Boolean(document.fullscreenElement || document.webkitFullscreenElement || pseudoFsActive);
   }
-  document.getElementById("fsBtn").addEventListener("click", (e) => {
-    e.stopPropagation();
+  function setFs(on) {
+    const active = Boolean(on);
+    const fsBtn = document.getElementById("fsBtn");
+    if (fsBtn) {
+      fsBtn.innerHTML = ytIcon(active ? "fsExit" : "fs");
+      fsBtn.dataset.tip = active ? "Exit full screen (f)" : "Full screen (f)";
+    }
+    if (ctrlFullscreen) {
+      ctrlFullscreen.innerHTML = ytIcon(active ? "fsExit" : "fs");
+      ctrlFullscreen.setAttribute("aria-label", active ? "Exit full screen" : "Full screen");
+      ctrlFullscreen.title = active ? "Exit full screen (F)" : "Full screen (F)";
+    }
+  }
+  function setPseudoFullscreen(on) {
+    const active = Boolean(on);
+    pseudoFsActive = active;
+    document.documentElement.classList.toggle("vdo-pseudo-fs-lock", active);
     const host = document.getElementById("vdoPortal");
-    const target = (stage.classList.contains("is-vdo") && host && !host.hidden) ? host : stage;
-    if (!document.fullscreenElement) target.requestFullscreen?.();
-    else document.exitFullscreen?.();
-  });
-  document.addEventListener("fullscreenchange", () => {
-    setFs(!!document.fullscreenElement);
+    if (stage.classList.contains("is-vdo") && host && !host.hidden) {
+      stage.classList.remove("is-pseudo-fs");
+      host.classList.toggle("is-pseudo-fs", active);
+    } else {
+      host?.classList.remove("is-pseudo-fs");
+      stage.classList.toggle("is-pseudo-fs", active);
+    }
+    setFs(isAnyFullscreen());
     sizeCanvas();
     placeVdoPortal();
-  }, drmSig);
+  }
+  function toggleOverlayFullscreen() {
+    const host = document.getElementById("vdoPortal");
+    const target = (stage.classList.contains("is-vdo") && host && !host.hidden) ? host : stage;
+    const nativeEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (nativeEl) {
+      const exitFn = document.exitFullscreen || document.webkitExitFullscreen;
+      if (typeof exitFn === "function") {
+        try { Promise.resolve(exitFn.call(document)).catch(() => {}); } catch { /* ignore */ }
+      }
+      return;
+    }
+    if (pseudoFsActive) {
+      setPseudoFullscreen(false);
+      return;
+    }
+    const reqFn = target.requestFullscreen || target.webkitRequestFullscreen;
+    if (typeof reqFn === "function") {
+      try {
+        const res = reqFn.call(target);
+        if (res && typeof res.catch === "function") {
+          res.catch(() => setPseudoFullscreen(true));
+        }
+        return;
+      } catch {
+        setPseudoFullscreen(true);
+        return;
+      }
+    }
+    setPseudoFullscreen(true);
+  }
+  ctrlFullscreen?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    toggleOverlayFullscreen();
+    overlayCtl?.onControlInteract();
+  });
+  document.getElementById("fsBtn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    toggleOverlayFullscreen();
+  });
+  const onNativeFullscreenChange = () => {
+    if (!document.fullscreenElement && !document.webkitFullscreenElement && pseudoFsActive) {
+      setPseudoFullscreen(false);
+      return;
+    }
+    setFs(isAnyFullscreen());
+    sizeCanvas();
+    placeVdoPortal();
+  };
+  document.addEventListener("fullscreenchange", onNativeFullscreenChange, drmSig);
+  document.addEventListener("webkitfullscreenchange", onNativeFullscreenChange, drmSig);
   window.addEventListener("scroll", placeVdoPortal, { ...drmSig, passive: true });
   window.addEventListener("orientationchange", sizeCanvas, drmSig);
   if (typeof ResizeObserver === "function") {
@@ -1878,7 +2188,7 @@ ${statusLine}`;
   const unlock = () => blackout.classList.remove("show");
   document.addEventListener("visibilitychange", () => { if (document.hidden) lock(); else unlock(); }, drmSig);
 
-  const inClassroom = (el) => Boolean(el?.closest?.("#learnRoot, #drmStage"));
+  const inClassroom = (el) => Boolean(el?.closest?.("#learnRoot, #drmStage, #vdoPortal"));
   const block = (e) => {
     if (onCoursePage && !inClassroom(e.target)) return;
     e.preventDefault();
@@ -1903,14 +2213,20 @@ ${statusLine}`;
       toast("Capture blocked · session watermarked");
       return;
     }
-    if (onCoursePage && !inClassroom(e.target) && !document.fullscreenElement) return;
+    if (e.key === "Escape" && pseudoFsActive) {
+      e.preventDefault();
+      setPseudoFullscreen(false);
+      return;
+    }
+    if (onCoursePage && !inClassroom(e.target) && !document.fullscreenElement && !pseudoFsActive) return;
     if (typeInField(e) || (e.ctrlKey && k !== "/") || e.metaKey || e.altKey) return;
     if (stage.classList.contains("is-vdo")) {
-      if (e.shiftKey && k === "n") { e.preventDefault(); goNextLesson({ allowComplete: false }); return; }
-      if (e.shiftKey && k === "p") { e.preventDefault(); goPrevLesson(); return; }
-      if (k === " " || k === "k") { e.preventDefault(); playbackBridge.togglePlay(); return; }
-      if (k === "j" || k === "arrowleft") { e.preventDefault(); playbackBridge.seekBy(-10); return; }
-      if (k === "l" || k === "arrowright") { e.preventDefault(); playbackBridge.seekBy(10); return; }
+      if (e.shiftKey && k === "n") { e.preventDefault(); overlayCtl?.onControlInteract(); goNextLesson({ allowComplete: false }); return; }
+      if (e.shiftKey && k === "p") { e.preventDefault(); overlayCtl?.onControlInteract(); goPrevLesson(); return; }
+      if (k === " " || k === "k") { e.preventDefault(); playbackBridge.togglePlay(); overlayCtl?.onControlInteract(); return; }
+      if (k === "j" || k === "arrowleft") { e.preventDefault(); playbackBridge.seekBy(-10); overlayCtl?.onControlInteract(); return; }
+      if (k === "l" || k === "arrowright") { e.preventDefault(); playbackBridge.seekBy(10); overlayCtl?.onControlInteract(); return; }
+      if (k === "f") { e.preventDefault(); toggleOverlayFullscreen(); overlayCtl?.onControlInteract(); return; }
       return;
     }
     if (e.key === "?" || (e.shiftKey && e.key === "/")) {
@@ -2002,11 +2318,14 @@ if (typeof window !== "undefined") {
     hasDrmSupport,
     drmBadgeLabel,
     PLAYER_CONTROL_SEQUENCE,
+    OVERLAY_HIDE_DELAY_MS,
     buildOrderedVideoSequence,
     getAdjacentLessonIndex,
     computeSeekTarget,
     createVdoPlaybackBridge,
-    buildPlayerControlBarHTML
+    buildVdoEmbedUrl,
+    createOverlayVisibilityController,
+    buildVideoOverlayHTML
   };
   window.renderLearnPage = renderLearnPage;
 }

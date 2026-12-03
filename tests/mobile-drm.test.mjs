@@ -343,30 +343,133 @@ test("Desktop Chrome with Widevine plays while desktop browser without CDM stays
   assert.match(copy.toastText, /Chrome, Safari, Edge, or Firefox/);
 });
 
-test("course.html cache-busts drm.js and app.js to desk258 and drm.js has no contradictory hardcoded toast", () => {
+test("course.html cache-busts drm.js and app.js to desk259 and drm.js has no contradictory hardcoded toast", () => {
   const courseHtml = fs.readFileSync(path.join(REPO_ROOT, "course.html"), "utf8");
-  assert.match(courseHtml, /\/js\/drm\.js\?v=desk258/);
-  assert.match(courseHtml, /\/js\/app\.js\?v=desk258/);
-  assert.match(courseHtml, /\/css\/style\.css\?v=desk258/);
+  assert.match(courseHtml, /\/js\/drm\.js\?v=desk259/);
+  assert.match(courseHtml, /\/js\/app\.js\?v=desk259/);
+  assert.match(courseHtml, /\/css\/style\.css\?v=desk259/);
 
   const drmSrc = fs.readFileSync(path.join(REPO_ROOT, "js/drm.js"), "utf8");
   assert.doesNotMatch(drmSrc, /Open in browser \/ Open in Chrome/);
   assert.match(drmSrc, /toast\(copy\.toastText\)/);
 });
 
-test("5-button player control bar renders in exact requested sequence: Prev | 10s Back | Play/Pause | 10s Forward | Next", () => {
+test("unified YouTube-style in-video overlay renders exact 5-button sequence + seek bar + fullscreen, with zero below-video bar", () => {
   const Drm = loadDrmModule();
   assert.deepEqual(
     Array.from(Drm.PLAYER_CONTROL_SEQUENCE),
     ["prev-lesson", "back-10", "play-pause", "fwd-10", "next-lesson"]
   );
+  assert.equal(Drm.OVERLAY_HIDE_DELAY_MS, 3000);
 
-  const html = Drm.buildPlayerControlBarHTML();
-  const order = [...html.matchAll(/data-ctrl="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(order, ["prev-lesson", "back-10", "play-pause", "fwd-10", "next-lesson"]);
+  const html = Drm.buildVideoOverlayHTML();
+  const centerOrder = [...html.matchAll(/data-ctrl="(prev-lesson|back-10|play-pause|fwd-10|next-lesson)"/g)].map((m) => m[1]);
+  assert.deepEqual(centerOrder, ["prev-lesson", "back-10", "play-pause", "fwd-10", "next-lesson"]);
 
   const ids = [...html.matchAll(/id="(ctrl(?:PrevLesson|Back10|PlayPause|Fwd10|NextLesson))"/g)].map((m) => m[1]);
   assert.deepEqual(ids, ["ctrlPrevLesson", "ctrlBack10", "ctrlPlayPause", "ctrlFwd10", "ctrlNextLesson"]);
+
+  // Seek bar, live time readout, and fullscreen toggle live inside the same unified overlay
+  assert.match(html, /id="vdoOverlay"/);
+  assert.match(html, /id="vdoSeekTrack"/);
+  assert.match(html, /id="vdoSeekFill"/);
+  assert.match(html, /id="vdoSeekThumb"/);
+  assert.match(html, /id="ctrlTime"/);
+  assert.match(html, /id="ctrlFullscreen"[^>]*data-ctrl="fullscreen"/);
+
+  // VdoCipher embed URL disables native controls so there are never duplicate controls
+  const embedUrl = Drm.buildVdoEmbedUrl("otp123", "pb456");
+  assert.match(embedUrl, /^https:\/\/player\.vdocipher\.com\/v2\/\?otp=otp123&playbackInfo=pb456/);
+  assert.match(embedUrl, /[?&]controls=off(?:&|$)/);
+
+  // Legacy below-video control bar must be completely removed
+  const drmSrc = fs.readFileSync(path.join(REPO_ROOT, "js/drm.js"), "utf8");
+  const cssSrc = fs.readFileSync(path.join(REPO_ROOT, "css/style.css"), "utf8");
+  assert.doesNotMatch(drmSrc, /id="playerCtrlBar"/);
+  assert.doesNotMatch(cssSrc, /\.cr-ctrl-bar\b/);
+});
+
+test("overlay visibility controller auto-hides after 3s while playing, toggles on tap, and stays visible while paused or scrubbing", () => {
+  const Drm = loadDrmModule();
+  let playing = false;
+  let scrubbing = false;
+  let nextId = 1;
+  const scheduled = new Map();
+  const visLog = [];
+
+  const ctl = Drm.createOverlayVisibilityController({
+    delayMs: 3000,
+    isPlaying: () => playing,
+    isScrubbing: () => scrubbing,
+    onVisibilityChange: (v) => visLog.push(v),
+    schedule: (fn, ms) => {
+      const id = nextId++;
+      scheduled.set(id, { fn, ms });
+      return id;
+    },
+    cancel: (id) => {
+      scheduled.delete(id);
+    }
+  });
+
+  // Starts visible when paused; tapping backdrop while paused keeps it visible
+  assert.equal(ctl.isVisible(), true);
+  assert.equal(ctl.toggleOnBackdropTap(), true);
+  assert.equal(scheduled.size, 0);
+
+  // Start playing -> arms single 3000ms auto-hide timer
+  playing = true;
+  ctl.onPlaybackChange(true);
+  assert.equal(scheduled.size, 1);
+  const firstTimerId = [...scheduled.keys()][0];
+  assert.equal(scheduled.get(firstTimerId).ms, 3000);
+
+  // Repeated timeupdate ticks (onPlaybackChange(true)) must NOT reset the pending 3s timer
+  ctl.onPlaybackChange(true);
+  ctl.onPlaybackChange(true);
+  assert.equal(scheduled.size, 1);
+  assert.equal([...scheduled.keys()][0], firstTimerId);
+
+  // Timer fires -> fades out cleanly
+  const firstEntry = scheduled.get(firstTimerId);
+  scheduled.delete(firstTimerId);
+  firstEntry.fn();
+  assert.equal(ctl.isVisible(), false);
+  assert.deepEqual(visLog, [false]);
+
+  // Tap backdrop while hidden -> fades back in and arms 3s timer
+  assert.equal(ctl.toggleOnBackdropTap(), true);
+  assert.equal(ctl.isVisible(), true);
+  assert.equal(scheduled.size, 1);
+  const secondTimerId = [...scheduled.keys()][0];
+
+  // Button interaction resets the 3s timer
+  ctl.onControlInteract();
+  assert.equal(scheduled.has(secondTimerId), false);
+  assert.equal(scheduled.size, 1);
+
+  // Scrubbing cancels hide timer and keeps controls visible until scrub finishes
+  scrubbing = true;
+  ctl.onScrubChange(true);
+  assert.equal(scheduled.size, 0);
+  assert.equal(ctl.isVisible(), true);
+
+  scrubbing = false;
+  ctl.onScrubChange(false);
+  assert.equal(scheduled.size, 1);
+
+  // Tap backdrop while visible & playing -> immediately hides
+  assert.equal(ctl.toggleOnBackdropTap(), false);
+  assert.equal(ctl.isVisible(), false);
+  assert.equal(scheduled.size, 0);
+
+  // Pausing brings controls back and cancels auto-hide
+  playing = false;
+  ctl.onPlaybackChange(false);
+  assert.equal(ctl.isVisible(), true);
+  assert.equal(scheduled.size, 0);
+
+  ctl.destroy();
 });
 
 test("Previous/Next lesson navigation spans modules/sections in exact syllabus order and disables at boundaries", () => {
@@ -488,6 +591,12 @@ test("10s seek clamping and VdoCipher / HTML5 playback bridge work seamlessly", 
   assert.equal(bridge.seekBy(10), 100);
   assert.equal(fakeVdoVideo.currentTime, 100);
 
+  // Seek bar ratio & exact time scrubbing
+  assert.equal(bridge.seekToRatio(0.5), 50);
+  assert.equal(fakeVdoVideo.currentTime, 50);
+  assert.equal(bridge.seekToRatio(1.5), 100);
+  assert.equal(bridge.seekToRatio(-0.2), 0);
+
   // Ended event updates state and next togglePlay restarts from 0
   (listeners.get("ended") || []).forEach((fn) => fn());
   assert.equal(lastState.ended, true);
@@ -525,6 +634,15 @@ test("single-iframe portal guards, non-blocking overlays, and clean single movin
 
   // Overlay badge must never block touch/clicks and must sit cleanly at top-right
   assert.match(cssSrc, /\.vdo-drm-badge\s*\{[^}]*top:\s*10px;[^}]*right:\s*10px;[^}]*pointer-events:\s*none;/s);
+
+  // Mobile account dropdown stacking fix: normal .vdo-portal z-index must sit BELOW header, mobile nav, and .acct-menu
+  const vdoPortalZ = Number(cssSrc.match(/\.vdo-portal\s*\{[^}]*z-index:\s*(\d+)\s*;/s)?.[1] || 0);
+  const headerZ = Number(cssSrc.match(/\.header\s*\{[^}]*z-index:\s*(\d+)\s*;/s)?.[1] || 0);
+  const acctMenuZ = Number(cssSrc.match(/\.acct-menu\s*\{[^}]*z-index:\s*(\d+)\s*;/s)?.[1] || 0);
+  assert.ok(vdoPortalZ > 0 && headerZ > vdoPortalZ, `expected .header z-index (${headerZ}) > .vdo-portal (${vdoPortalZ})`);
+  assert.ok(acctMenuZ > vdoPortalZ, `expected .acct-menu z-index (${acctMenuZ}) > .vdo-portal (${vdoPortalZ})`);
+  assert.match(cssSrc, /\.vdo-portal\.is-fs,\s*\.vdo-portal\.is-pseudo-fs\s*\{[^}]*z-index:\s*2147483000/s);
+  assert.match(cssSrc, /\.acct-menu\s*\{[^}]*max-width:\s*calc\(100vw - 24px\);[^}]*background:\s*#fff;/s);
 
   // Server-side VdoCipher watermark must be a single clean moving rtext (no triple overlapping annotations)
   const { issueOtp } = await import("../functions/_shared/vdocipher.js");
