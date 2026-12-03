@@ -341,11 +341,11 @@ test("Desktop Chrome with Widevine plays while desktop browser without CDM stays
   assert.match(copy.toastText, /Chrome, Safari, Edge, or Firefox/);
 });
 
-test("course.html cache-busts drm.js and app.js to desk256 and drm.js has no contradictory hardcoded toast", () => {
+test("course.html cache-busts drm.js and app.js to desk257 and drm.js has no contradictory hardcoded toast", () => {
   const courseHtml = fs.readFileSync(path.join(REPO_ROOT, "course.html"), "utf8");
-  assert.match(courseHtml, /\/js\/drm\.js\?v=desk256/);
-  assert.match(courseHtml, /\/js\/app\.js\?v=desk256/);
-  assert.match(courseHtml, /\/css\/style\.css\?v=desk256/);
+  assert.match(courseHtml, /\/js\/drm\.js\?v=desk257/);
+  assert.match(courseHtml, /\/js\/app\.js\?v=desk257/);
+  assert.match(courseHtml, /\/css\/style\.css\?v=desk257/);
 
   const drmSrc = fs.readFileSync(path.join(REPO_ROOT, "js/drm.js"), "utf8");
   assert.doesNotMatch(drmSrc, /Open in browser \/ Open in Chrome/);
