@@ -634,11 +634,37 @@ function paint() {
   if (!s) {
     try { s = JSON.parse(localStorage.getItem("tradeshalaStaffSession") || "null"); } catch (_) { s = null; }
   }
+  // Back from Google: the public login may land before or after the desk scripts load,
+  // so turn a signed-in staff email into a desk session here too.
+  if (!s) {
+    try { if (AdminCore.adoptPublicUser()) s = AdminCore.session(); } catch (_) { s = null; }
+  }
   if (!s) {
     const view = document.getElementById("adminView");
+    let u = null;
+    try { u = typeof getUser === "function" ? getUser() : null; } catch (_) { u = null; }
+    clearTimeout(paint.wait);
+    // Wait only while the Google login has not landed yet; once it has, the answer is known.
+    if (window.__bgOAuthPending && !(u && u.email) && (paint.tries = (paint.tries || 0) + 1) <= 25) {
+      if (view) view.innerHTML = `<div class="ad-card"><h3>Finishing Google sign-in…</h3><p class="muted">One moment.</p></div>`;
+      paint.wait = setTimeout(paint, 400);
+      return;
+    }
+    window.__bgOAuthPending = false;
+    const login = document.getElementById("staffLogin");
+    const app = document.getElementById("adminApp");
+    if (login && app) {
+      // Nothing to restore: back to the sign-in card with a reason instead of a dead end.
+      login.className = "ad-login";
+      app.className = "ad-app hidden";
+      const msg = document.getElementById("staffErr");
+      if (msg) msg.textContent = u && u.email ? `${u.email} does not have Control access.` : "Sign in again to open the desk.";
+      return;
+    }
     if (view) view.innerHTML = `<div class="ad-card"><h3>Sign in again</h3><p class="muted">The desk could not restore this session.</p></div>`;
     return;
   }
+  window.__bgOAuthPending = false;
   document.getElementById("adminPill").textContent = AdminCore.isSuperAdmin() ? "Super Admin" : (AdminCore.isOwner() ? "Owner" : "Admin");
   const titles = {
     dashboard: ["Dashboard", "Numbers, rooms, and what needs you"],

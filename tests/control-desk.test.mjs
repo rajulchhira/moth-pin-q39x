@@ -68,6 +68,15 @@ test("phone fixes: lesson names stay on one line block and the closed menu casts
   assert.match(css, /html\.control-html \.ad-side \{ box-shadow: none; \}/);
 });
 
+test("back from Google, the desk opens even when the login lands before the desk scripts", () => {
+  const app = read("js/admin-app.js");
+  assert.match(html, /if \(q\.get\("oauth_ticket"\)\) \{ window\.__bgOAuthPending = true; loadDesk\(true\); \}/);
+  assert.match(html, /"\/js\/admin-app\.js\?v=desk283"/);
+  assert.match(app, /try \{ if \(AdminCore\.adoptPublicUser\(\)\) s = AdminCore\.session\(\); \}/);
+  assert.match(app, /Finishing Google sign-in…/);
+  assert.match(app, /does not have Control access\./);
+});
+
 test("empty catalogs say there is nothing yet instead of blaming a search", () => {
   assert.match(read("js/admin-course.js"), /"No course matches that search\." : "No courses yet\./);
   assert.match(read("js/admin-mentor.js"), /"No mentorship matches that search\." : "No mentorships yet\./);

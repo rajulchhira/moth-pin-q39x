@@ -280,7 +280,7 @@
           "/js/admin-course.js?v=desk282",
           "/js/admin-mentor.js?v=desk282",
           "/js/admin-webinar.js?v=desk282",
-          "/js/admin-app.js?v=desk270",
+          "/js/admin-app.js?v=desk283",
           "/js/control-desk.js?v=desk282"
         ];
         var i = 0;
@@ -361,7 +361,7 @@
         });
       }
       var q = new URLSearchParams(location.search);
-      if (q.get("oauth_ticket")) loadDesk(true);
+      if (q.get("oauth_ticket")) { window.__bgOAuthPending = true; loadDesk(true); }
       else {
         try {
           var sess = JSON.parse(localStorage.getItem("tradeshalaStaffSession") || "null");
