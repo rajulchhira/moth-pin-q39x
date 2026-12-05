@@ -101,6 +101,73 @@ AdminCore.isSuperAdmin = () => {
   return s && (s.role === "superadmin" || isSuperAdminEmail(s.email));
 };
 
+/** Owner / superadmin may open another creator's CRM from Control. Enforced in code, not only UI. */
+AdminCore.canAccessOwnerCrm = () => !!AdminCore.isOwner();
+
+/** Active creator scope when owner is viewing that person's CRM (null = normal). */
+let __crmViewAs = null;
+
+AdminCore.getCrmViewAs = () => {
+  if (!AdminCore.canAccessOwnerCrm()) return null;
+  return __crmViewAs;
+};
+
+AdminCore.clearCrmViewAs = () => {
+  __crmViewAs = null;
+  return null;
+};
+
+/**
+ * Pin Control/CRM data scope to one creator staff row.
+ * Only owner/superadmin may set this; others always clear it.
+ */
+AdminCore.setCrmViewAs = (staffOrEmail) => {
+  if (!AdminCore.canAccessOwnerCrm()) {
+    __crmViewAs = null;
+    return null;
+  }
+  if (!staffOrEmail) {
+    __crmViewAs = null;
+    return null;
+  }
+  const row = typeof staffOrEmail === "string"
+    ? AdminCore.staffRow(staffOrEmail)
+    : staffOrEmail;
+  if (!row || !row.email) {
+    __crmViewAs = null;
+    return null;
+  }
+  const n = AdminCore.normalizeStaff(row);
+  if (!AdminCore.staffHasCrm(n)) {
+    __crmViewAs = null;
+    return null;
+  }
+  __crmViewAs = n;
+  return n;
+};
+
+/** Sub-admins / creators / staff who have a Creator CRM desk. */
+AdminCore.staffHasCrm = (staff) => {
+  if (!staff) return false;
+  const n = AdminCore.normalizeStaff(staff);
+  if (n.role === "owner" || n.role === "superadmin") return false;
+  return !!(n.creatorEnabled || n.role === "creator");
+};
+
+AdminCore.crmStaffDirectory = () => {
+  if (!AdminCore.canAccessOwnerCrm()) return [];
+  return (typeof staffList === "function" ? staffList() : [])
+    .map((x) => AdminCore.normalizeStaff(x))
+    .filter((s) => AdminCore.staffHasCrm(s));
+};
+
+/** Session used for data scoping — view-as creator when owner CRM desk is open. */
+AdminCore.scopeStaff = () => {
+  const viewAs = AdminCore.getCrmViewAs();
+  if (viewAs) return viewAs;
+  return AdminCore.session();
+};
+
 AdminCore.brandEmail = (email) => String(email || "").replace(/@tradeshala\.in$/i, "@bizgarh.in");
 
 /** Rehan Khan — same staff row as /control KV (courses, students, referral). */
@@ -1538,7 +1605,7 @@ AdminCore.forceLogout = (email) => {
 };
 
 AdminCore.ownedCourseIds = (staff) => {
-  const s = staff || AdminCore.session();
+  const s = staff || AdminCore.scopeStaff() || AdminCore.session();
   if (!s) return [];
   return allCourses().filter((c) => ownerEmailOf(c) === s.email || c.instructor === s.name).map((c) => c.id);
 };
@@ -1553,8 +1620,11 @@ AdminCore.scope = {
       seen.add(mail);
       clean.push(u);
     });
-    const s = AdminCore.session();
-    if (!s || AdminCore.isOwner() || s.studentScope === "all") return clean;
+    const viewAs = AdminCore.getCrmViewAs();
+    const s = viewAs || AdminCore.session();
+    if (!s) return clean;
+    // Owner sees all unless viewing a specific creator CRM.
+    if (!viewAs && (AdminCore.isOwner() || s.studentScope === "all")) return clean;
     const mine = new Set(AdminCore.ownedCourseIds(s));
     const referred = new Set(clean.filter((u) => u.referredBy && s.referralCode && u.referredBy.toLowerCase() === s.referralCode.toLowerCase()).map((u) => String(u.email || "").trim().toLowerCase()));
     const enrolled = new Set(readList(ALL_ENROLL_KEY).filter((e) => mine.has(e.courseId) && !AdminCore.isDemoLearnerEmail(e.email)).map((e) => String(e.email || "").trim().toLowerCase()));
@@ -1565,51 +1635,65 @@ AdminCore.scope = {
   },
   enrolls(rows) {
     const clean = (Array.isArray(rows) ? rows : []).filter((e) => e && !AdminCore.isDemoLearnerEmail(e.email));
-    const s = AdminCore.session();
-    if (!s || AdminCore.isOwner() || s.studentScope === "all") return clean;
+    const viewAs = AdminCore.getCrmViewAs();
+    const s = viewAs || AdminCore.session();
+    if (!s) return clean;
+    if (!viewAs && (AdminCore.isOwner() || s.studentScope === "all")) return clean;
     const mine = new Set(AdminCore.ownedCourseIds(s));
     return clean.filter((e) => mine.has(e.courseId) || AdminCore.studentIsMine(e.email, s));
   },
   orders(rows) {
     const clean = (Array.isArray(rows) ? rows : []).filter((o) => o && !AdminCore.isTestAccessEmail(o.email));
-    const s = AdminCore.session();
-    if (!s || AdminCore.isOwner()) return clean;
-    if (s.creatorEnabled && !AdminCore.can("orders", "view")) return [];
+    const viewAs = AdminCore.getCrmViewAs();
+    const s = viewAs || AdminCore.session();
+    if (!s) return clean;
+    if (!viewAs && AdminCore.isOwner()) return clean;
+    if (!viewAs && s.creatorEnabled && !AdminCore.can("orders", "view")) return [];
     const mine = new Set(AdminCore.ownedCourseIds(s));
     const me = AdminCore.canonicalEmail(s.email);
     return clean.filter((o) => AdminCore.canonicalEmail(o.creatorEmail) === me || mine.has(o.courseId));
   },
   leads(rows) {
     const clean = (Array.isArray(rows) ? rows : []).filter((l) => l && !AdminCore.isTestAccessEmail(l.email));
-    const s = AdminCore.session();
-    if (!s || AdminCore.isOwner() || s.studentScope === "all") return clean;
+    const viewAs = AdminCore.getCrmViewAs();
+    const s = viewAs || AdminCore.session();
+    if (!s) return clean;
+    if (!viewAs && (AdminCore.isOwner() || s.studentScope === "all")) return clean;
     const me = AdminCore.canonicalEmail(s.email);
     return clean.filter((l) => AdminCore.canonicalEmail(l.creatorEmail) === me);
   },
   tickets(rows) {
-    const s = AdminCore.session();
-    if (!s || AdminCore.isOwner()) return rows;
+    const viewAs = AdminCore.getCrmViewAs();
+    const s = viewAs || AdminCore.session();
+    if (!s) return rows;
+    if (!viewAs && AdminCore.isOwner()) return rows;
     const mine = new Set(AdminCore.ownedCourseIds(s));
     return rows.filter((t) => t.assignee === s.email || mine.has(t.courseId));
   },
   commissions(rows) {
     const clean = (Array.isArray(rows) ? rows : []).filter((c) => c && !AdminCore.isTestAccessEmail(c.studentEmail || c.email || c.student));
-    const s = AdminCore.session();
-    if (!s || AdminCore.isOwner()) return clean;
+    const viewAs = AdminCore.getCrmViewAs();
+    const s = viewAs || AdminCore.session();
+    if (!s) return clean;
+    if (!viewAs && AdminCore.isOwner()) return clean;
     const me = AdminCore.canonicalEmail(s.email);
     return clean.filter((c) => AdminCore.canonicalEmail(c.creatorEmail) === me);
   },
   refunds(rows) {
     const clean = (Array.isArray(rows) ? rows : []).filter((r) => r && !AdminCore.isTestAccessEmail(r.email));
-    const s = AdminCore.session();
-    if (!s || AdminCore.isOwner()) return clean;
+    const viewAs = AdminCore.getCrmViewAs();
+    const s = viewAs || AdminCore.session();
+    if (!s) return clean;
+    if (!viewAs && AdminCore.isOwner()) return clean;
     const mine = new Set(AdminCore.scope.orders(AdminCore.orders()).map((o) => o.id));
     return clean.filter((r) => mine.has(r.orderId) || r.email && AdminCore.studentIsMine(r.email, s));
   },
   payments(rows) {
     const clean = (Array.isArray(rows) ? rows : []).filter((p) => p && !AdminCore.isTestAccessEmail(p.email));
-    const s = AdminCore.session();
-    if (!s || AdminCore.isOwner()) return clean;
+    const viewAs = AdminCore.getCrmViewAs();
+    const s = viewAs || AdminCore.session();
+    if (!s) return clean;
+    if (!viewAs && AdminCore.isOwner()) return clean;
     const mine = new Set(AdminCore.scope.orders(AdminCore.orders()).map((o) => o.id));
     return clean.filter((p) => mine.has(p.orderId));
   }

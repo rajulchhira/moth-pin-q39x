@@ -30,6 +30,14 @@
   /** @type {Map<string, { blob: Blob, url: string }>} */
   const studioBlobs = new Map();
 
+  /**
+   * Owner desk mount (Control → CRM → open creator).
+   * When set, session()/views use this creator's scope while AdminCore.can stays owner-powered.
+   * @type {null | { staff: object, view: string, host: HTMLElement, onBack: Function|null }}
+   */
+  let ownerMode = null;
+  let handlersBound = false;
+
   const $ = (sel, root) => (root || document).querySelector(sel);
   const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
 
@@ -133,8 +141,21 @@
   }
 
   function session() {
+    if (ownerMode && ownerMode.staff) return ownerMode.staff;
     if (typeof AdminCore !== "undefined" && AdminCore.session) return AdminCore.session();
     try { return JSON.parse(localStorage.getItem(STAFF_SESSION_KEY) || "null"); } catch { return null; }
+  }
+
+  function isOwnerDesk() {
+    return !!ownerMode;
+  }
+
+  /** Owner keeps full edit power even while CRM data is scoped to the selected creator. */
+  function ownerHasFullEdit() {
+    return isOwnerDesk()
+      && typeof AdminCore !== "undefined"
+      && typeof AdminCore.canAccessOwnerCrm === "function"
+      && AdminCore.canAccessOwnerCrm();
   }
 
   function isCreatorStaff(s) {
@@ -856,10 +877,15 @@
 
   function getTheme() {
     try {
+      if (isOwnerDesk() || document.documentElement.classList.contains("control-html")) {
+        const ctl = localStorage.getItem("controlTheme");
+        if (ctl === "dark" || ctl === "light") return ctl;
+        return "light";
+      }
       const t = localStorage.getItem(THEME_KEY);
       return t === "light" ? "light" : "dark";
     } catch {
-      return "dark";
+      return (isOwnerDesk() || document.documentElement.classList.contains("control-html")) ? "light" : "dark";
     }
   }
 
@@ -876,6 +902,12 @@
    * Survives hard refresh, theme toggle, login↔desk, and accidental DOM loss.
    */
   function ensureCrmMesh(opts) {
+    // Never mount the Creator CRM mesh on /control — Control already has #adMesh.
+    if (isOwnerDesk() || document.documentElement.classList.contains("control-html")) {
+      const stray = document.getElementById("crmMesh");
+      if (stray && stray.parentNode) stray.parentNode.removeChild(stray);
+      return null;
+    }
     const restart = !!(opts && opts.restart);
     const reduce = prefersReduceMotion();
     document.documentElement.setAttribute("data-crm-reduce-motion", reduce ? "1" : "0");
@@ -945,6 +977,25 @@
 
   function applyTheme(theme) {
     const next = theme === "light" ? "light" : "dark";
+    // On Control (owner CRM embed or any leftover call after unmount), never take over page mesh/theme.
+    if (isOwnerDesk() || document.documentElement.classList.contains("control-html")) {
+      try { localStorage.setItem("controlTheme", next); } catch { /* ignore */ }
+      const desk = ownerMode && ownerMode.host && ownerMode.host.querySelector(".owner-crm-desk");
+      if (desk) desk.setAttribute("data-crm-theme", next);
+      const scope = (ownerMode && ownerMode.host) || document;
+      $$(".crm-theme-toggle", scope).forEach((el) => el.setAttribute("data-theme", next));
+      try {
+        document.documentElement.setAttribute("data-control-theme", next);
+        document.documentElement.style.colorScheme = next;
+        document.documentElement.style.background = next === "dark" ? "#0c1834" : "#eef8ff";
+        document.documentElement.removeAttribute("data-crm-theme");
+      } catch { /* ignore */ }
+      ensureCrmMesh(); // removes any stray #crmMesh on Control
+      if (typeof ensureControlMesh === "function") {
+        try { ensureControlMesh({ restart: false }); } catch { /* ignore */ }
+      }
+      return;
+    }
     const prev = document.documentElement.getAttribute("data-crm-theme");
     const changed = prev !== next;
     try { localStorage.setItem(THEME_KEY, next); } catch { /* ignore */ }
@@ -1014,6 +1065,17 @@
   }
 
   function navSections() {
+    const settingsItems = isOwnerDesk()
+      ? [
+          { id: "theme", label: "Theme", action: "theme-sidebar" },
+          { id: "profile", label: "Profile" },
+          { id: "logout", label: "Back to list", action: "logout" }
+        ]
+      : [
+          { id: "theme", label: "Theme", action: "theme-sidebar" },
+          { id: "profile", label: "Profile" },
+          { id: "logout", label: "Logout", action: "logout" }
+        ];
     return [
       {
         id: "overview",
@@ -1071,11 +1133,7 @@
         id: "settings",
         label: "Settings",
         icon: "settings",
-        items: [
-          { id: "theme", label: "Theme", action: "theme-sidebar" },
-          { id: "profile", label: "Profile" },
-          { id: "logout", label: "Logout", action: "logout" }
-        ]
+        items: settingsItems
       }
     ];
   }
@@ -1118,8 +1176,8 @@
     return myNotes(email).filter((n) => !n.read).slice(0, 20);
   }
 
-  function currentView() {
-    const h = String(location.hash || "").replace(/^#/, "").trim();
+  function normalizeCrmViewId(raw) {
+    const h = String(raw || "").replace(/^#/, "").trim();
     if (!h || h === "settings" || h === "theme" || h === "logout") return "dashboard";
     // Review & Approval removed — flow lives in Editing Queue + Content Library
     if (h === "review-approval") return "editing-queue";
@@ -1131,6 +1189,11 @@
     return h;
   }
 
+  function currentView() {
+    if (isOwnerDesk()) return normalizeCrmViewId(ownerMode.view || "dashboard");
+    return normalizeCrmViewId(location.hash);
+  }
+
   function goView(id) {
     const next = String(id || "dashboard").replace(/^#/, "");
     if (next === "logout") {
@@ -1140,7 +1203,12 @@
     // Theme lives only in the sidebar toggle — never open a main Theme panel
     if (next === "theme") {
       setOpenSection("settings");
-      if (String(location.hash || "").replace(/^#/, "") === "theme") location.hash = "dashboard";
+      if (!isOwnerDesk() && String(location.hash || "").replace(/^#/, "") === "theme") location.hash = "dashboard";
+      renderShell();
+      return;
+    }
+    if (isOwnerDesk()) {
+      ownerMode.view = normalizeCrmViewId(next);
       renderShell();
       return;
     }
@@ -1154,6 +1222,12 @@
   }
 
   function doLogout() {
+    if (isOwnerDesk()) {
+      const back = ownerMode && ownerMode.onBack;
+      unmountOwnerDesk();
+      if (typeof back === "function") back();
+      return;
+    }
     if (typeof AdminCore !== "undefined" && AdminCore.logout) AdminCore.logout();
     else if (typeof clearStaffSession === "function") clearStaffSession();
     location.hash = "";
@@ -1161,7 +1235,9 @@
   }
 
   function renderSideNav(view) {
-    const side = $("#crmSideNav");
+    const side = isOwnerDesk()
+      ? (ownerMode.host && ownerMode.host.querySelector("#crmSideNav"))
+      : $("#crmSideNav");
     if (!side) return;
     const openId = getOpenSection(view);
     side.innerHTML = navSections().map((sec) => {
@@ -1185,15 +1261,35 @@
     }).join("");
   }
 
+  function renderOwnerBanner() {
+    if (!isOwnerDesk()) return;
+    const banner = ownerMode.host && ownerMode.host.querySelector("[data-owner-crm-banner]");
+    if (!banner) return;
+    const name = ownerMode.staff?.name || "Creator";
+    banner.innerHTML = `
+      <div class="owner-crm-banner" role="status">
+        <div class="owner-crm-banner-copy">
+          <strong>Viewing CRM of ${esc(name)} as Owner</strong>
+          <span>Full edit power — you can view, add, edit, reassign, and delete in this scoped desk.</span>
+        </div>
+        <button type="button" class="crm-btn crm-btn-ghost" data-owner-crm-back>Back to list</button>
+      </div>`;
+  }
+
   function renderShell() {
     const s = session();
-    if (!s) return showLogin();
+    if (!s) {
+      if (isOwnerDesk()) return;
+      return showLogin();
+    }
     applyTheme(getTheme());
+    if (isOwnerDesk()) renderOwnerBanner();
     const view = currentView();
     setOpenSection(sectionForView(view));
     renderSideNav(view);
-    const title = $("#crmPageTitle");
-    const sub = $("#crmPageSub");
+    const scopeRoot = isOwnerDesk() ? ownerMode.host : document;
+    const title = $("#crmPageTitle", scopeRoot);
+    const sub = $("#crmPageSub", scopeRoot);
     const nav = findNavItem(view);
     const label = nav?.label || "Dashboard";
     if (title) title.textContent = label;
@@ -1216,19 +1312,19 @@
       else if (view === "queries") sub.textContent = "Creator FAQs";
       else sub.textContent = "Creator CRM module";
     }
-    const who = $("#crmWho");
+    const who = $("#crmWho", scopeRoot);
     if (who) {
-      const label = creatorHeaderLabel(s);
+      const whoLabel = creatorHeaderLabel(s);
       who.setAttribute("role", "button");
       who.setAttribute("tabindex", "0");
       who.setAttribute("data-crm-open-profile", "1");
       who.setAttribute("aria-label", "Open profile");
       who.title = "Open profile";
       who.innerHTML = `
-        <img src="${esc(creatorAvatar(label.linked))}" alt="">
-        <span><b>${esc(label.name)}</b><small>${esc(label.loginId)}</small></span>`;
+        <img src="${esc(creatorAvatar(whoLabel.linked))}" alt="">
+        <span><b>${esc(whoLabel.name)}</b><small>${esc(whoLabel.loginId)}</small></span>`;
     }
-    const badge = $("#crmBellBadge");
+    const badge = $("#crmBellBadge", scopeRoot);
     const notes = unreadNotes(s.email);
     if (badge) {
       badge.textContent = notes.length ? String(notes.length) : "";
@@ -2009,7 +2105,9 @@
 
 
   function renderView(view) {
-    const root = $("#crmView");
+    const root = isOwnerDesk()
+      ? (ownerMode.host && ownerMode.host.querySelector("#crmView"))
+      : $("#crmView");
     if (!root) return;
     const s = session();
     if (!s) return;
@@ -2021,6 +2119,10 @@
     if (view === "editing-queue") return renderEditingQueue(root, s);
     if (view === "content-library") return renderContentLibrary(root, s);
     if (view === "review-approval") {
+      if (isOwnerDesk()) {
+        ownerMode.view = "editing-queue";
+        return renderEditingQueue(root, s);
+      }
       location.hash = "editing-queue";
       return renderEditingQueue(root, s);
     }
@@ -2031,6 +2133,10 @@
     if (view === "mentorship") return renderMentorship(root, s);
     if (view === "webinars") return renderWebinars(root, s);
     if (view === "study-materials") {
+      if (isOwnerDesk()) {
+        ownerMode.view = "courses";
+        return renderCourses(root, s);
+      }
       location.hash = "courses";
       return renderCourses(root, s);
     }
@@ -2041,7 +2147,7 @@
       root.innerHTML = `<div class="crm-panel-view crm-section"><div class="crm-stub">
         <h3>${esc(label)}</h3>
         <p>Coming soon — this nav shell is ready for the next creator CRM modules.</p>
-        <p style="margin-top:12px"><a class="crm-link" href="#dashboard">← Back to Dashboard</a></p>
+        <p style="margin-top:12px"><button type="button" class="crm-link" data-crm-nav="dashboard">← Back to Dashboard</button></p>
       </div></div>`;
       return;
     }
@@ -3913,65 +4019,84 @@
     return false;
   }
 
-  async function boot() {
-    ensureCrmMesh({ restart: true });
-    applyTheme(getTheme());
-    clearLoginFields();
-    await refreshCreatorFromAdmin();
-    ensureCreatorSeed();
-    const existing = session();
-    const rehanSession = existing && typeof AdminCore !== "undefined" && AdminCore.isRehanStaffEmail
-      && AdminCore.isRehanStaffEmail(existing.email);
-    if (rehanSession && !(AdminCore.hasRehanCrmPasswordOk && AdminCore.hasRehanCrmPasswordOk())) {
-      // Stale / passwordless Rehan session — force a real CRM password login.
-      try { AdminCore.logout(); } catch { /* ignore */ }
-      showLogin();
-    } else if (existing && isCreatorStaff(existing)) {
-      showApp();
-      // Confirm the server-side staff cookie; drop to login if it is gone.
-      if (typeof AdminCore !== "undefined" && AdminCore.ensureServerSession) {
-        AdminCore.ensureServerSession().then((ok) => { if (!ok) showLogin(); });
-      }
-    } else if (typeof AdminCore !== "undefined" && AdminCore.adoptPublicUser && AdminCore.adoptPublicUser()) {
-      const s = session();
-      if (s && isCreatorStaff(s) && !(AdminCore.isRehanStaffEmail && AdminCore.isRehanStaffEmail(s.email))) showApp();
-      else showLogin();
-    } else {
-      showLogin();
+  function unmountOwnerDesk() {
+    if (ownerMode && ownerMode.host) {
+      try { ownerMode.host.innerHTML = ""; } catch { /* ignore */ }
     }
+    ownerMode = null;
+    if (typeof AdminCore !== "undefined" && AdminCore.clearCrmViewAs) AdminCore.clearCrmViewAs();
+    // Drop any accidental CRM mesh left on Control after Back to list / route change.
+    const stray = document.getElementById("crmMesh");
+    if (stray && stray.parentNode) stray.parentNode.removeChild(stray);
+    try { document.documentElement.removeAttribute("data-crm-theme"); } catch { /* ignore */ }
+  }
 
-    // Re-assert mesh and live-sync CRM data on tab visibility / focus / cross-tab updates / short poll.
-    __crmLastFp = crmLiveFingerprint();
-    window.addEventListener("pageshow", () => {
-      ensureCrmMesh({ restart: true });
-      liveSyncCrm();
-    });
-    window.addEventListener("focus", () => { liveSyncCrm(); });
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") {
-        ensureCrmMesh({ restart: true });
-        liveSyncCrm();
-      }
-    });
-    window.addEventListener("storage", (ev) => {
-      const key = String(ev.key || "");
-      if (/tradeshala(Orders|Payments|Refunds|Commissions|Payouts|AllEnrolls|Users|Staff|Courses|Lives)/i.test(key)) {
-        liveSyncCrm({ force: true });
-      }
-    });
-    window.addEventListener("bizgarh:commerce", () => { liveSyncCrm({ force: true }); });
-    window.addEventListener("bizgarh:staff", () => { liveSyncCrm({ force: true }); });
-    if (!window.__bizgarhCrmLiveTimer) {
-      window.__bizgarhCrmLiveTimer = setInterval(() => {
-        if (document.visibilityState === "visible") liveSyncCrm();
-      }, 12000);
+  /**
+   * Embed the same Creator CRM screens inside Control for one creator.
+   * Requires owner/superadmin — enforced here, not only by hiding the menu.
+   */
+  function mountOwnerDesk(host, opts) {
+    opts = opts || {};
+    if (!host) throw new Error("forbidden:crm:host");
+    if (typeof AdminCore === "undefined" || !AdminCore.canAccessOwnerCrm || !AdminCore.canAccessOwnerCrm()) {
+      throw new Error("forbidden:crm:owner");
     }
-    try {
-      const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-      const onMotion = () => ensureCrmMesh({ restart: true });
-      if (mq.addEventListener) mq.addEventListener("change", onMotion);
-      else if (mq.addListener) mq.addListener(onMotion);
-    } catch { /* ignore */ }
+    const staff = AdminCore.setCrmViewAs(opts.email || opts.staff);
+    if (!staff) throw new Error("forbidden:crm:staff");
+    ensureCreatorSeed();
+    ensureHandlers();
+    unmountOwnerDesk();
+    AdminCore.setCrmViewAs(staff);
+    const theme = getTheme();
+    ownerMode = {
+      staff,
+      view: normalizeCrmViewId(opts.view || "dashboard"),
+      host,
+      onBack: typeof opts.onBack === "function" ? opts.onBack : null
+    };
+    host.innerHTML = `
+      <div class="owner-crm-desk" data-crm-theme="${esc(theme)}">
+        <div data-owner-crm-banner></div>
+        <div id="crmApp" class="crm-app owner-crm-app">
+          <div class="crm-scrim" id="crmScrim" aria-hidden="true"></div>
+          <aside class="crm-side" aria-label="Creator menu">
+            <div class="crm-side-brand">
+              <img src="/img/bizgarh-mark.svg" alt="">
+              <span>Bizgarh</span>
+            </div>
+            <nav class="crm-nav" id="crmSideNav"></nav>
+          </aside>
+          <div class="crm-main">
+            <header class="crm-top">
+              <div style="display:flex;align-items:flex-start;gap:10px">
+                <button type="button" class="crm-menu-btn" id="crmMenuBtn" aria-label="Open menu">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+                </button>
+                <div>
+                  <h1 id="crmPageTitle">Dashboard</h1>
+                  <p class="crm-sub" id="crmPageSub">Creator-scoped metrics for your classrooms</p>
+                </div>
+              </div>
+              <div class="crm-top-right">
+                <button type="button" class="crm-icon-btn" id="crmBell" aria-label="Notifications">
+                  <span id="crmBellIcon"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.4 16h11.2"/><path d="M7 16v-5.1a5 5 0 0 1 10 0V16"/><path d="M10.2 16.2a1.8 1.8 0 0 0 3.6 0"/></svg></span>
+                  <em class="crm-badge crm-hidden" id="crmBellBadge">0</em>
+                </button>
+                <div class="crm-who" id="crmWho"></div>
+              </div>
+            </header>
+            <div id="crmNotesPanel" class="crm-notes crm-hidden"></div>
+            <div id="crmView"></div>
+          </div>
+        </div>
+      </div>`;
+    renderShell();
+    return staff;
+  }
+
+  function ensureHandlers() {
+    if (handlersBound) return;
+    handlersBound = true;
 
     // Delegated handlers — survive re-renders and automation hosts
     document.addEventListener("submit", (e) => {
@@ -3980,6 +4105,12 @@
     document.addEventListener("click", (e) => {
       const t = e.target;
       if (!t || !t.closest) return;
+      const ownerBack = t.closest("[data-owner-crm-back]");
+      if (ownerBack) {
+        e.preventDefault();
+        doLogout();
+        return;
+      }
       const pwToggle = t.closest("[data-crm-pw-toggle]");
       if (pwToggle) {
         e.preventDefault();
@@ -4309,6 +4440,7 @@
     });
 
     window.addEventListener("hashchange", () => {
+      if (isOwnerDesk()) return; // Control owns the hash (#crm/…)
       const h = String(location.hash || "").replace(/^#/, "");
       if (h === "review-approval") {
         location.hash = "editing-queue";
@@ -4318,6 +4450,85 @@
       ensureCrmMesh({ restart: false });
     });
   }
+
+  async function boot() {
+    // Control loads this file for owner CRM embed only — do not take over /control.
+    if (document.documentElement.classList.contains("control-html")) {
+      ensureHandlers();
+      return;
+    }
+    ensureHandlers();
+    ensureCrmMesh({ restart: true });
+    applyTheme(getTheme());
+    clearLoginFields();
+    await refreshCreatorFromAdmin();
+    ensureCreatorSeed();
+    const existing = session();
+    const rehanSession = existing && typeof AdminCore !== "undefined" && AdminCore.isRehanStaffEmail
+      && AdminCore.isRehanStaffEmail(existing.email);
+    if (rehanSession && !(AdminCore.hasRehanCrmPasswordOk && AdminCore.hasRehanCrmPasswordOk())) {
+      // Stale / passwordless Rehan session — force a real CRM password login.
+      try { AdminCore.logout(); } catch { /* ignore */ }
+      showLogin();
+    } else if (existing && isCreatorStaff(existing)) {
+      showApp();
+      // Confirm the server-side staff cookie; drop to login if it is gone.
+      if (typeof AdminCore !== "undefined" && AdminCore.ensureServerSession) {
+        AdminCore.ensureServerSession().then((ok) => { if (!ok) showLogin(); });
+      }
+    } else if (typeof AdminCore !== "undefined" && AdminCore.adoptPublicUser && AdminCore.adoptPublicUser()) {
+      const s = session();
+      if (s && isCreatorStaff(s) && !(AdminCore.isRehanStaffEmail && AdminCore.isRehanStaffEmail(s.email))) showApp();
+      else showLogin();
+    } else {
+      showLogin();
+    }
+
+    // Re-assert mesh and live-sync CRM data on tab visibility / focus / cross-tab updates / short poll.
+    __crmLastFp = crmLiveFingerprint();
+    window.addEventListener("pageshow", () => {
+      if (isOwnerDesk()) return;
+      ensureCrmMesh({ restart: true });
+      liveSyncCrm();
+    });
+    window.addEventListener("focus", () => { if (!isOwnerDesk()) liveSyncCrm(); });
+    document.addEventListener("visibilitychange", () => {
+      if (isOwnerDesk()) return;
+      if (document.visibilityState === "visible") {
+        ensureCrmMesh({ restart: true });
+        liveSyncCrm();
+      }
+    });
+    window.addEventListener("storage", (ev) => {
+      if (isOwnerDesk()) return;
+      const key = String(ev.key || "");
+      if (/tradeshala(Orders|Payments|Refunds|Commissions|Payouts|AllEnrolls|Users|Staff|Courses|Lives)/i.test(key)) {
+        liveSyncCrm({ force: true });
+      }
+    });
+    window.addEventListener("bizgarh:commerce", () => { if (!isOwnerDesk()) liveSyncCrm({ force: true }); });
+    window.addEventListener("bizgarh:staff", () => { if (!isOwnerDesk()) liveSyncCrm({ force: true }); });
+    if (!window.__bizgarhCrmLiveTimer) {
+      window.__bizgarhCrmLiveTimer = setInterval(() => {
+        if (isOwnerDesk()) return;
+        if (document.visibilityState === "visible") liveSyncCrm();
+      }, 12000);
+    }
+    try {
+      const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+      const onMotion = () => { if (!isOwnerDesk()) ensureCrmMesh({ restart: true }); };
+      if (mq.addEventListener) mq.addEventListener("change", onMotion);
+      else if (mq.addListener) mq.addListener(onMotion);
+    } catch { /* ignore */ }
+  }
+
+  window.CreatorCrm = {
+    mountOwnerDesk,
+    unmountOwnerDesk,
+    isOwnerMounted: () => isOwnerDesk(),
+    ownerHasFullEdit,
+    renderShell
+  };
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
