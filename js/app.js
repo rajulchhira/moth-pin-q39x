@@ -13184,3 +13184,4 @@ else setTimeout(startPublicBootThenReveal, 0);
 /* cache-bust desk266: server-side course pricing, Razorpay webhook backup, verified-only paid sales, pending-buy expiry */
 
 /* cache-bust desk284: Help Center desk email — link-first notifications, SMTP host fallback (GoDaddy/Titan), Resend-prefer, OTP 503 */
+/* cache-bust desk287: Control flicker — transform-only mesh, no glass blur over mesh, skip identical paint remounts */

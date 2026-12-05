@@ -37,13 +37,14 @@ html.control-html[data-control-theme="light"] {
   --ad-side: rgba(255, 255, 255, 0.72);
   --ad-side2: rgba(245, 247, 252, 0.7);
 }
-/* desk285/286: light Control sidebar — readable ink, glass over animated mesh */
+/* desk285/286/287: light Control sidebar — readable ink, translucent over mesh.
+   desk287: no backdrop-filter (blur over animated layers caused continuous reblur flicker). */
 html.control-html[data-control-theme="light"] .ad-side {
-  background: rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.88);
   color: #2b3550;
   border-right: 1px solid rgba(226, 230, 240, 0.9);
-  backdrop-filter: blur(10px) saturate(1.1);
-  -webkit-backdrop-filter: blur(10px) saturate(1.1);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 html.control-html[data-control-theme="light"] .ad-brand,
 html.control-html[data-control-theme="light"] .ad-brand .logo-word {
@@ -89,7 +90,9 @@ html.control-html[data-control-theme="light"] .ad-side-foot button:hover {
   position: relative;
   overflow-x: clip;
 }
-/* Fixed mesh backdrop — photo Ken Burns + CSS washes (CRM motion feel, desk238) */
+/* Fixed mesh backdrop — photo Ken Burns + CSS washes (CRM motion feel, desk238).
+   desk287: transform-only animation (no background-position / opacity keyframes) so
+   layers composite without per-frame paints; will-change: transform only. */
 .ad-mesh {
   position: fixed;
   inset: 0;
@@ -97,6 +100,9 @@ html.control-html[data-control-theme="light"] .ad-side-foot button:hover {
   pointer-events: none;
   overflow: hidden;
   background-color: var(--ad-mesh-base);
+  transform: translateZ(0);
+  contain: strict;
+  isolation: isolate;
 }
 .ad-mesh-photo {
   position: absolute;
@@ -108,7 +114,9 @@ html.control-html[data-control-theme="light"] .ad-side-foot button:hover {
   background-position: 50% 45%;
   background-repeat: no-repeat;
   opacity: 0.92;
-  will-change: transform, background-position;
+  will-change: transform;
+  transform: translateZ(0);
+  backface-visibility: hidden;
   animation: adMeshKenBurns 16s ease-in-out infinite alternate;
   animation-play-state: running;
 }
@@ -124,7 +132,8 @@ html.control-html[data-control-theme="dark"] .ad-mesh-photo {
   pointer-events: none;
   transform-origin: 50% 50%;
   backface-visibility: hidden;
-  will-change: transform, background-position, opacity;
+  will-change: transform;
+  transform: translateZ(0);
   background-repeat: no-repeat;
 }
 .ad-mesh-layer-a {
@@ -167,32 +176,35 @@ html.control-html[data-control-theme="dark"] .ad-mesh-photo {
   background-position: 50% 45%;
   mix-blend-mode: soft-light;
   animation: adMeshWaves 16s ease-in-out infinite alternate;
-  will-change: transform, opacity, background-position;
+  will-change: transform;
+  transform: translateZ(0);
+  backface-visibility: hidden;
 }
 .ad-mesh.is-restarting .ad-mesh-photo,
 .ad-mesh.is-restarting .ad-mesh-layer,
 .ad-mesh.is-restarting .ad-mesh-waves {
   animation: none !important;
 }
+/* Transform-only: same Ken Burns / drift travel as desk238, without paint-triggering props. */
 @keyframes adMeshKenBurns {
-  0% { transform: translate3d(-4%, -2%, 0) scale(1.05); background-position: 42% 48%; }
-  50% { transform: translate3d(3%, 2.5%, 0) scale(1.12); background-position: 58% 40%; }
-  100% { transform: translate3d(-2.5%, 3%, 0) scale(1.08); background-position: 48% 58%; }
+  0% { transform: translate3d(-4%, -2%, 0) scale(1.05); }
+  50% { transform: translate3d(3%, 2.5%, 0) scale(1.12); }
+  100% { transform: translate3d(-2.5%, 3%, 0) scale(1.08); }
 }
 @keyframes adMeshDrift {
-  0% { transform: translate3d(-7vw, -5vh, 0) scale(1); opacity: 0.62; }
-  50% { transform: translate3d(6vw, 4.5vh, 0) scale(1.08); opacity: 0.82; }
-  100% { transform: translate3d(7.5vw, -4vh, 0) scale(1.05); opacity: 0.7; }
+  0% { transform: translate3d(-7vw, -5vh, 0) scale(1); }
+  50% { transform: translate3d(6vw, 4.5vh, 0) scale(1.08); }
+  100% { transform: translate3d(7.5vw, -4vh, 0) scale(1.05); }
 }
 @keyframes adMeshDriftAlt {
-  0% { transform: translate3d(5.5vw, 4vh, 0) scale(1.04); opacity: 0.55; }
-  50% { transform: translate3d(-5vw, -3.5vh, 0) scale(1); opacity: 0.72; }
-  100% { transform: translate3d(-6.5vw, 5vh, 0) scale(1.06); opacity: 0.6; }
+  0% { transform: translate3d(5.5vw, 4vh, 0) scale(1.04); }
+  50% { transform: translate3d(-5vw, -3.5vh, 0) scale(1); }
+  100% { transform: translate3d(-6.5vw, 5vh, 0) scale(1.06); }
 }
 @keyframes adMeshWaves {
-  0% { transform: translate3d(-3.5%, 2%, 0) scale(1.02) rotate(-0.6deg); opacity: 0.4; }
-  50% { transform: translate3d(4%, -2.5%, 0) scale(1.06) rotate(0.5deg); opacity: 0.7; }
-  100% { transform: translate3d(-2%, 3%, 0) scale(1.04) rotate(-0.35deg); opacity: 0.5; }
+  0% { transform: translate3d(-3.5%, 2%, 0) scale(1.02) rotate(-0.6deg); }
+  50% { transform: translate3d(4%, -2.5%, 0) scale(1.06) rotate(0.5deg); }
+  100% { transform: translate3d(-2%, 3%, 0) scale(1.04) rotate(-0.35deg); }
 }
 @media (prefers-reduced-motion: reduce) {
   .ad-mesh-photo, .ad-mesh-layer-a, .ad-mesh-layer-b, .ad-mesh-waves {
@@ -225,8 +237,9 @@ html.control-html[data-control-reduce-motion="1"] .ad-mesh-waves {
 .ad-login-card {
   width: min(420px, 100%);
   background: var(--ad-card-glass);
-  backdrop-filter: blur(12px) saturate(1.1);
-  -webkit-backdrop-filter: blur(12px) saturate(1.1);
+  /* desk287: solid/translucent card — no backdrop-filter over animated mesh */
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid var(--ad-line);
   border-radius: 22px;
   padding: 28px 26px;
@@ -237,9 +250,9 @@ html.control-html[data-control-reduce-motion="1"] .ad-mesh-waves {
 .ad-login-card .btn-block { margin-top: 8px; }
 .ad-app { display: grid; grid-template-columns: 248px 1fr; min-height: 100vh; }
 .ad-side {
-  background: rgba(11, 18, 32, 0.88);
-  backdrop-filter: blur(10px) saturate(1.1);
-  -webkit-backdrop-filter: blur(10px) saturate(1.1);
+  background: rgba(11, 18, 32, 0.9);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   color: #e2e8f0;
   padding: 20px 14px 16px;
   display: flex;
@@ -248,6 +261,7 @@ html.control-html[data-control-reduce-motion="1"] .ad-mesh-waves {
   top: 0;
   height: 100vh;
   z-index: 2;
+  transform: translateZ(0);
 }
 .ad-nav-theme-wrap {
   display: flex;
@@ -394,8 +408,8 @@ html.control-html[data-control-theme="dark"] .ad-pill {
 .ad-kpis { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap: 12px; }
 .ad-kpi, .ad-card {
   background: var(--ad-card-glass);
-  backdrop-filter: blur(8px) saturate(1.05);
-  -webkit-backdrop-filter: blur(8px) saturate(1.05);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid var(--ad-line);
   border-radius: var(--ad-radius);
   padding: 16px;
