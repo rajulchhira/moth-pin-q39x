@@ -175,7 +175,8 @@ function sanitizeOrder(row) {
   const discount = Math.max(0, Number(row.discount) || 0);
   const net = Math.max(0, Number(row.net != null ? row.net : amount - discount) || 0);
   const status = String(row.status || "PAID").toUpperCase() || "PAID";
-  return {
+  const phone = String(row.phone || "").replace(/[\r\n<>"]/g, "").trim().slice(0, 32);
+  const out = {
     id,
     email,
     name: String(row.name || "").trim().slice(0, 120),
@@ -194,13 +195,16 @@ function sanitizeOrder(row) {
     at: String(row.at || new Date().toISOString()),
     attribAt: row.attribAt ? String(row.attribAt) : undefined
   };
+  if (phone) out.phone = phone;
+  return out;
 }
 
 function sanitizePayment(row) {
   if (!row || typeof row !== "object" || Array.isArray(row)) return null;
   const email = normEmail(row.email);
   if (!validEmail(email) || isTestAccessEmail(email)) return null;
-  return {
+  const phone = String(row.phone || "").replace(/[\r\n<>"]/g, "").trim().slice(0, 32);
+  const out = {
     id: String(row.id || "").trim().slice(0, 80) || ("pay-" + Date.now()),
     orderId: String(row.orderId || "").slice(0, 80),
     email,
@@ -210,6 +214,8 @@ function sanitizePayment(row) {
     tx: String(row.tx || "").slice(0, 60),
     at: String(row.at || new Date().toISOString())
   };
+  if (phone) out.phone = phone;
+  return out;
 }
 
 function sanitizeEnroll(row) {
@@ -217,6 +223,7 @@ function sanitizeEnroll(row) {
   const email = normEmail(row.email);
   const courseId = String(row.courseId || "").trim().slice(0, 80);
   if (!validEmail(email) || !courseId || isTestAccessEmail(email)) return null;
+  const phone = String(row.phone || "").replace(/[\r\n<>"]/g, "").trim().slice(0, 32);
   const out = {
     name: String(row.name || "").trim().slice(0, 120),
     email,
@@ -225,6 +232,7 @@ function sanitizeEnroll(row) {
   };
   const src = String(row.source || "").trim().slice(0, 40);
   if (src) out.source = src;
+  if (phone) out.phone = phone;
   return out;
 }
 

@@ -3126,10 +3126,15 @@
 
   function userPhone(email) {
     const mail = String(email || "").toLowerCase();
-    if (typeof readList === "function" && typeof USERS_KEY !== "undefined") {
-      const u = readList(USERS_KEY).find((x) => String(x.email || "").toLowerCase() === mail);
-      if (u?.phone) return u.phone;
+    const users = typeof readList === "function" && typeof USERS_KEY !== "undefined"
+      ? readList(USERS_KEY)
+      : [];
+    const u = users.find((x) => String(x.email || "").toLowerCase() === mail) || { email: mail };
+    if (typeof window.studentPhone === "function") return window.studentPhone(u) || "";
+    if (typeof window.studentPhoneResolve === "function") {
+      return window.studentPhoneResolve(u).phone || "";
     }
+    if (u?.phone || u?.profile?.phone) return String(u.profile?.phone || u.phone || "").trim();
     if (typeof AdminCore !== "undefined" && AdminCore.leads) {
       const lead = AdminCore.leads().find((l) => String(l.email || "").toLowerCase() === mail);
       if (lead?.phone) return lead.phone;

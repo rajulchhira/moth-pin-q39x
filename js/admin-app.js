@@ -356,10 +356,133 @@ function searchRows(rows, keys) {
   }));
 }
 
-/** Mobile from profile.phone (account) or top-level phone (commerce / auth directory). */
-function studentPhone(u) {
-  return String(u?.profile?.phone || u?.phone || "").trim();
+/** Digits-only phone key for dedupe / compare. */
+function studentPhoneDigits(raw) {
+  return String(raw || "").replace(/\D/g, "");
 }
+
+/**
+ * Display formatting for Indian mobiles: +91 XXXXX XXXXX when 10/12-digit.
+ * Keeps an already-good string otherwise; never invents a number.
+ */
+function formatStudentPhone(raw) {
+  const s = String(raw || "").trim();
+  const d = studentPhoneDigits(s);
+  if (!d) return "";
+  let ten = d;
+  if (d.length === 12 && d.startsWith("91")) ten = d.slice(2);
+  else if (d.length === 11 && d.startsWith("0")) ten = d.slice(1);
+  else if (d.length === 10) ten = d;
+  else return s;
+  if (!/^[6-9]\d{9}$/.test(ten)) return s || ten;
+  return "+91 " + ten.slice(0, 5) + " " + ten.slice(5);
+}
+
+/**
+ * Collect phone candidates for a student from every known desk source.
+ * Match by normalized email; name-only only when that exact name is unique
+ * among phone-bearing leads and the lead has no conflicting email.
+ * Returns { phone, source, at } for the most recent non-empty value.
+ */
+function studentPhoneResolve(u) {
+  const mail = String(u?.email || "").trim().toLowerCase();
+  const nameKey = String(u?.name || "").trim().toLowerCase();
+  const candidates = [];
+  const push = (phone, at, source) => {
+    const p = String(phone || "").trim();
+    if (!p || !studentPhoneDigits(p)) return;
+    candidates.push({ phone: p, at: String(at || ""), source: source || "unknown" });
+  };
+
+  push(u?.profile?.phone || u?.phone, u?.authUpdatedAt || u?.updatedAt || u?.created, "profile");
+
+  const dir = (typeof window !== "undefined" && window.__bgAuthDirectory)
+    ? window.__bgAuthDirectory[mail]
+    : null;
+  if (dir) push(dir.phone, dir.updatedAt || dir.createdAt, "auth_user");
+
+  const leadKey = typeof LEAD_KEY !== "undefined" ? LEAD_KEY : "tradeshalaLeads";
+  const allLeads = typeof readList === "function"
+    ? readList(leadKey)
+    : (typeof AdminCore !== "undefined" && AdminCore.leads ? AdminCore.leads() : []);
+  const byEmail = [];
+  const byName = [];
+  (Array.isArray(allLeads) ? allLeads : []).forEach((l) => {
+    if (!l) return;
+    const le = String(l.email || "").trim().toLowerCase();
+    const ln = String(l.name || "").trim().toLowerCase();
+    if (mail && le && le === mail) byEmail.push(l);
+    else if (nameKey && ln && ln === nameKey && !le) byName.push(l);
+  });
+  byEmail.forEach((l) => push(l.phone, l.at, "crm_lead"));
+  // Name-only: only when exactly one lead shares that name and has no email.
+  if (!byEmail.length && byName.length === 1) {
+    const named = (Array.isArray(allLeads) ? allLeads : []).filter((l) =>
+      String(l?.name || "").trim().toLowerCase() === nameKey && String(l?.phone || "").trim()
+    );
+    if (named.length === 1) push(byName[0].phone, byName[0].at, "crm_lead_name");
+  }
+
+  const users = typeof readList === "function" && typeof USERS_KEY !== "undefined"
+    ? readList(USERS_KEY)
+    : [];
+  if (mail) {
+    const other = users.find((x) => String(x?.email || "").trim().toLowerCase() === mail);
+    if (other && other !== u) push(other.profile?.phone || other.phone, other.created, "commerce_user");
+  }
+
+  const orders = typeof AdminCore !== "undefined" && AdminCore.orders ? AdminCore.orders() : [];
+  (Array.isArray(orders) ? orders : []).forEach((o) => {
+    if (mail && String(o?.email || "").trim().toLowerCase() === mail) {
+      push(o.phone, o.at, "order");
+    }
+  });
+
+  const pays = typeof AdminCore !== "undefined" && AdminCore.payments ? AdminCore.payments() : [];
+  (Array.isArray(pays) ? pays : []).forEach((p) => {
+    if (mail && String(p?.email || "").trim().toLowerCase() === mail) {
+      push(p.phone, p.at, "payment");
+    }
+  });
+
+  const enrolls = typeof readList === "function" && typeof ALL_ENROLL_KEY !== "undefined"
+    ? readList(ALL_ENROLL_KEY)
+    : [];
+  (Array.isArray(enrolls) ? enrolls : []).forEach((e) => {
+    if (mail && String(e?.email || "").trim().toLowerCase() === mail) {
+      push(e.phone, e.at, "enroll");
+    }
+  });
+
+  const tickets = typeof AdminCore !== "undefined" && AdminCore.tickets ? AdminCore.tickets() : [];
+  (Array.isArray(tickets) ? tickets : []).forEach((t) => {
+    if (mail && String(t?.email || "").trim().toLowerCase() === mail) {
+      push(t.whatsapp || t.phone, t.updatedAt || t.at, "support");
+    }
+  });
+
+  if (!candidates.length) return { phone: "", source: "", at: "" };
+  candidates.sort((a, b) => {
+    const ta = Date.parse(a.at) || 0;
+    const tb = Date.parse(b.at) || 0;
+    return tb - ta;
+  });
+  const best = candidates[0];
+  return {
+    phone: formatStudentPhone(best.phone),
+    source: best.source,
+    at: best.at,
+    raw: best.phone
+  };
+}
+
+/** Mobile for Students table / drawer / search / export (multi-source fallback). */
+function studentPhone(u) {
+  return studentPhoneResolve(u).phone || "";
+}
+window.studentPhoneResolve = studentPhoneResolve;
+window.studentPhone = studentPhone;
+window.formatStudentPhone = formatStudentPhone;
 
 /** Average lesson-completion % across this student's scoped enrollments. */
 function studentOverallProgress(email, scopedEnrolls) {
@@ -1609,6 +1732,7 @@ function leadDrawer(id) {
     <h3>${adEsc(l.name)}</h3>
     <form class="ad-form" id="editLeadForm">
       <input type="hidden" name="id" value="${l.id}">
+      <label>Mobile</label><input name="phone" type="tel" inputmode="tel" value="${adEsc(l.phone||"")}" placeholder="+91…">
       <label>Status</label><select name="status">${["NEW","CONTACTED","INTERESTED","FOLLOW-UP","CONVERTED","NOT INTERESTED","LOST"].map((x)=>`<option ${l.status===x?"selected":""}>${x}</option>`).join("")}</select>
       <label>Assign creator</label><select name="creatorEmail"><option value="">Unassigned</option>${staffList().filter((s)=>s.role!=="owner").map((s)=>`<option value="${adEsc(s.email)}" ${l.creatorEmail===s.email?"selected":""}>${adEsc(s.name)}</option>`).join("")}</select>
       <label>Follow-up</label><input name="followUp" type="date" value="${adEsc(l.followUp||"")}">
@@ -1707,13 +1831,25 @@ function studentDrawer(email) {
   const ens = readList(ALL_ENROLL_KEY).filter((e)=>e.email===email);
   const ords = AdminCore.orders().filter((o)=>o.email===email);
   const certList = typeof certs === "function" ? certs().filter((c)=>c.email===email) : [];
-  const mobile = studentPhone(u);
+  const resolved = studentPhoneResolve(u);
+  const mobile = resolved.phone || "";
+  const phoneSrcLabel = ({
+    profile: "account profile",
+    auth_user: "auth account",
+    crm_lead: "CRM lead",
+    crm_lead_name: "CRM lead (name match)",
+    commerce_user: "commerce user",
+    order: "order",
+    payment: "payment",
+    enroll: "enrollment",
+    support: "support ticket"
+  })[resolved.source] || resolved.source || "";
   const overall = studentOverallProgress(email, ens);
   return `<div class="ad-drawer" id="adDrawer"><div class="ad-drawer-card">
     <button class="btn btn-ghost" data-close-drawer>Close</button>
     <h3>${adEsc(u.name)}</h3>
     <p class="muted">${adEsc(u.email)} · ${badge(u.status||"active")}</p>
-    <p>Mobile: ${mobile ? adEsc(mobile) : '<span class="muted">—</span>'}</p>
+    <p>Mobile: ${mobile ? adEsc(mobile) : '<span class="muted">—</span>'}${mobile && phoneSrcLabel ? ` <span class="muted">· from ${adEsc(phoneSrcLabel)}</span>` : ""}</p>
     <p>Attribution: ${adEsc(u.referredBy||"direct")} ${u.referredAt ? "· "+new Date(u.referredAt).toLocaleDateString("en-IN") : ""}</p>
     <p>Overall progress: ${adProgHTML(overall.pct)}</p>
     <h4>Enrollments & progress</h4>${ens.map((e)=>{
@@ -2175,14 +2311,24 @@ function bindApp() {
       AdminCore.assert("leads","create");
       const list = AdminCore.leads();
       list.unshift({ id: uid("ld"), name: f.name.value, email: f.email.value, phone: f.phone.value, source: AdminCore.session().referralCode || "manual", creatorEmail: AdminCore.session().email, status: "NEW", notes: "", followUp: "", history: [], at: AdminCore.now() });
-      writeList(LEAD_KEY, list);
+      writeList(typeof LEAD_KEY !== "undefined" ? LEAD_KEY : "tradeshalaLeads", list);
+      if (typeof scheduleLeadsPush === "function") scheduleLeadsPush();
       paint();
     }
     if (f.id === "editLeadForm") {
       e.preventDefault();
       AdminCore.assert("leads","edit");
-      writeList(LEAD_KEY, AdminCore.leads().map((l) => l.id === f.id.value ? { ...l, status: f.status.value, creatorEmail: f.creatorEmail.value, followUp: f.followUp.value, notes: f.notes.value } : l));
+      const leadKey = typeof LEAD_KEY !== "undefined" ? LEAD_KEY : "tradeshalaLeads";
+      writeList(leadKey, AdminCore.leads().map((l) => l.id === f.id.value ? {
+        ...l,
+        status: f.status.value,
+        creatorEmail: f.creatorEmail.value,
+        followUp: f.followUp.value,
+        notes: f.notes.value,
+        phone: f.phone ? f.phone.value : l.phone
+      } : l));
       AdminCore.audit("lead_update", f.id.value, "", f.status.value);
+      if (typeof scheduleLeadsPush === "function") scheduleLeadsPush();
       paint();
     }
     if (f.id === "grantAdminForm") {
@@ -2890,6 +3036,9 @@ function showAdmin() {
       window.__bgProgressPulled = true;
       const jobs = [AdminCore.hydrateLearnerProgress()];
       if (typeof AdminCore.hydrateLearnerPhones === "function") jobs.push(AdminCore.hydrateLearnerPhones());
+      if (typeof hydrateLeadsFromRemote === "function") {
+        jobs.push(hydrateLeadsFromRemote().then((r) => !!(r && r.ok)));
+      }
       Promise.all(jobs).then((flags) => {
         if (flags.some(Boolean)) { try { paint(); } catch (_) {} }
       }).catch(() => {});
@@ -2930,6 +3079,10 @@ function bootAdminUi() {
       // Shared support inbox (tickets + WhatsApp + attachments) from KV.
       if (typeof hydrateSupportFromRemote === "function") {
         try { await hydrateSupportFromRemote(); } catch { /* local tickets still paint */ }
+      }
+      // Shared CRM leads (phones) — Control Students Mobile falls back to these.
+      if (typeof hydrateLeadsFromRemote === "function") {
+        try { await hydrateLeadsFromRemote(); } catch { /* local leads still paint */ }
       }
       // Grant bizgarh@gmail.com enroll/unlock for every public + Control catalog course (no fake PAID).
       try {
@@ -2994,7 +3147,8 @@ function bootAdminUi() {
             typeof hydrateStaffFromRemote === "function" ? hydrateStaffFromRemote().catch(() => {}) : Promise.resolve(),
             typeof hydrateCatalogFromRemote === "function" ? hydrateCatalogFromRemote().catch(() => {}) : Promise.resolve(),
             typeof hydrateWebinarsFromRemote === "function" ? hydrateWebinarsFromRemote().catch(() => {}) : Promise.resolve(),
-            typeof hydrateSupportFromRemote === "function" ? hydrateSupportFromRemote().catch(() => {}) : Promise.resolve()
+            typeof hydrateSupportFromRemote === "function" ? hydrateSupportFromRemote().catch(() => {}) : Promise.resolve(),
+            typeof hydrateLeadsFromRemote === "function" ? hydrateLeadsFromRemote().catch(() => {}) : Promise.resolve()
           ]);
           const nextFp = controlFingerprint();
           const changed = nextFp !== __lastFp;
