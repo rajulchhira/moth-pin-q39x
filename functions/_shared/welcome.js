@@ -2,6 +2,7 @@ import { publicOrigin } from "./auth.js";
 import { sendSmtp } from "./mail.js";
 import { flushCompletedDigests, recordCreatorSale } from "./digest.js";
 import { appendCommerceSale, readCommerceDoc, resolveCourseOwnerEmail } from "./commerce.js";
+import { requireIndiaMobile } from "./phone.js";
 import { paidOrderFor, serverCoursePrice, serverCreatorShare } from "./pricing.js";
 import { readLearnerAccess, recordLearnerAccess } from "./entitlement.js";
 
@@ -207,6 +208,20 @@ export async function handler(event) {
     }
     if (!paid) return json(event, { ok: false, error: "No purchase found for this classroom" }, 403);
   }
+  let phone = "";
+  if (isFree) {
+    if (!name) {
+      return json(event, { ok: false, code: "name_required", error: "Name is required." }, 400);
+    }
+    const phoneCheck = requireIndiaMobile(body.phone);
+    if (!phoneCheck.ok) {
+      return json(event, { ok: false, code: phoneCheck.code, error: phoneCheck.error }, 400);
+    }
+    phone = phoneCheck.phone;
+  } else {
+    phone = String(body.phone || "").trim().slice(0, 32);
+  }
+
   const first = firstName(name);
   const serverTitle = priced.ok && priced.title && priced.title !== courseId ? priced.title : title;
   const payload = { first, title: serverTitle, instructor, hours, lessons, courseId };
@@ -229,6 +244,7 @@ export async function handler(event) {
         creatorEmail: "",
         studentEmail: email,
         studentName: name,
+        phone,
         courseId,
         amount: 0,
         source: owner ? "course_owner" : "welcome"

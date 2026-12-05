@@ -34,6 +34,7 @@ import {
   readCommerceDoc,
   summarizeSales
 } from "../../_shared/commerce.js";
+import { requireIndiaMobile } from "../../_shared/phone.js";
 
 function assertStaff(actor) {
   if (!actor || !actor.email) {
@@ -248,11 +249,17 @@ async function handler(event) {
         }
         // Public callers may only record FREE enrolments. Paid sales are written solely by
         // /api/verify-payment and /api/razorpay-webhook after Razorpay confirms the payment.
+        let phone = String(sale.phone || "").trim();
         if (!actor?.email) {
           const priced = await serverCoursePrice(event.env, sale.courseId).catch(() => ({ ok: false }));
           if (!priced.ok || priced.price !== 0) {
             return socialJson(event, { ok: true, appended: false, skipped: "paid_requires_verify" });
           }
+          const phoneCheck = requireIndiaMobile(sale.phone);
+          if (!phoneCheck.ok) {
+            return socialJson(event, { ok: false, code: phoneCheck.code, error: phoneCheck.error }, 400);
+          }
+          phone = phoneCheck.phone;
           sale.amount = 0;
           sale.net = 0;
           sale.creatorEmail = "";
@@ -261,6 +268,7 @@ async function handler(event) {
           creatorEmail: sale.creatorEmail,
           studentEmail: sale.studentEmail || sale.email,
           studentName: sale.studentName || sale.name || "",
+          phone,
           courseId: sale.courseId,
           amount: sale.net != null ? sale.net : sale.amount,
           source: sale.source || "course_owner",

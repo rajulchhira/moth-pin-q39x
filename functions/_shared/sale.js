@@ -72,6 +72,7 @@ export async function recordVerifiedSale(env, p) {
   const saleRow = {
     studentEmail: email,
     studentName: String(notes.name || p.name || "").trim().slice(0, 80),
+    phone: String(notes.phone || p.phone || "").trim().slice(0, 32),
     courseId,
     amount,
     net: amount,

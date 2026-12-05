@@ -33,7 +33,7 @@ test("design-skill audit CSS: readable grey, tap areas, footer headings in order
   assert.match(css, /\.footer h2,\n\.footer h4 \{/);
   assert.match(app, /<h2>Classroom<\/h2>/);
   const index = fs.readFileSync(path.join(REPO_ROOT, "index.html"), "utf8");
-  assert.match(index, /\/css\/style\.css\?v=desk281/);
+  assert.match(index, /\/css\/style\.css\?v=desk291/);
 });
 
 test("JS-rendered pages show the brand loader instead of their SEO fallback while app.js loads", () => {

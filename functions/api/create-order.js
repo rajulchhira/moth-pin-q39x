@@ -4,8 +4,10 @@ import {
   razorpayKeyId,
   razorpayReady
 } from "../_shared/razorpay.js";
+import { requireIndiaMobile } from "../_shared/phone.js";
 import { serverCoursePrice } from "../_shared/pricing.js";
 import { readLearnerSession } from "../_shared/session.js";
+import { updateAuthUserProfile } from "../_shared/auth-users.js";
 
 function cors(origin) {
   const allow = [
@@ -74,7 +76,27 @@ async function handler(event) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return json(event, { ok: false, code: "signed_out", error: "Please log in before buying this course." }, 401);
   }
-  const notes = { courseId, email, name: String(body.name || clientNotes.name || "").trim().slice(0, 80) };
+  const name = String(body.name || clientNotes.name || "").replace(/[\r\n<>"]/g, "").trim().slice(0, 80);
+  if (!name) {
+    return json(event, { ok: false, code: "name_required", error: "Name is required." }, 400);
+  }
+  const phoneCheck = requireIndiaMobile(body.phone || clientNotes.phone);
+  if (!phoneCheck.ok) {
+    return json(event, { ok: false, code: phoneCheck.code, error: phoneCheck.error }, 400);
+  }
+  const phone = phoneCheck.phone;
+  const notes = { courseId, email, name, phone };
+
+  // Keep auth_user profile in sync so Control Students / CRM see the number.
+  try {
+    await updateAuthUserProfile({
+      env: event.env,
+      email,
+      name,
+      phone,
+      now: Date.now()
+    });
+  } catch { /* order still proceeds; profile is best-effort */ }
 
   try {
     const order = await createRazorpayOrder({ amount, currency, receipt, notes });
@@ -83,7 +105,9 @@ async function handler(event) {
       order_id: order.id,
       amount: order.amount,
       currency: order.currency || currency,
-      key_id: razorpayKeyId()
+      key_id: razorpayKeyId(),
+      phone,
+      name
     });
   } catch (err) {
     const status = err.status || 500;

@@ -98,12 +98,15 @@ function sign(orderId, paymentId) {
   return crypto.createHmac("sha256", KEY_SECRET).update(`${orderId}|${paymentId}`).digest("hex");
 }
 
+const BUYER = { name: "Buyer One", phone: "9876543210" };
+
 test("create-order charges the catalog price, not the browser's amount", async () => {
   const env = makeEnv();
   const rz = stubRazorpay();
   try {
     const res = await createOrder(ctx(env, "POST", "/api/create-order", {
-      courseId: "slingshot", email: "buyer@example.com", amount: 100 // tampered ₹1
+      courseId: "slingshot", email: "buyer@example.com", amount: 100, // tampered ₹1
+      ...BUYER
     }));
     const out = await res.json();
     assert.equal(res.status, 200);
@@ -111,6 +114,7 @@ test("create-order charges the catalog price, not the browser's amount", async (
     const order = rz.created.get(out.order_id);
     assert.equal(order.notes.courseId, "slingshot");
     assert.equal(order.notes.email, "buyer@example.com");
+    assert.equal(order.notes.phone, "+919876543210");
   } finally { rz.restore(); }
 });
 
@@ -119,10 +123,14 @@ test("create-order still accepts the old body shape (cached app.js sends notes.c
   const rz = stubRazorpay();
   try {
     const res = await createOrder(ctx(env, "POST", "/api/create-order", {
-      amount: 99900, notes: { courseId: "slingshot", email: "old@example.com" }
+      amount: 99900,
+      name: "Old Shape",
+      phone: "+91 98765 43210",
+      notes: { courseId: "slingshot", email: "old@example.com" }
     }));
     const out = await res.json();
     assert.equal(out.amount, 44900);
+    assert.equal(rz.created.get(out.order_id).notes.phone, "+919876543210");
   } finally { rz.restore(); }
 });
 
@@ -131,7 +139,7 @@ test("verify-payment records course + amount from the Razorpay order, ignoring t
   const rz = stubRazorpay();
   try {
     const o = await (await createOrder(ctx(env, "POST", "/api/create-order", {
-      courseId: "slingshot", email: "buyer@example.com"
+      courseId: "slingshot", email: "buyer@example.com", ...BUYER
     }))).json();
     const res = await verifyPayment(ctx(env, "POST", "/api/verify-payment", {
       razorpay_order_id: o.order_id,
@@ -150,6 +158,7 @@ test("verify-payment records course + amount from the Razorpay order, ignoring t
     assert.equal(Number(row.amount), 449);
     assert.equal(row.creatorEmail, "creator@example.com");
     assert.equal(row.status, "PAID");
+    assert.equal(row.phone, "+919876543210");
   } finally { rz.restore(); }
 });
 
@@ -158,7 +167,7 @@ test("verify-payment rejects a payment made for a different course", async () =>
   const rz = stubRazorpay();
   try {
     const o = await (await createOrder(ctx(env, "POST", "/api/create-order", {
-      courseId: "slingshot", email: "buyer@example.com"
+      courseId: "slingshot", email: "buyer@example.com", ...BUYER
     }))).json();
     const res = await verifyPayment(ctx(env, "POST", "/api/verify-payment", {
       razorpay_order_id: o.order_id,
@@ -177,7 +186,7 @@ test("webhook records the sale when the browser never called verify-payment", as
   const rz = stubRazorpay();
   try {
     const o = await (await createOrder(ctx(env, "POST", "/api/create-order", {
-      courseId: "slingshot", email: "upi@example.com"
+      courseId: "slingshot", email: "upi@example.com", name: "Upi Buyer", phone: "9811122233"
     }))).json();
     const evt = JSON.stringify({
       event: "order.paid",
@@ -193,6 +202,7 @@ test("webhook records the sale when the browser never called verify-payment", as
     assert.equal(out.recorded, true);
     const row = orders(env).find((x) => x.email === "upi@example.com");
     assert.equal(Number(row.amount), 449);
+    assert.equal(row.phone, "+919811122233");
 
     // Razorpay retries / verify-payment arriving later must not duplicate the order.
     await webhook(ctx(env, "POST", "/api/razorpay-webhook", evt, { "X-Razorpay-Signature": sig }));
@@ -223,12 +233,25 @@ test("public commerce sale beacon can't write a paid sale, but free enrolments s
   assert.equal(paid.appended, false);
   assert.equal(orders(env).length, 0);
 
+  const missingPhone = await commerceApi(ctx(env, "POST", "/api/catalog/commerce", {
+    sale: { email: "learner@example.com", courseId: "freebie", amount: 999, name: "Learner" }
+  }));
+  assert.equal(missingPhone.status, 400);
+  assert.equal((await missingPhone.json()).code, "phone_required");
+
   const free = await (await commerceApi(ctx(env, "POST", "/api/catalog/commerce", {
-    sale: { email: "learner@example.com", courseId: "freebie", amount: 999 }
+    sale: {
+      email: "learner@example.com",
+      courseId: "freebie",
+      amount: 999,
+      name: "Learner",
+      phone: "9876500011"
+    }
   }))).json();
   assert.equal(free.appended, true);
   const row = orders(env).find((x) => x.courseId === "freebie");
   assert.equal(Number(row.amount), 0);
+  assert.equal(row.phone, "+919876500011");
 });
 
 test("create-order refuses an order with no learner email (nobody to unlock after paying)", async () => {
