@@ -1,8 +1,8 @@
 /**
  * GET /api/auth/directory
- * Staff-only: name + phone for every auth_user (no password material).
- * Used by Control Students so mobile numbers reach the desk even when commerce:v1
- * only has email/name stubs.
+ * Staff-only: name + phone + account meta for every auth_user (no password material).
+ * Used by Control Students so mobile numbers (and diagnostics createdAt/providers)
+ * reach the desk even when commerce:v1 only has email/name stubs.
  */
 
 import { injectEnv } from "../../_shared/adapt.js";

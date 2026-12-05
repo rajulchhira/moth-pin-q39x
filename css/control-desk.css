@@ -1302,6 +1302,9 @@ html.control-html .ad-prog-bar { background: var(--cd-surface-2); border: 1px so
 html.control-html .ad-prog-bar i { background: var(--cd-grad); }
 html.control-html .ad-prog em { color: var(--cd-ink); }
 html.control-html .ad-stu-course-prog-head span { color: var(--cd-muted); }
+/* desk288: Students diagnostics + last known step */
+html.control-html .ad-stu-last-step { color: var(--cd-ink); }
+html.control-html .ad-stu-last-step strong { color: var(--cd-brand); }
 @media (max-width: 720px) {
   html.control-html .ad-stu-progress .ad-prog {
     width: 100%;

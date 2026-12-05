@@ -1369,19 +1369,32 @@ AdminCore.hydrateLearnerProgress = async () => {
   if (!data || !data.ok || !data.learners || typeof data.learners !== "object") return false;
   const merge = typeof window.bizgarhMergeServerProgress === "function" ? window.bizgarhMergeServerProgress : null;
   const opened = {};
+  const meta = {};
   let changed = false;
   Object.entries(data.learners).forEach(([email, courses]) => {
     const mail = String(email || "").trim().toLowerCase();
     if (!mail || !courses || typeof courses !== "object") return;
     opened[mail] = {};
+    meta[mail] = {};
     Object.entries(courses).forEach(([cid, c]) => {
-      opened[mail][cid] = Object.keys((c && c.opened) || {}).length;
+      const openedMap = (c && c.opened && typeof c.opened === "object") ? c.opened : {};
+      const doneMap = (c && c.done && typeof c.done === "object") ? c.done : {};
+      const doneIdx = (c && c.doneIdx && typeof c.doneIdx === "object") ? c.doneIdx : {};
+      opened[mail][cid] = Object.keys(openedMap).length;
+      meta[mail][cid] = {
+        opened: openedMap,
+        done: doneMap,
+        doneIdx,
+        last: String((c && c.last) || "")
+      };
       if (merge && merge(mail, cid, c)) changed = true;
     });
   });
   const prevOpened = JSON.stringify(window.__bgLessonsOpened || {});
+  const prevMeta = JSON.stringify(window.__bgLearnerProgressMeta || {});
   window.__bgLessonsOpened = opened;
-  return changed || prevOpened !== JSON.stringify(opened);
+  window.__bgLearnerProgressMeta = meta;
+  return changed || prevOpened !== JSON.stringify(opened) || prevMeta !== JSON.stringify(meta);
 };
 
 /** Lessons this learner has opened in a course (server-recorded when the video unlocks). */
@@ -1389,6 +1402,20 @@ AdminCore.lessonsOpened = (email, courseId) => {
   const m = window.__bgLessonsOpened || {};
   const row = m[String(email || "").trim().toLowerCase()] || {};
   return Number(row[courseId] || 0);
+};
+
+/** Raw server progress for one learner/course (opened/done timestamps + last). */
+AdminCore.learnerProgressMeta = (email, courseId) => {
+  const m = window.__bgLearnerProgressMeta || {};
+  const row = m[String(email || "").trim().toLowerCase()] || {};
+  const c = row[courseId];
+  if (!c || typeof c !== "object") return { opened: {}, done: {}, doneIdx: {}, last: "" };
+  return {
+    opened: c.opened && typeof c.opened === "object" ? c.opened : {},
+    done: c.done && typeof c.done === "object" ? c.done : {},
+    doneIdx: c.doneIdx && typeof c.doneIdx === "object" ? c.doneIdx : {},
+    last: String(c.last || "")
+  };
 };
 
 /**
@@ -1408,22 +1435,37 @@ AdminCore.hydrateLearnerPhones = async () => {
   if (!Array.isArray(list) || !list.length) return false;
   let changed = false;
   const byMail = new Map(list.map((u, i) => [String(u?.email || "").trim().toLowerCase(), i]));
+  // Keep a staff-only directory snapshot for diagnostics (createdAt / providers / etc.).
+  window.__bgAuthDirectory = data.users;
   Object.entries(data.users).forEach(([email, row]) => {
     const mail = String(email || "").trim().toLowerCase();
     if (!mail || !row) return;
     if (typeof AdminCore.isDemoLearnerEmail === "function" && AdminCore.isDemoLearnerEmail(mail)) return;
     if (typeof isTestAccessEmail === "function" && isTestAccessEmail(mail)) return;
     const phone = String(row.phone || "").trim();
-    if (!phone) return;
     const idx = byMail.get(mail);
     if (idx == null) return;
     const prev = list[idx] || {};
     const prevPhone = String(prev.profile?.phone || prev.phone || "").trim();
-    if (prevPhone === phone) return;
+    const nextPhone = phone || prevPhone;
+    const authCreatedAt = String(row.createdAt || prev.authCreatedAt || "").trim();
+    const authUpdatedAt = String(row.updatedAt || prev.authUpdatedAt || "").trim();
+    const providers = Array.isArray(row.providers) ? row.providers.slice() : (prev.authProviders || []);
+    const emailVerified = row.emailVerified != null ? !!row.emailVerified : !!prev.authEmailVerified;
+    const phoneSame = prevPhone === nextPhone;
+    const metaSame = (prev.authCreatedAt || "") === authCreatedAt
+      && (prev.authUpdatedAt || "") === authUpdatedAt
+      && JSON.stringify(prev.authProviders || []) === JSON.stringify(providers)
+      && !!prev.authEmailVerified === emailVerified;
+    if (phoneSame && metaSame) return;
     list[idx] = {
       ...prev,
-      phone,
-      profile: { ...(prev.profile || {}), phone }
+      phone: nextPhone,
+      authCreatedAt,
+      authUpdatedAt,
+      authProviders: providers,
+      authEmailVerified: emailVerified,
+      profile: { ...(prev.profile || {}), ...(nextPhone ? { phone: nextPhone } : {}) }
     };
     changed = true;
   });

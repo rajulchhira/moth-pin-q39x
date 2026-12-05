@@ -369,6 +369,226 @@ function studentOverallProgress(email, scopedEnrolls) {
   return { pct: Math.max(0, Math.min(100, pct)), n: mine.length };
 }
 
+/** Resolve lesson title/index from a lessonId using the live catalog lessons list. */
+function studentLessonLabel(courseId, lessonId) {
+  const lid = String(lessonId || "").trim();
+  if (!lid) return { lessonId: "", title: "", idx: null };
+  const list = typeof lessonsFor === "function" ? lessonsFor(courseId) : [];
+  const idx = list.findIndex((l) => l && String(l.id || "") === lid);
+  if (idx < 0) return { lessonId: lid, title: lid, idx: null };
+  const title = String(list[idx].title || list[idx].name || `Lesson ${idx + 1}`).trim();
+  return { lessonId: lid, title, idx };
+}
+
+/** Latest open/done timestamp + lesson from server progress meta for one course. */
+function studentCourseWatchHint(email, courseId) {
+  const meta = typeof AdminCore.learnerProgressMeta === "function"
+    ? AdminCore.learnerProgressMeta(email, courseId)
+    : { opened: {}, done: {}, doneIdx: {}, last: "" };
+  let bestAt = "";
+  let bestId = "";
+  const consider = (map) => {
+    Object.entries(map || {}).forEach(([id, at]) => {
+      const ts = String(at || "");
+      if (!ts) return;
+      if (!bestAt || Date.parse(ts) >= Date.parse(bestAt)) {
+        bestAt = ts;
+        bestId = id;
+      }
+    });
+  };
+  consider(meta.done);
+  consider(meta.opened);
+  const label = studentLessonLabel(courseId, bestId);
+  return {
+    lastWatchedAt: bestAt || String(meta.last || "") || null,
+    lastLessonId: label.lessonId || null,
+    lastLessonTitle: label.title || null,
+    lastLessonIdx: label.idx,
+    openedCount: Object.keys(meta.opened || {}).length,
+    last: String(meta.last || "") || null
+  };
+}
+
+/**
+ * Short funnel step from data already on the desk (users / enrolls / server progress).
+ * Values: Signed up | Enrolled | Never opened player | Opened lesson X | Watched Y%
+ */
+function studentLastKnownStep(email, scopedEnrolls) {
+  const mail = String(email || "").trim().toLowerCase();
+  const mine = (scopedEnrolls || []).filter((e) => String(e.email || "").trim().toLowerCase() === mail);
+  if (!mine.length) return "Signed up";
+  let bestPct = 0;
+  let bestOpened = 0;
+  let openedTitle = "";
+  mine.forEach((e) => {
+    const pct = typeof courseCompletion === "function"
+      ? Number(courseCompletion(mail, e.courseId)?.pct || 0)
+      : 0;
+    if (pct > bestPct) bestPct = pct;
+    const hint = studentCourseWatchHint(mail, e.courseId);
+    const opened = hint.openedCount
+      || (typeof AdminCore.lessonsOpened === "function" ? AdminCore.lessonsOpened(mail, e.courseId) : 0);
+    if (opened > bestOpened) {
+      bestOpened = opened;
+      openedTitle = hint.lastLessonTitle || "";
+    }
+  });
+  if (bestPct > 0) return `Watched ${bestPct}%`;
+  if (bestOpened > 0) {
+    return openedTitle ? `Opened lesson ${openedTitle}` : "Opened lesson";
+  }
+  return "Never opened player";
+}
+
+/** Read-only per-student diagnostics JSON for paste-back (staff session only). */
+function buildStudentDiagnostics(email) {
+  const mail = String(email || "").trim().toLowerCase();
+  const users = typeof readList === "function" ? readList(USERS_KEY) : [];
+  const u = users.find((x) => String(x.email || "").trim().toLowerCase() === mail) || { email: mail };
+  const ens = (typeof readList === "function" ? readList(ALL_ENROLL_KEY) : [])
+    .filter((e) => String(e.email || "").trim().toLowerCase() === mail);
+  const ords = (typeof AdminCore.orders === "function" ? AdminCore.orders() : [])
+    .filter((o) => String(o.email || "").trim().toLowerCase() === mail);
+  const pays = (typeof AdminCore.payments === "function" ? AdminCore.payments() : [])
+    .filter((p) => String(p.email || "").trim().toLowerCase() === mail
+      || ords.some((o) => o.id && (p.orderId === o.id || p.id === o.id)));
+  const tickets = (typeof AdminCore.tickets === "function" ? AdminCore.tickets() : [])
+    .filter((t) => String(t.email || "").trim().toLowerCase() === mail);
+  const openTickets = tickets.filter((t) => {
+    const st = String(t.status || "").toUpperCase();
+    return st === "OPEN" || st === "PENDING" || st === "IN_PROGRESS" || st === "NEW";
+  });
+  const dir = (window.__bgAuthDirectory || {})[mail] || null;
+  const enrollments = ens.map((e) => {
+    const cid = e.courseId;
+    const p = typeof courseCompletion === "function" ? courseCompletion(mail, cid) : { pct: 0, done: 0, total: 0 };
+    const hint = studentCourseWatchHint(mail, cid);
+    const order = ords.find((o) => String(o.courseId || "") === String(cid)) || null;
+    const payment = order
+      ? (pays.find((pay) => pay.orderId === order.id || pay.id === order.id) || null)
+      : (pays.find((pay) => String(pay.courseId || "") === String(cid)) || null);
+    return {
+      courseId: cid,
+      title: typeof adTitle === "function" ? adTitle(cid) : String(cid || ""),
+      enrolledAt: e.at || null,
+      source: e.source || null,
+      progressPct: Number(p.pct || 0),
+      lessonsDone: Number(p.done || 0),
+      lessonsTotal: Number(p.total || 0),
+      lessonsOpened: hint.openedCount
+        || (typeof AdminCore.lessonsOpened === "function" ? AdminCore.lessonsOpened(mail, cid) : 0),
+      lastLessonId: hint.lastLessonId,
+      lastLessonTitle: hint.lastLessonTitle,
+      lastWatchedAt: hint.lastWatchedAt,
+      order: order ? {
+        id: order.id || null,
+        status: order.status || null,
+        net: order.net != null ? order.net : null,
+        txn: order.txn || order.paymentId || null,
+        at: order.at || null
+      } : null,
+      payment: payment ? {
+        id: payment.id || payment.orderId || null,
+        status: payment.status || null,
+        amount: payment.amount != null ? payment.amount : (payment.net != null ? payment.net : null),
+        at: payment.at || null
+      } : null
+    };
+  });
+  const lastSeenCandidates = [
+    u.authUpdatedAt,
+    dir && dir.updatedAt,
+    ...enrollments.map((row) => row.lastWatchedAt).filter(Boolean)
+  ].filter(Boolean);
+  let lastSeen = null;
+  lastSeenCandidates.forEach((ts) => {
+    if (!lastSeen || Date.parse(ts) > Date.parse(lastSeen)) lastSeen = ts;
+  });
+  return {
+    email: mail,
+    name: u.name || (dir && dir.name) || null,
+    phone: studentPhone(u) || (dir && dir.phone) || null,
+    status: u.status || "active",
+    accountCreated: u.created || u.authCreatedAt || (dir && dir.createdAt) || null,
+    authUser: dir ? {
+      present: true,
+      providers: dir.providers || u.authProviders || [],
+      emailVerified: dir.emailVerified != null ? !!dir.emailVerified : !!u.authEmailVerified,
+      createdAt: dir.createdAt || u.authCreatedAt || null,
+      updatedAt: dir.updatedAt || u.authUpdatedAt || null
+    } : {
+      present: !!(u.authCreatedAt || u.authProviders),
+      providers: u.authProviders || [],
+      emailVerified: !!u.authEmailVerified,
+      createdAt: u.authCreatedAt || null,
+      updatedAt: u.authUpdatedAt || null
+    },
+    lastLogin: u.lastLogin || null,
+    lastSeen,
+    lastKnownStep: studentLastKnownStep(mail, ens),
+    enrollments,
+    openSupportTickets: openTickets.map((t) => ({
+      id: t.id,
+      status: t.status,
+      at: t.at || null,
+      courseId: t.courseId || null,
+      bodyPreview: String(t.body || "").slice(0, 160)
+    })),
+    notes: {
+      lastLoginStored: Boolean(u.lastLogin),
+      progressSource: "server /api/progress hydrate → local tradeshalaProgress + __bgLearnerProgressMeta",
+      authDirectoryHydrated: Boolean(window.__bgAuthDirectory)
+    }
+  };
+}
+
+function buildScopedStudentsDiagnostics() {
+  const students = AdminCore.scope.students(readList(USERS_KEY));
+  return {
+    generatedAt: new Date().toISOString(),
+    generatedBy: AdminCore.session()?.email || null,
+    readOnly: true,
+    studentCount: students.length,
+    students: students.map((u) => buildStudentDiagnostics(u.email))
+  };
+}
+
+async function copyStudentDiagnostics(scopeEmail) {
+  if (!AdminCore.session()?.email) {
+    toast("Staff login required");
+    return;
+  }
+  AdminCore.assert("students", "view");
+  const payload = scopeEmail
+    ? {
+        generatedAt: new Date().toISOString(),
+        generatedBy: AdminCore.session()?.email || null,
+        readOnly: true,
+        student: buildStudentDiagnostics(scopeEmail)
+      }
+    : buildScopedStudentsDiagnostics();
+  const text = JSON.stringify(payload, null, 2);
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.left = "-9999px";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    toast(scopeEmail ? "Student diagnostics copied" : `Diagnostics copied (${payload.studentCount} students)`);
+  } catch {
+    toast("Could not copy — check clipboard permission");
+  }
+}
+
 function adProgHTML(pct) {
   const p = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
   return `<div class="ad-prog" title="${p}% complete"><span class="ad-prog-bar" aria-hidden="true"><i style="width:${p}%"></i></span><em>${p}%</em></div>`;
@@ -381,9 +601,10 @@ function rangeBar() {
   return `<div class="ad-range">${opts.map(([k,l]) => `<button type="button" data-range="${k}" class="${(Ad.range===k || (k==="custom"&&custom))?"on":""}">${l}</button>`).join("")}
     ${custom ? `<span class="ad-custom"><input type="date" data-custom-from value="${adEsc(from)}"><input type="date" data-custom-to value="${adEsc(to)}"><button type="button" class="btn btn-ghost" data-apply-custom>Apply</button></span>` : ""}</div>`;
 }
-function toolbar(placeholder, exportMod) {
+function toolbar(placeholder, exportMod, extraButtons) {
   const exp = exportMod && AdminCore.can(exportMod, "export") ? `<button class="btn btn-ghost" data-export="${exportMod}">Export</button>` : "";
-  return `<div class="ad-toolbar"><input id="adSearch" placeholder="${placeholder}" value="${adEsc(Ad.q)}">${exp}${rangeBar()}</div>`;
+  const extra = extraButtons || "";
+  return `<div class="ad-toolbar"><input id="adSearch" placeholder="${placeholder}" value="${adEsc(Ad.q)}">${exp}${extra}${rangeBar()}</div>`;
 }
 function table(headers, htmlRows, empty) {
   if (!htmlRows.length) return `<p class="ad-empty">${empty || "No records."}</p>`;
@@ -889,7 +1110,10 @@ const VIEWS = {
       ["name", "email", "referredBy", studentPhone]
     );
     const page = slice(rows);
-    return `${toolbar("Search students", "students")}
+    const diagBtn = AdminCore.session()?.email
+      ? `<button type="button" class="btn btn-ghost" data-copy-stu-diag="all" title="Copy read-only JSON for every student in your scope">Copy diagnostics</button>`
+      : "";
+    return `${toolbar("Search students", "students", diagBtn)}
       ${table(["Student","Email","Mobile","Status","Attribution","Enrolls","Progress","Joined","Actions"], page.map((u) => {
         const umail = String(u.email || "").trim().toLowerCase();
         const mine = scopedEnrolls.filter((e) => String(e.email || "").trim().toLowerCase() === umail);
@@ -1596,35 +1820,48 @@ function ticketDrawer(id) {
 }
 
 function studentDrawer(email) {
-  const u = readList(USERS_KEY).find((x) => x.email === email);
+  const mail = String(email || "").trim().toLowerCase();
+  const u = readList(USERS_KEY).find((x) => String(x.email || "").trim().toLowerCase() === mail);
   if (!u) return "";
-  if (!AdminCore.isOwner() && !AdminCore.studentIsMine(email)) {
+  if (!AdminCore.isOwner() && !AdminCore.studentIsMine(u.email)) {
     return `<div class="ad-drawer" id="adDrawer"><div class="ad-drawer-card"><p>Not allowed.</p><button data-close-drawer>Close</button></div></div>`;
   }
-  const ens = readList(ALL_ENROLL_KEY).filter((e)=>e.email===email);
-  const ords = AdminCore.orders().filter((o)=>o.email===email);
-  const certList = typeof certs === "function" ? certs().filter((c)=>c.email===email) : [];
+  const ens = readList(ALL_ENROLL_KEY).filter((e) => String(e.email || "").trim().toLowerCase() === mail);
+  const ords = AdminCore.orders().filter((o) => String(o.email || "").trim().toLowerCase() === mail);
+  const certList = typeof certs === "function" ? certs().filter((c) => String(c.email || "").trim().toLowerCase() === mail) : [];
   const mobile = studentPhone(u);
-  const overall = studentOverallProgress(email, ens);
+  const overall = studentOverallProgress(mail, ens);
+  const lastStep = studentLastKnownStep(mail, ens);
+  const diagBtn = AdminCore.session()?.email
+    ? `<button type="button" class="btn btn-ghost" data-copy-stu-diag="${adEsc(u.email)}">Copy diagnostics</button>`
+    : "";
   return `<div class="ad-drawer" id="adDrawer"><div class="ad-drawer-card">
     <button class="btn btn-ghost" data-close-drawer>Close</button>
     <h3>${adEsc(u.name)}</h3>
     <p class="muted">${adEsc(u.email)} · ${badge(u.status||"active")}</p>
     <p>Mobile: ${mobile ? adEsc(mobile) : '<span class="muted">—</span>'}</p>
     <p>Attribution: ${adEsc(u.referredBy||"direct")} ${u.referredAt ? "· "+new Date(u.referredAt).toLocaleDateString("en-IN") : ""}</p>
+    <p class="ad-stu-last-step">Last known step: <strong>${adEsc(lastStep)}</strong></p>
     <p>Overall progress: ${adProgHTML(overall.pct)}</p>
     <h4>Enrollments & progress</h4>${ens.map((e)=>{
-      const p = typeof courseCompletion === "function" ? courseCompletion(email, e.courseId) : { pct: 0, done: 0, total: 0 };
-      const opened = typeof AdminCore.lessonsOpened === "function" ? AdminCore.lessonsOpened(email, e.courseId) : 0;
+      const p = typeof courseCompletion === "function" ? courseCompletion(mail, e.courseId) : { pct: 0, done: 0, total: 0 };
+      const opened = typeof AdminCore.lessonsOpened === "function" ? AdminCore.lessonsOpened(mail, e.courseId) : 0;
+      const hint = studentCourseWatchHint(mail, e.courseId);
+      const lastBit = hint.lastLessonTitle
+        ? ` · last ${adEsc(hint.lastLessonTitle)}${hint.lastWatchedAt ? ` (${adEsc(new Date(hint.lastWatchedAt).toLocaleString("en-IN"))})` : ""}`
+        : "";
       return `<div class="ad-stu-course-prog">
-        <div class="ad-stu-course-prog-head"><strong>${adEsc(adTitle(e.courseId))}</strong><span>${p.done || 0}/${p.total || 0} lessons${opened ? ` · ${opened} opened` : ""}</span></div>
+        <div class="ad-stu-course-prog-head"><strong>${adEsc(adTitle(e.courseId))}</strong><span>${p.done || 0}/${p.total || 0} lessons${opened ? ` · ${opened} opened` : ""}${lastBit}</span></div>
         ${adProgHTML(p.pct)}
       </div>`;
     }).join("")||"<p class='muted'>None</p>"}
     <h4>Orders</h4>${ords.map((o)=>`<p>${adEsc(o.id)} · ${badge(o.status)} · ${AdminCore.inr(o.net)} · ${adEsc(o.creatorEmail||"direct")}</p>`).join("")||"<p class='muted'>None</p>"}
     <h4>Certificates</h4>${certList.map((c)=>`<p>${adEsc(adTitle(c.courseId))}</p>`).join("")||"<p class='muted'>None</p>"}
-    ${AdminCore.can("students","edit")?`<button class="btn btn-ghost" data-toggle-user="${adEsc(u.email)}">${u.status==="suspended"?"Activate":"Suspend"}</button>
+    <div class="ad-stu-drawer-actions">
+      ${diagBtn}
+      ${AdminCore.can("students","edit")?`<button class="btn btn-ghost" data-toggle-user="${adEsc(u.email)}">${u.status==="suspended"?"Activate":"Suspend"}</button>
       <button class="btn btn-ghost" data-reset-user="${adEsc(u.email)}">Reset password to student123</button>`:""}
+    </div>
   </div></div>`;
 }
 
@@ -1804,6 +2041,12 @@ function bindApp() {
     const copy = e.target.closest("[data-copy]");
     if (copy) {
       navigator.clipboard?.writeText(copy.dataset.copy).then(() => toast("Copied")).catch(() => toast(copy.dataset.copy));
+      return;
+    }
+    const copyDiag = e.target.closest("[data-copy-stu-diag]");
+    if (copyDiag) {
+      const who = String(copyDiag.dataset.copyStuDiag || "").trim();
+      copyStudentDiagnostics(who && who !== "all" ? who : "");
       return;
     }
     const exp = e.target.closest("[data-export]");

@@ -17,9 +17,9 @@ const js = read("js/control-desk.js");
 
 test("control.html loads the desk stylesheet after admin.css and the shell after admin-app.js", () => {
   const admin = html.indexOf("/css/admin.css?v=");
-  const desk = html.indexOf("/css/control-desk.css?v=desk287");
+  const desk = html.indexOf("/css/control-desk.css?v=desk288");
   assert.ok(admin > 0 && desk > admin);
-  assert.match(html, /\/css\/admin\.css\?v=desk287/);
+  assert.match(html, /\/css\/admin\.css\?v=desk288/);
   const app = html.indexOf('"/js/admin-app.js?v=');
   const shell = html.indexOf('"/js/control-desk.js?v=desk282"');
   assert.ok(app > 0 && shell > app);
@@ -102,7 +102,7 @@ test("phone fixes: lesson names stay on one line block and the closed menu casts
 test("back from Google, the desk opens even when the login lands before the desk scripts", () => {
   const app = read("js/admin-app.js");
   assert.match(html, /if \(q\.get\("oauth_ticket"\)\) \{ window\.__bgOAuthPending = true; loadDesk\(true\); \}/);
-  assert.match(html, /"\/js\/admin-app\.js\?v=desk287"/);
+  assert.match(html, /"\/js\/admin-app\.js\?v=desk288"/);
   assert.match(app, /try \{ if \(AdminCore\.adoptPublicUser\(\)\) s = AdminCore\.session\(\); \}/);
   assert.match(app, /Finishing Google sign-in…/);
   assert.match(app, /does not have Control access\./);
