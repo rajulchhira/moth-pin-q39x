@@ -2530,7 +2530,25 @@ function mergeCommerceUsers(localList, remoteList) {
     if (!row?.email) return;
     const k = String(row.email).toLowerCase();
     const prev = map.get(k);
-    map.set(k, prev ? { ...prev, ...row } : row);
+    if (!prev) {
+      const phone = String(row.phone || row.profile?.phone || "").trim();
+      map.set(k, phone
+        ? { ...row, phone, profile: { ...(row.profile || {}), phone } }
+        : row);
+      return;
+    }
+    const phone = String(row.phone || row.profile?.phone || "").trim()
+      || String(prev.phone || prev.profile?.phone || "").trim();
+    map.set(k, {
+      ...prev,
+      ...row,
+      phone: phone || undefined,
+      profile: {
+        ...(prev.profile || {}),
+        ...(row.profile || {}),
+        ...(phone ? { phone } : {})
+      }
+    });
   });
   return Array.from(map.values());
 }
@@ -2683,7 +2701,12 @@ function buildCommercePushPayload() {
     .filter((e) => !isExcludedEmail(e.email));
   const users = readList(typeof USERS_KEY !== "undefined" ? USERS_KEY : "tradeshalaUsers")
     .filter((u) => !isExcludedEmail(u.email))
-    .map((u) => ({ name: u.name, email: u.email, created: u.created, referredBy: u.referredBy || "" }));
+    .map((u) => {
+      const phone = String(u.profile?.phone || u.phone || "").trim();
+      const row = { name: u.name, email: u.email, created: u.created, referredBy: u.referredBy || "" };
+      if (phone) row.phone = phone;
+      return row;
+    });
   return { orders, payments, refunds, commissions, payouts: payoutsList, enrolls, users };
 }
 
@@ -7582,6 +7605,7 @@ function authOverlaysHTML() {
       ${authSocialHTML()}
       <div class="field"><label>Name</label><input name="name" autocomplete="name" required></div>
       <div class="field"><label>Email</label><input name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false" required placeholder="you@example.com"></div>
+      <div class="field"><label>Mobile <span class="muted">(optional)</span></label><input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+91…"></div>
       <div class="field"><label>Password</label><input name="password" type="password" autocomplete="new-password" required minlength="4"></div>
       <div class="field" id="inviteFieldWrap"><label>Invite / affiliate code</label><input name="code" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Optional unless invite-only"></div>
       <p class="muted" id="signupNote"></p>
@@ -8038,6 +8062,7 @@ function bindChrome() {
     }
     const name = (form.name?.value || "").trim();
     const email = (form.email?.value || "").trim().toLowerCase();
+    const phone = (form.phone?.value || "").trim();
     const password = form.password?.value || "";
     if (!name) {
       setAuthStatus("signupStatus", "Please enter your name.", true);
@@ -8076,7 +8101,7 @@ function bindChrome() {
         providers: Array.from(new Set([...(existingLocal.providers || []), "email"])),
         emailVerified: Boolean(existingLocal.emailVerified),
         status: st.requireApproval ? "pending" : (existingLocal.status || "active"),
-        profile: { ...(existingLocal.profile || {}) }
+        profile: { ...(existingLocal.profile || {}), ...(phone ? { phone } : {}) }
       };
 
       const reg = await registerServerAuthAccount(draftUser);
@@ -10669,7 +10694,7 @@ function renderAccountPage() {
       pin: f.pin.value.trim(),
       photo: keptPhoto
     };
-    const next = { ...row, name: f.name.value.trim(), profile };
+    const next = { ...row, name: f.name.value.trim(), phone: profile.phone || "", profile };
     upsertUser(next);
     // Drop retired profile fields so they cannot linger via upsert merge.
     const list = readList(USERS_KEY);
@@ -10681,6 +10706,14 @@ function renderAccountPage() {
       writeList(USERS_KEY, list);
     }
     setUser({ ...getUser(), name: next.name, photo: keptPhoto || "" });
+    // Sync name + mobile to auth_user KV so Control Students can show Mobile.
+    fetch("/api/auth/profile", {
+      method: "POST",
+      credentials: "same-origin",
+      keepalive: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: next.name, phone: profile.phone || "" })
+    }).catch(() => {});
     toast("Profile saved");
     paintHeaderAvatar();
     renderAccountPage();

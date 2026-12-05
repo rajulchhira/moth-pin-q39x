@@ -347,7 +347,31 @@ function slice(rows) { return rows.slice((Ad.page - 1) * Ad.per, Ad.page * Ad.pe
 function searchRows(rows, keys) {
   const q = Ad.q.trim().toLowerCase();
   if (!q) return rows;
-  return rows.filter((r) => keys.some((k) => String(r[k] || "").toLowerCase().includes(q)));
+  return rows.filter((r) => keys.some((k) => {
+    if (typeof k === "function") return String(k(r) || "").toLowerCase().includes(q);
+    return String(r[k] || "").toLowerCase().includes(q);
+  }));
+}
+
+/** Mobile from profile.phone (account) or top-level phone (commerce / auth directory). */
+function studentPhone(u) {
+  return String(u?.profile?.phone || u?.phone || "").trim();
+}
+
+/** Average lesson-completion % across this student's scoped enrollments. */
+function studentOverallProgress(email, scopedEnrolls) {
+  const mail = String(email || "").trim().toLowerCase();
+  const mine = (scopedEnrolls || []).filter((e) => String(e.email || "").trim().toLowerCase() === mail);
+  if (!mine.length) return { pct: 0, n: 0 };
+  if (typeof courseCompletion !== "function") return { pct: 0, n: mine.length };
+  const pcts = mine.map((e) => Number(courseCompletion(mail, e.courseId)?.pct || 0));
+  const pct = Math.round(pcts.reduce((s, n) => s + n, 0) / pcts.length);
+  return { pct: Math.max(0, Math.min(100, pct)), n: mine.length };
+}
+
+function adProgHTML(pct) {
+  const p = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+  return `<div class="ad-prog" title="${p}% complete"><span class="ad-prog-bar" aria-hidden="true"><i style="width:${p}%"></i></span><em>${p}%</em></div>`;
 }
 function rangeBar() {
   const opts = [["today","Today"],["7d","7 Days"],["30d","30 Days"],["90d","3 Months"],["180d","6 Months"],["365d","1 Year"],["custom","Custom"]];
@@ -859,16 +883,27 @@ const VIEWS = {
   },
   students() {
     AdminCore.assert("students", "view");
-    let rows = searchRows(AdminCore.scope.students(readList(USERS_KEY)).toReversed(), ["name","email","referredBy"]);
     const scopedEnrolls = AdminCore.scope.enrolls(readList(ALL_ENROLL_KEY));
+    let rows = searchRows(
+      AdminCore.scope.students(readList(USERS_KEY)).toReversed(),
+      ["name", "email", "referredBy", studentPhone]
+    );
     const page = slice(rows);
     return `${toolbar("Search students", "students")}
-      ${table(["Student","Email","Status","Attribution","Enrolls","Joined","Actions"], page.map((u) => {
+      ${table(["Student","Email","Mobile","Status","Attribution","Enrolls","Progress","Joined","Actions"], page.map((u) => {
         const umail = String(u.email || "").trim().toLowerCase();
-        const n = scopedEnrolls.filter((e) => String(e.email || "").trim().toLowerCase() === umail).length;
+        const mine = scopedEnrolls.filter((e) => String(e.email || "").trim().toLowerCase() === umail);
+        const mobile = studentPhone(u);
+        const overall = studentOverallProgress(umail, mine);
         return `<tr>
-          <td><strong>${adEsc(u.name)}</strong></td><td>${adEsc(u.email)}</td><td>${badge(u.status||"active")}</td>
-          <td>${adEsc(u.referredBy||"—")}</td><td>${n}</td><td>${new Date(u.created||Date.now()).toLocaleDateString("en-IN")}</td>
+          <td><strong>${adEsc(u.name)}</strong></td>
+          <td>${adEsc(u.email)}</td>
+          <td class="ad-stu-mobile">${mobile ? adEsc(mobile) : '<span class="muted">—</span>'}</td>
+          <td>${badge(u.status||"active")}</td>
+          <td>${adEsc(u.referredBy||"—")}</td>
+          <td>${mine.length}</td>
+          <td class="ad-stu-progress">${adProgHTML(overall.pct)}</td>
+          <td>${new Date(u.created||Date.now()).toLocaleDateString("en-IN")}</td>
           <td>${AdminCore.can("students","edit")?`<button class="btn btn-ghost" data-stu="${adEsc(u.email)}">Open</button>`:""}</td></tr>`;
       }), "No students in your scope.")}${pager(rows.length)}`;
   },
@@ -1569,15 +1604,22 @@ function studentDrawer(email) {
   const ens = readList(ALL_ENROLL_KEY).filter((e)=>e.email===email);
   const ords = AdminCore.orders().filter((o)=>o.email===email);
   const certList = typeof certs === "function" ? certs().filter((c)=>c.email===email) : [];
+  const mobile = studentPhone(u);
+  const overall = studentOverallProgress(email, ens);
   return `<div class="ad-drawer" id="adDrawer"><div class="ad-drawer-card">
     <button class="btn btn-ghost" data-close-drawer>Close</button>
     <h3>${adEsc(u.name)}</h3>
     <p class="muted">${adEsc(u.email)} · ${badge(u.status||"active")}</p>
+    <p>Mobile: ${mobile ? adEsc(mobile) : '<span class="muted">—</span>'}</p>
     <p>Attribution: ${adEsc(u.referredBy||"direct")} ${u.referredAt ? "· "+new Date(u.referredAt).toLocaleDateString("en-IN") : ""}</p>
+    <p>Overall progress: ${adProgHTML(overall.pct)}</p>
     <h4>Enrollments & progress</h4>${ens.map((e)=>{
-      const p = typeof courseCompletion === "function" ? courseCompletion(email, e.courseId) : { pct: 0 };
+      const p = typeof courseCompletion === "function" ? courseCompletion(email, e.courseId) : { pct: 0, done: 0, total: 0 };
       const opened = typeof AdminCore.lessonsOpened === "function" ? AdminCore.lessonsOpened(email, e.courseId) : 0;
-      return `<p>${adEsc(adTitle(e.courseId))} · ${p.pct}%${opened ? ` · ${opened} lesson${opened === 1 ? "" : "s"} opened` : ""}</p>`;
+      return `<div class="ad-stu-course-prog">
+        <div class="ad-stu-course-prog-head"><strong>${adEsc(adTitle(e.courseId))}</strong><span>${p.done || 0}/${p.total || 0} lessons${opened ? ` · ${opened} opened` : ""}</span></div>
+        ${adProgHTML(p.pct)}
+      </div>`;
     }).join("")||"<p class='muted'>None</p>"}
     <h4>Orders</h4>${ords.map((o)=>`<p>${adEsc(o.id)} · ${badge(o.status)} · ${AdminCore.inr(o.net)} · ${adEsc(o.creatorEmail||"direct")}</p>`).join("")||"<p class='muted'>None</p>"}
     <h4>Certificates</h4>${certList.map((c)=>`<p>${adEsc(adTitle(c.courseId))}</p>`).join("")||"<p class='muted'>None</p>"}
@@ -1768,7 +1810,18 @@ function bindApp() {
     if (exp) {
       const mod = exp.dataset.export;
       AdminCore.assert(mod, "export");
-      if (mod === "students") AdminCore.exportCsv(AdminCore.scope.students(readList(USERS_KEY)), [{label:"Name",value:r=>r.name},{label:"Email",value:r=>r.email},{label:"Status",value:r=>r.status||"active"},{label:"Ref",value:r=>r.referredBy||""}], "students");
+      if (mod === "students") {
+        const scopedEnrolls = AdminCore.scope.enrolls(readList(ALL_ENROLL_KEY));
+        AdminCore.exportCsv(AdminCore.scope.students(readList(USERS_KEY)), [
+          { label: "Name", value: (r) => r.name },
+          { label: "Email", value: (r) => r.email },
+          { label: "Mobile", value: (r) => studentPhone(r) || "" },
+          { label: "Status", value: (r) => r.status || "active" },
+          { label: "Ref", value: (r) => r.referredBy || "" },
+          { label: "Enrolls", value: (r) => scopedEnrolls.filter((e) => String(e.email || "").trim().toLowerCase() === String(r.email || "").trim().toLowerCase()).length },
+          { label: "Progress %", value: (r) => studentOverallProgress(r.email, scopedEnrolls).pct }
+        ], "students");
+      }
       if (mod === "leads") AdminCore.exportCsv(AdminCore.scope.leads(AdminCore.leads()), [{label:"Name",value:r=>r.name},{label:"Email",value:r=>r.email},{label:"Status",value:r=>r.status},{label:"Creator",value:r=>r.creatorEmail||""}], "leads");
       if (mod === "orders") AdminCore.exportCsv(AdminCore.scope.orders(AdminCore.orders()), [{label:"Order",value:r=>r.id},{label:"Student",value:r=>r.email},{label:"Course",value:r=>r.courseId},{label:"Net",value:r=>r.net},{label:"Status",value:r=>r.status}], "orders");
       if (mod === "enrollments") AdminCore.exportCsv(AdminCore.scope.enrolls(readList(ALL_ENROLL_KEY)), [{label:"Student",value:r=>r.email},{label:"Course",value:r=>r.courseId},{label:"When",value:r=>r.at}], "enrollments");
@@ -2719,11 +2772,13 @@ function showAdmin() {
   try {
     applyAdminRoute(parseAdminRoute());
     paint();
-    // Learners' watch progress lives on the server; pull it once and repaint if it changed.
+    // Learners' watch progress + phones live on the server; pull once and repaint if either changed.
     if (!window.__bgProgressPulled && typeof AdminCore.hydrateLearnerProgress === "function") {
       window.__bgProgressPulled = true;
-      AdminCore.hydrateLearnerProgress().then((changed) => {
-        if (changed) { try { paint(); } catch (_) {} }
+      const jobs = [AdminCore.hydrateLearnerProgress()];
+      if (typeof AdminCore.hydrateLearnerPhones === "function") jobs.push(AdminCore.hydrateLearnerPhones());
+      Promise.all(jobs).then((flags) => {
+        if (flags.some(Boolean)) { try { paint(); } catch (_) {} }
       }).catch(() => {});
     }
   } catch (err) {

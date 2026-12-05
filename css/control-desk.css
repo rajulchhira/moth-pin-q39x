@@ -1296,6 +1296,19 @@ html.control-html .cb-student:hover { border-color: var(--cd-brand); }
 html.control-html .cb-student-detail { border-color: color-mix(in srgb, var(--cd-brand) 40%, var(--cd-line)); background: var(--cd-brand-soft); color: var(--cd-ink); }
 html.control-html .cb-bar { background: var(--cd-surface-2); border: 1px solid var(--cd-line); }
 html.control-html .cb-bar i { background: var(--cd-grad); }
+
+/* desk287: Students Mobile + Progress columns */
+html.control-html .ad-prog-bar { background: var(--cd-surface-2); border: 1px solid var(--cd-line); }
+html.control-html .ad-prog-bar i { background: var(--cd-grad); }
+html.control-html .ad-prog em { color: var(--cd-ink); }
+html.control-html .ad-stu-course-prog-head span { color: var(--cd-muted); }
+@media (max-width: 720px) {
+  html.control-html .ad-stu-progress .ad-prog {
+    width: 100%;
+    max-width: none;
+    justify-content: flex-end;
+  }
+}
 html.control-html .cb-block { background: var(--cd-surface-2); box-shadow: none; }
 html.control-html .cb-x { border-color: var(--cd-line); background: var(--cd-surface); color: var(--cd-muted); }
 html.control-html .cb-x:hover { border-color: var(--cd-bad); color: var(--cd-bad); background: var(--cd-bad-bg); }

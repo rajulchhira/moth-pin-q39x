@@ -284,12 +284,18 @@ function sanitizeUser(row) {
   if (!row || typeof row !== "object" || Array.isArray(row)) return null;
   const email = normEmail(row.email);
   if (!validEmail(email) || isTestAccessEmail(email)) return null;
-  return {
+  const phone = String(row.phone || row.profile?.phone || "")
+    .replace(/[\r\n<>"]/g, "")
+    .trim()
+    .slice(0, 32);
+  const out = {
     name: String(row.name || "").trim().slice(0, 120),
     email,
     created: String(row.created || row.at || new Date().toISOString()),
     referredBy: String(row.referredBy || "").slice(0, 40)
   };
+  if (phone) out.phone = phone;
+  return out;
 }
 
 function orderIdFor(email, courseId, at) {
@@ -337,7 +343,16 @@ function mergeUsers(existing, incoming) {
     if (!row?.email) return;
     const k = normEmail(row.email);
     const prev = map.get(k);
-    map.set(k, prev ? { ...prev, ...row } : row);
+    if (!prev) {
+      map.set(k, row);
+      return;
+    }
+    const phone = String(row.phone || "").trim() || String(prev.phone || "").trim();
+    map.set(k, {
+      ...prev,
+      ...row,
+      phone: phone || undefined
+    });
   });
   return Array.from(map.values());
 }
