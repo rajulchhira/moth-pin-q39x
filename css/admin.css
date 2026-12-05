@@ -34,6 +34,52 @@ html.control-html[data-control-theme="dark"] {
 }
 html.control-html[data-control-theme="light"] {
   color-scheme: light;
+  --ad-side: #ffffff;
+  --ad-side2: #f5f7fc;
+}
+/* desk285: light Control sidebar — readable ink on pale surfaces (control-desk.css refines further) */
+html.control-html[data-control-theme="light"] .ad-side {
+  background: #ffffff;
+  color: #2b3550;
+  border-right: 1px solid #e2e6f0;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+html.control-html[data-control-theme="light"] .ad-brand,
+html.control-html[data-control-theme="light"] .ad-brand .logo-word {
+  color: #0b1020;
+}
+html.control-html[data-control-theme="light"] .ad-who {
+  color: #566178;
+}
+html.control-html[data-control-theme="light"] .ad-nav-label {
+  color: #7b879e;
+}
+html.control-html[data-control-theme="light"] .ad-nav-theme-label {
+  color: #3d4a66;
+}
+html.control-html[data-control-theme="light"] .ad-nav button {
+  color: #3d4a66;
+}
+html.control-html[data-control-theme="light"] .ad-nav button:hover {
+  background: rgba(79, 70, 229, .08);
+  color: #0b1020;
+}
+html.control-html[data-control-theme="light"] .ad-nav button.on {
+  background: linear-gradient(100deg, #4f46e5, #7c3aed);
+  color: #fff;
+}
+html.control-html[data-control-theme="light"] .ad-side-foot {
+  border-top-color: #e2e6f0;
+}
+html.control-html[data-control-theme="light"] .ad-side-foot a,
+html.control-html[data-control-theme="light"] .ad-side-foot button {
+  color: #3d4a66;
+}
+html.control-html[data-control-theme="light"] .ad-side-foot a:hover,
+html.control-html[data-control-theme="light"] .ad-side-foot button:hover {
+  color: #0b1020;
+  background: rgba(79, 70, 229, .08);
 }
 .ad-body {
   margin: 0;
