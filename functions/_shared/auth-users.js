@@ -645,7 +645,16 @@ export async function listAuthUserDirectory(env, maxLearners = 2000) {
       return record ? publicAuthUser(record) : null;
     }));
     docs.forEach((u) => {
-      if (u && u.email) out[u.email] = { name: u.name, phone: u.phone || "" };
+      if (u && u.email) {
+        out[u.email] = {
+          name: u.name,
+          phone: u.phone || "",
+          providers: Array.isArray(u.providers) ? u.providers.slice() : [],
+          emailVerified: !!u.emailVerified,
+          createdAt: u.createdAt || "",
+          updatedAt: u.updatedAt || ""
+        };
+      }
     });
   }
   return out;

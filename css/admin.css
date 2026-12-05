@@ -1069,6 +1069,18 @@ body.is-cb .ad-side-foot { margin-top: auto; }
   font-size: 12px;
   color: var(--ad-muted, #64748b);
 }
+/* desk288: Students diagnostics + last known step */
+.ad-stu-last-step {
+  margin: 8px 0 4px;
+  font-size: 13.5px;
+}
+.ad-stu-last-step strong { font-weight: 700; }
+.ad-stu-drawer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
 html.control-html[data-control-theme="dark"] .ad-prog-bar {
   background: rgba(148, 163, 184, 0.22);
 }
