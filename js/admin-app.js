@@ -89,11 +89,17 @@ function prefersControlReduceMotion() {
 /**
  * Dual-layer image + CSS mesh backdrop (login + desk).
  * Medium-speed Ken Burns / drift — matched to CRM mesh timings (~14–18s).
+ * desk287: skip style writes when theme/mesh already match — rewriting
+ * backgroundImage / animationPlayState on every paint() caused mesh flicker.
  */
 function ensureControlMesh(opts) {
   const restart = !!(opts && opts.restart);
+  const force = !!(opts && opts.force);
   const reduce = prefersControlReduceMotion();
-  document.documentElement.setAttribute("data-control-reduce-motion", reduce ? "1" : "0");
+  const reduceFlag = reduce ? "1" : "0";
+  if (document.documentElement.getAttribute("data-control-reduce-motion") !== reduceFlag) {
+    document.documentElement.setAttribute("data-control-reduce-motion", reduceFlag);
+  }
 
   let mesh = document.getElementById("adMesh") || document.querySelector(".ad-mesh");
   if (!mesh) {
@@ -134,9 +140,14 @@ function ensureControlMesh(opts) {
 
   const theme = getControlTheme();
   const base = theme === "dark" ? "#0c1834" : "#eef8ff";
-  document.documentElement.style.background = base;
-  mesh.style.backgroundColor = base;
-  photo.style.backgroundImage = `url("${CONTROL_THEME_BG[theme]}")`;
+  const bgUrl = `url("${CONTROL_THEME_BG[theme]}")`;
+  const themeReady = mesh.dataset.controlTheme === theme && photo.style.backgroundImage === bgUrl;
+  if (force || !themeReady) {
+    document.documentElement.style.background = base;
+    mesh.style.backgroundColor = base;
+    photo.style.backgroundImage = bgUrl;
+    mesh.dataset.controlTheme = theme;
+  }
 
   if (reduce) {
     mesh.classList.remove("is-restarting");
@@ -154,10 +165,10 @@ function ensureControlMesh(opts) {
   };
 
   if (restart) kick();
-  else {
+  else if (force || !themeReady) {
     [photo, layerA, layerB, waves].forEach((el) => {
       if (!el) return;
-      el.style.animationPlayState = "running";
+      if (el.style.animationPlayState !== "running") el.style.animationPlayState = "running";
     });
   }
   return mesh;
@@ -167,6 +178,10 @@ function applyControlTheme(theme) {
   const next = theme === "dark" ? "dark" : "light";
   const prev = document.documentElement.getAttribute("data-control-theme");
   const changed = prev !== next;
+  if (!changed) {
+    ensureControlMesh({ restart: false });
+    return;
+  }
   try { localStorage.setItem(CONTROL_THEME_KEY, next); } catch { /* ignore */ }
   document.documentElement.setAttribute("data-control-theme", next);
   document.documentElement.style.colorScheme = next;
@@ -174,7 +189,7 @@ function applyControlTheme(theme) {
   const meta = document.querySelector('meta[name="color-scheme"]');
   if (meta) meta.setAttribute("content", next);
   document.querySelectorAll(".ad-theme-toggle").forEach((el) => el.setAttribute("data-theme", next));
-  ensureControlMesh({ restart: changed });
+  ensureControlMesh({ restart: true, force: true });
 }
 
 function controlThemeToggleHTML(id) {
@@ -627,6 +642,23 @@ function go(route, extra) {
   paint();
 }
 
+/** desk287: skip identical adminView remounts (polling/paint loops remounted the whole DOM). */
+function setAdminViewHtml(html) {
+  const view = document.getElementById("adminView");
+  if (!view) return false;
+  const next = String(html ?? "");
+  let h = 2166136261;
+  for (let i = 0; i < next.length; i++) {
+    h ^= next.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const sig = (h >>> 0).toString(36) + ":" + next.length;
+  if (view.dataset.cdPaintSig === sig) return false;
+  view.dataset.cdPaintSig = sig;
+  view.innerHTML = next;
+  return true;
+}
+
 function paint() {
   applyControlTheme(getControlTheme());
   let s = null;
@@ -646,7 +678,7 @@ function paint() {
     clearTimeout(paint.wait);
     // Wait only while the Google login has not landed yet; once it has, the answer is known.
     if (window.__bgOAuthPending && !(u && u.email) && (paint.tries = (paint.tries || 0) + 1) <= 25) {
-      if (view) view.innerHTML = `<div class="ad-card"><h3>Finishing Google sign-in…</h3><p class="muted">One moment.</p></div>`;
+      setAdminViewHtml(`<div class="ad-card"><h3>Finishing Google sign-in…</h3><p class="muted">One moment.</p></div>`);
       paint.wait = setTimeout(paint, 400);
       return;
     }
@@ -661,7 +693,7 @@ function paint() {
       if (msg) msg.textContent = u && u.email ? `${u.email} does not have Control access.` : "Sign in again to open the desk.";
       return;
     }
-    if (view) view.innerHTML = `<div class="ad-card"><h3>Sign in again</h3><p class="muted">The desk could not restore this session.</p></div>`;
+    setAdminViewHtml(`<div class="ad-card"><h3>Sign in again</h3><p class="muted">The desk could not restore this session.</p></div>`);
     return;
   }
   window.__bgOAuthPending = false;
@@ -705,7 +737,7 @@ function paint() {
     document.getElementById("adminTitle").textContent = "Not allowed";
     document.getElementById("adminSub").textContent = "Permission required";
     renderSide();
-    document.getElementById("adminView").innerHTML = `<div class="ad-card ad-forbidden"><h3>Not allowed</h3><p class="muted">You do not have permission for this module.</p></div>`;
+    setAdminViewHtml(`<div class="ad-card ad-forbidden"><h3>Not allowed</h3><p class="muted">You do not have permission for this module.</p></div>`);
     return;
   }
   let t = titles[Ad.route] || ["Dashboard", ""];
@@ -749,15 +781,15 @@ function paint() {
       Ad.route = "courses";
       Ad.courseId = "";
       location.hash = "courses";
-      document.getElementById("adminView").innerHTML = CourseAdmin.catalogHTML();
+      setAdminViewHtml(CourseAdmin.catalogHTML());
       return;
     }
     try {
       const tab = Ad.courseTab || CourseAdmin.firstTab(c);
       Ad.courseTab = tab;
-      document.getElementById("adminView").innerHTML = CourseAdmin.viewHTML(c, tab);
+      setAdminViewHtml(CourseAdmin.viewHTML(c, tab));
     } catch (err) {
-      document.getElementById("adminView").innerHTML = `<div class="ad-card"><p>Could not load the course builder.</p></div>`;
+      setAdminViewHtml(`<div class="ad-card"><p>Could not load the course builder.</p></div>`);
       console.error(err);
     }
     return;
@@ -768,15 +800,15 @@ function paint() {
       Ad.route = "mentors";
       Ad.mentorId = "";
       location.hash = "mentors";
-      document.getElementById("adminView").innerHTML = MentorAdmin.catalogHTML();
+      setAdminViewHtml(MentorAdmin.catalogHTML());
       return;
     }
     try {
       const tab = Ad.mentorTab || MentorAdmin.firstTab(p);
       Ad.mentorTab = tab;
-      document.getElementById("adminView").innerHTML = MentorAdmin.viewHTML(p, tab);
+      setAdminViewHtml(MentorAdmin.viewHTML(p, tab));
     } catch (err) {
-      document.getElementById("adminView").innerHTML = `<div class="ad-card"><p>Could not load the mentorship builder.</p></div>`;
+      setAdminViewHtml(`<div class="ad-card"><p>Could not load the mentorship builder.</p></div>`);
       console.error(err);
     }
     return;
@@ -787,26 +819,26 @@ function paint() {
       Ad.route = "webinars";
       Ad.webinarId = "";
       location.hash = "webinars";
-      document.getElementById("adminView").innerHTML = WebinarAdmin.catalogHTML();
+      setAdminViewHtml(WebinarAdmin.catalogHTML());
       return;
     }
     try {
       const tab = Ad.webinarTab || WebinarAdmin.firstTab(w);
       Ad.webinarTab = tab;
-      document.getElementById("adminView").innerHTML = WebinarAdmin.viewHTML(w, tab);
+      setAdminViewHtml(WebinarAdmin.viewHTML(w, tab));
     } catch (err) {
-      document.getElementById("adminView").innerHTML = `<div class="ad-card"><p>Could not load the webinar builder.</p></div>`;
+      setAdminViewHtml(`<div class="ad-card"><p>Could not load the webinar builder.</p></div>`);
       console.error(err);
     }
     return;
   }
   const fn = VIEWS[Ad.route] || VIEWS.dashboard;
-  try { document.getElementById("adminView").innerHTML = fn(); }
+  try { setAdminViewHtml(fn()); }
   catch (err) {
     const msg = String(err.message || "");
-    document.getElementById("adminView").innerHTML = msg.startsWith("forbidden:")
+    setAdminViewHtml(msg.startsWith("forbidden:")
       ? `<div class="ad-card ad-forbidden"><h3>Not allowed</h3><p class="muted">You do not have permission for this action.</p></div>`
-      : `<div class="ad-card"><p>Could not load this module.</p></div>`;
+      : `<div class="ad-card"><p>Could not load this module.</p></div>`);
     if (!msg.startsWith("forbidden:")) console.error(err);
   }
 }

@@ -17,25 +17,27 @@ const js = read("js/control-desk.js");
 
 test("control.html loads the desk stylesheet after admin.css and the shell after admin-app.js", () => {
   const admin = html.indexOf("/css/admin.css?v=");
-  const desk = html.indexOf("/css/control-desk.css?v=desk286");
+  const desk = html.indexOf("/css/control-desk.css?v=desk287");
   assert.ok(admin > 0 && desk > admin);
-  assert.match(html, /\/css\/admin\.css\?v=desk286/);
+  assert.match(html, /\/css\/admin\.css\?v=desk287/);
   const app = html.indexOf('"/js/admin-app.js?v=');
   const shell = html.indexOf('"/js/control-desk.js?v=desk282"');
   assert.ok(app > 0 && shell > app);
+  assert.match(html, /"\/js\/admin-app\.js\?v=desk287"/);
 });
 
-test("light Control sidebar uses theme tokens (glass pale bg, dark ink) while dark keeps the ink rail", () => {
-  assert.match(css, /--cd-side:\s*rgba\(255,\s*255,\s*255,\s*0\.72\)/);
+test("light Control sidebar uses theme tokens (pale translucent bg, dark ink) while dark keeps the ink rail", () => {
+  assert.match(css, /--cd-side:\s*rgba\(255,\s*255,\s*255,\s*0\.9\)/);
   assert.match(css, /--cd-side-brand:\s*#0b1020/);
   assert.match(css, /--cd-side-nav:\s*#3d4a66/);
   assert.match(css, /--cd-side-scroll:\s*rgba\(15,\s*23,\s*42,\s*\.22\)/);
-  assert.match(css, /html\.control-html\[data-control-theme="dark"\][\s\S]*?--cd-side:\s*rgba\(10,\s*15,\s*31,\s*0\.78\)/);
+  assert.match(css, /html\.control-html\[data-control-theme="dark"\][\s\S]*?--cd-side:\s*rgba\(10,\s*15,\s*31,\s*0\.92\)/);
   assert.match(css, /html\.control-html\[data-control-theme="dark"\][\s\S]*?--cd-side-brand:\s*#ffffff/);
   assert.match(css, /background:\s*var\(--cd-side-wash\)/);
   assert.match(css, /scrollbar-color:\s*var\(--cd-side-scroll\)/);
   assert.match(css, /\.ad-brand \.logo-word \{ color: var\(--cd-side-brand\)/);
-  assert.match(css, /backdrop-filter:\s*blur\(10px\)\s*saturate\(1\.1\)/);
+  // desk287: no backdrop-filter on the rail (blur over animated mesh flickered).
+  assert.match(css, /html\.control-html \.ad-side \{[\s\S]*?backdrop-filter:\s*none/);
   assert.match(read("css/admin.css"), /data-control-theme="light"\] \.ad-side/);
   assert.match(read("js/admin-app.js"), /CONTROL_THEME_KEY = "controlTheme"/);
   assert.match(read("js/admin-app.js"), /localStorage\.setItem\(CONTROL_THEME_KEY, next\)/);
@@ -53,6 +55,29 @@ test("desk286 restores desk238 animated mesh gradient (both themes) and respects
   const admin = read("css/admin.css");
   assert.match(admin, /@keyframes adMeshDrift/);
   assert.match(admin, /@keyframes adMeshKenBurns/);
+});
+
+test("desk287 mesh animations are transform-only and glass blur is off over the mesh", () => {
+  const admin = read("css/admin.css");
+  const app = read("js/admin-app.js");
+  // Keyframes must not animate background-position / opacity (those force paints).
+  const ken = admin.match(/@keyframes adMeshKenBurns\s*\{([\s\S]*?)\n\}/);
+  const drift = admin.match(/@keyframes adMeshDrift\s*\{([\s\S]*?)\n\}/);
+  const waves = admin.match(/@keyframes adMeshWaves\s*\{([\s\S]*?)\n\}/);
+  assert.ok(ken && drift && waves);
+  for (const block of [ken[1], drift[1], waves[1]]) {
+    assert.doesNotMatch(block, /background-position/);
+    assert.doesNotMatch(block, /opacity\s*:/);
+    assert.match(block, /transform\s*:/);
+  }
+  assert.match(admin, /\.ad-mesh-photo\s*\{[\s\S]*?will-change:\s*transform\b/);
+  assert.match(admin, /\.ad-mesh-layer\s*\{[\s\S]*?will-change:\s*transform\b/);
+  assert.match(admin, /\.ad-mesh\s*\{[\s\S]*?contain:\s*strict/);
+  assert.match(css, /html\.control-html \.ad-head \{[\s\S]*?backdrop-filter:\s*none/);
+  assert.match(app, /function setAdminViewHtml\(/);
+  assert.match(app, /dataset\.cdPaintSig/);
+  assert.match(app, /mesh\.dataset\.controlTheme === theme/);
+  assert.match(app, /if \(!changed\) \{\s*ensureControlMesh\(\{ restart: false \}\);\s*return;/);
 });
 
 test("only /control uses the desk stylesheet and every rule is scoped to html.control-html", () => {
@@ -102,7 +127,7 @@ test("phone fixes: lesson names stay on one line block and the closed menu casts
 test("back from Google, the desk opens even when the login lands before the desk scripts", () => {
   const app = read("js/admin-app.js");
   assert.match(html, /if \(q\.get\("oauth_ticket"\)\) \{ window\.__bgOAuthPending = true; loadDesk\(true\); \}/);
-  assert.match(html, /"\/js\/admin-app\.js\?v=desk284"/);
+  assert.match(html, /"\/js\/admin-app\.js\?v=desk287"/);
   assert.match(app, /try \{ if \(AdminCore\.adoptPublicUser\(\)\) s = AdminCore\.session\(\); \}/);
   assert.match(app, /Finishing Google sign-in…/);
   assert.match(app, /does not have Control access\./);

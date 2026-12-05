@@ -2,7 +2,8 @@
    One system: solid surfaces on a quiet brand wash, a theme-aware sidebar with icons, tabular numbers,
    and short purposeful motion. Light and dark both come from the --cd-* tokens below.
    desk285: light theme sidebar (bg, text, active, borders, owner card, foot links, scrollbar).
-   desk286: restore desk238 animated mesh gradient behind the layout (both themes); glass sidebar. */
+   desk286: restore desk238 animated mesh gradient behind the layout (both themes); glass sidebar.
+   desk287: stop flicker — transform-only mesh, no backdrop-filter over animated layers, solid-ish rail. */
 
 html.control-html {
   --cd-bg: #f3f5fb;
@@ -24,11 +25,11 @@ html.control-html {
   --cd-warn-bg: #fff3dc;
   --cd-bad: #b91c1c;
   --cd-bad-bg: #fde9e9;
-  --cd-side: rgba(255, 255, 255, 0.72);
+  --cd-side: rgba(255, 255, 255, 0.9);
   --cd-side-wash:
-    radial-gradient(120% 34% at 0% 0%, rgba(99, 91, 255, .12), transparent 70%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.82) 0%, rgba(245, 247, 252, 0.7) 100%);
-  --cd-side-border: rgba(226, 230, 240, 0.9);
+    radial-gradient(120% 34% at 0% 0%, rgba(99, 91, 255, .1), transparent 70%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(245, 247, 252, 0.9) 100%);
+  --cd-side-border: rgba(226, 230, 240, 0.95);
   --cd-side-brand: #0b1020;
   --cd-side-who-bg: rgba(243, 245, 251, 0.78);
   --cd-side-who-border: rgba(226, 230, 240, 0.95);
@@ -80,10 +81,10 @@ html.control-html[data-control-theme="dark"] {
   --cd-warn-bg: rgba(245, 158, 11, .14);
   --cd-bad: #f87171;
   --cd-bad-bg: rgba(239, 68, 68, .14);
-  --cd-side: rgba(10, 15, 31, 0.78);
+  --cd-side: rgba(10, 15, 31, 0.92);
   --cd-side-wash:
-    radial-gradient(120% 34% at 0% 0%, rgba(99, 91, 255, .34), transparent 70%),
-    linear-gradient(180deg, rgba(14, 20, 51, 0.82) 0%, rgba(10, 15, 31, 0.88) 38%);
+    radial-gradient(120% 34% at 0% 0%, rgba(99, 91, 255, .28), transparent 70%),
+    linear-gradient(180deg, rgba(14, 20, 51, 0.94) 0%, rgba(10, 15, 31, 0.96) 38%);
   --cd-side-border: rgba(255, 255, 255, .06);
   --cd-side-brand: #ffffff;
   --cd-side-who-bg: rgba(255, 255, 255, .055);
@@ -120,6 +121,7 @@ html.control-html .ad-mesh-waves {
 html.control-html .ad-mesh-layer {
   opacity: 1;
   filter: none;
+  will-change: transform;
 }
 html.control-html .ad-mesh-layer-a {
   background-image:
@@ -135,7 +137,7 @@ html.control-html .ad-mesh-layer-a {
   animation-play-state: running;
   opacity: 0.72;
   mix-blend-mode: soft-light;
-  transform: none;
+  will-change: transform;
 }
 html.control-html .ad-mesh-layer-b {
   opacity: 0.65;
@@ -149,17 +151,20 @@ html.control-html .ad-mesh-layer-b {
   background-position: 30% 40%, 60% 30%, 40% 70%, 70% 60%;
   animation: adMeshDriftAlt 18s ease-in-out infinite alternate;
   animation-play-state: running;
-  transform: none;
+  will-change: transform;
   -webkit-mask-image: none;
   mask-image: none;
 }
 html.control-html .ad-mesh-photo {
   animation: adMeshKenBurns 16s ease-in-out infinite alternate;
   animation-play-state: running;
+  will-change: transform;
 }
 html.control-html .ad-mesh-waves {
   animation: adMeshWaves 16s ease-in-out infinite alternate;
   animation-play-state: running;
+  will-change: transform;
+  opacity: 0.55;
 }
 @media (prefers-reduced-motion: reduce) {
   html.control-html .ad-mesh-photo,
@@ -234,8 +239,10 @@ html.control-html .ad-side {
   border-right: 1px solid var(--cd-side-border);
   color: var(--cd-side-nav);
   padding: 18px 12px 14px;
-  backdrop-filter: blur(10px) saturate(1.1);
-  -webkit-backdrop-filter: blur(10px) saturate(1.1);
+  /* desk287: translucent wash without backdrop-filter (avoids reblur over animated mesh). */
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transform: translateZ(0);
 }
 html.control-html .ad-brand {
   padding: 4px 10px 14px;
@@ -313,8 +320,13 @@ html.control-html .ad-nav button.on::after {
   background: #ff8ac0;
   box-shadow: 0 0 0 3px rgba(255, 138, 192, .25);
   animation: cdDot 2.4s ease-in-out infinite;
+  will-change: transform, opacity;
 }
-@keyframes cdDot { 50% { box-shadow: 0 0 0 6px rgba(255, 138, 192, 0); } }
+/* Transform/opacity only — avoid animating box-shadow (paint) on the active nav pip. */
+@keyframes cdDot {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.35); opacity: .55; }
+}
 html.control-html .ad-nav button:focus-visible,
 html.control-html .ad-side-foot a:focus-visible,
 html.control-html .ad-side-foot button:focus-visible {
@@ -352,11 +364,12 @@ html.control-html .ad-head {
   align-items: center;
   margin: 0 -34px 22px;
   padding: 20px 34px 14px;
-  background: color-mix(in srgb, var(--cd-bg) 80%, transparent);
-  backdrop-filter: blur(16px) saturate(1.2);
-  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  background: color-mix(in srgb, var(--cd-bg) 94%, transparent);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border-bottom: 1px solid transparent;
   transition: border-color .2s, box-shadow .2s, padding .2s;
+  transform: translateZ(0);
 }
 html.control-html .ad-head.cd-scrolled { border-bottom-color: var(--cd-line); box-shadow: 0 8px 24px rgba(11, 16, 32, .05); padding-top: 14px; padding-bottom: 10px; }
 html.control-html .ad-head > div:first-child { min-width: 0; }
@@ -923,9 +936,9 @@ html.control-html .ad-menu.cd-menu { display: none; }
     grid-auto-flow: column;
     grid-auto-columns: minmax(0, 1fr);
     padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
-    background: color-mix(in srgb, var(--cd-surface) 90%, transparent);
-    backdrop-filter: blur(18px) saturate(1.3);
-    -webkit-backdrop-filter: blur(18px) saturate(1.3);
+    background: color-mix(in srgb, var(--cd-surface) 96%, transparent);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     border-top: 1px solid var(--cd-line);
     box-shadow: 0 -10px 30px rgba(11, 16, 32, .08);
   }
