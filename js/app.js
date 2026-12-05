@@ -13182,3 +13182,5 @@ else setTimeout(startPublicBootThenReveal, 0);
 /* cache-bust desk265: end-of-lesson PDF Study Material popup (stops silent auto-advance), genuine cross-platform PDF downloads, and curriculum/player PDF badges */
 
 /* cache-bust desk266: server-side course pricing, Razorpay webhook backup, verified-only paid sales, pending-buy expiry */
+
+/* cache-bust desk284: Help Center desk email — link-first notifications, SMTP host fallback (GoDaddy/Titan), Resend-prefer, OTP 503 */

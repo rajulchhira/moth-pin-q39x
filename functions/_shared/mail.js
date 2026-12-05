@@ -154,6 +154,14 @@ function attachIo(socket) {
     return readResp();
   }
 
+  async function writeRaw(raw) {
+    const bytes = Buffer.from(String(raw || ""), "utf8");
+    const CHUNK = 24 * 1024;
+    for (let i = 0; i < bytes.length; i += CHUNK) {
+      await writer.write(bytes.subarray(i, Math.min(i + CHUNK, bytes.length)));
+    }
+  }
+
   async function close() {
     try { await writer.close(); } catch { /* ignore */ }
     try { reader.releaseLock(); } catch { /* ignore */ }
@@ -165,7 +173,7 @@ function attachIo(socket) {
     try { reader.releaseLock(); } catch { /* ignore */ }
   }
 
-  return { talk, readResp, close, release };
+  return { talk, readResp, writeRaw, close, release };
 }
 
 async function smtpSession(host, port) {
@@ -218,18 +226,41 @@ export function resolveSupportToEmail(env) {
   return "desk@bizgarh.com";
 }
 
+/** GoDaddy Professional Email (secureserver) + Titan Mail SMTP candidates. */
+export function resolveSmtpEndpoints(env) {
+  const primaryHost = envVal(env, "SMTP_HOST", "smtpout.secureserver.net") || "smtpout.secureserver.net";
+  const primaryPort = Number(envVal(env, "SMTP_PORT", "465")) || 465;
+  const endpoints = [];
+  const push = (host, port) => {
+    const h = String(host || "").trim().toLowerCase();
+    const p = Number(port) || 0;
+    if (!h || !p) return;
+    if (endpoints.some((e) => e.host === h && e.port === p)) return;
+    endpoints.push({ host: h, port: p });
+  };
+  push(primaryHost, primaryPort);
+  push("smtpout.secureserver.net", 465);
+  push("smtpout.secureserver.net", 587);
+  push("smtp.titan.email", 465);
+  push("smtp.titan.email", 587);
+  return endpoints;
+}
+
 export function mailConfigStatus(env) {
   const smtpPass = envVal(env, "SMTP_PASS", "");
   const resendKey = envVal(env, "RESEND_API_KEY", "");
-  const smtpHost = envVal(env, "SMTP_HOST", "smtpout.secureserver.net");
-  const smtpPort = Number(envVal(env, "SMTP_PORT", "465")) || 465;
+  const endpoints = resolveSmtpEndpoints(env);
+  const smtpHost = endpoints[0]?.host || "smtpout.secureserver.net";
+  const smtpPort = endpoints[0]?.port || 465;
   const prefer = envVal(env, "EMAIL_PROVIDER", "").toLowerCase();
   const smtpConfigured = Boolean(smtpPass);
   const resendConfigured = Boolean(resendKey);
   let provider = "";
-  if (prefer === "resend" && resendConfigured) provider = "resend";
-  else if (smtpConfigured) provider = "smtp";
+  // Prefer Resend over raw SMTP when both are configured (HTTPS is more reliable from Workers).
+  if (prefer === "smtp" && smtpConfigured) provider = "smtp";
+  else if (prefer === "resend" && resendConfigured) provider = "resend";
   else if (resendConfigured) provider = "resend";
+  else if (smtpConfigured) provider = "smtp";
   const from = provider === "resend"
     ? (envVal(env, "RESEND_FROM", "") || envVal(env, "MAIL_FROM", "Bizgarh Desk <desk@bizgarh.com>"))
     : envVal(env, "MAIL_FROM", "Bizgarh Desk <desk@bizgarh.com>");
@@ -331,9 +362,72 @@ export function buildMimeMessage({ from, toHeader, replyTo, subject, html, text,
   return { raw: lines.join("\r\n"), messageId: msgId };
 }
 
+async function smtpAuth(smtp, user, pass) {
+  const login = await smtp.talk("AUTH LOGIN");
+  if (login.code === 334) {
+    const u = await smtp.talk(Buffer.from(user, "utf8").toString("base64"));
+    if (u.code !== 334) {
+      const authErr = new Error("SMTP login failed");
+      authErr.code = "smtp_auth_failed";
+      throw authErr;
+    }
+    const p = await smtp.talk(Buffer.from(pass, "utf8").toString("base64"));
+    if (p.code === 235) return;
+    const authErr = new Error("SMTP login failed");
+    authErr.code = "smtp_auth_failed";
+    throw authErr;
+  }
+
+  // Some Titan / Postfix hosts prefer AUTH PLAIN.
+  const plainToken = Buffer.from(`\0${user}\0${pass}`, "utf8").toString("base64");
+  const plain = await smtp.talk("AUTH PLAIN " + plainToken);
+  if (plain.code === 235) return;
+  const authErr = new Error("SMTP login failed");
+  authErr.code = "smtp_auth_failed";
+  throw authErr;
+}
+
+async function sendSmtpOnce({ host, port, user, pass, fromEmail, cleanTo, toHeader, from, replyTo, subject, html, text, attachments, headers }) {
+  const { raw, messageId } = buildMimeMessage({
+    from,
+    toHeader,
+    replyTo: replyTo || fromEmail || "desk@bizgarh.com",
+    subject,
+    html,
+    text,
+    attachments,
+    headers
+  });
+
+  const smtp = await smtpSession(host, port);
+  try {
+    const ehlo = await smtp.talk("EHLO bizgarh.com");
+    if (ehlo.code !== 250) throw new Error(ehlo.text || "EHLO failed");
+    await smtpAuth(smtp, user, pass);
+    const mail = await smtp.talk(`MAIL FROM:<${fromEmail}>`);
+    if (mail.code !== 250) throw new Error(mail.text || "MAIL FROM failed");
+    const rcpt = await smtp.talk(`RCPT TO:<${cleanTo}>`);
+    if (rcpt.code !== 250) throw new Error(rcpt.text || "RCPT TO failed");
+    const data = await smtp.talk("DATA");
+    if (data.code !== 354) throw new Error(data.text || "DATA failed");
+    // RFC 5321: end DATA with <CRLF>.<CRLF>
+    const payload = raw.replace(/^\./gm, "..") + "\r\n.\r\n";
+    await smtp.writeRaw(payload);
+    const done = await smtp.readResp();
+    if (done.code !== 250) {
+      const sizeErr = /size|exceed|too large|552|5\.3\.4/i.test(String(done.text || ""));
+      const err = new Error(done.text || "SMTP DATA rejected");
+      err.code = sizeErr ? "smtp_message_too_large" : "smtp_error";
+      throw err;
+    }
+    await smtp.talk("QUIT").catch(() => {});
+    return { provider: "smtp", to: cleanTo, messageId, smtpHost: host, smtpPort: port };
+  } finally {
+    await smtp.close();
+  }
+}
+
 export async function sendSmtp({ to, name, fromName, replyTo, subject, html, text, attachments, headers, env }) {
-  const host = envVal(env, "SMTP_HOST", "smtpout.secureserver.net");
-  const port = Number(envVal(env, "SMTP_PORT", "465")) || 465;
   const user = envVal(env, "SMTP_USER", "desk@bizgarh.com");
   const pass = envVal(env, "SMTP_PASS", "");
   const configuredFrom = envVal(env, "MAIL_FROM", `Bizgarh Desk <${user}>`);
@@ -353,44 +447,42 @@ export async function sendSmtp({ to, name, fromName, replyTo, subject, html, tex
 
   const fromEmail = extractEmailAddress(from, user);
   const toHeader = formatAddressHeader(cleanTo, name);
-  const { raw, messageId } = buildMimeMessage({
-    from,
-    toHeader,
-    replyTo: replyTo || fromEmail || "desk@bizgarh.com",
-    subject,
-    html,
-    text,
-    attachments,
-    headers
-  });
+  const endpoints = resolveSmtpEndpoints(env);
+  let lastErr = null;
+  let sawAuthFailure = false;
 
-  const smtp = await smtpSession(host, port);
-  try {
-    const ehlo = await smtp.talk("EHLO bizgarh.com");
-    if (ehlo.code !== 250) throw new Error(ehlo.text);
-    const auth = await smtp.talk("AUTH LOGIN");
-    if (auth.code !== 334) throw new Error(auth.text);
-    const u = await smtp.talk(Buffer.from(user, "utf8").toString("base64"));
-    if (u.code !== 334) throw new Error(u.text);
-    const p = await smtp.talk(Buffer.from(pass, "utf8").toString("base64"));
-    if (p.code !== 235) {
-      const authErr = new Error("SMTP login failed");
-      authErr.code = "smtp_auth_failed";
-      throw authErr;
+  for (const endpoint of endpoints) {
+    try {
+      return await sendSmtpOnce({
+        host: endpoint.host,
+        port: endpoint.port,
+        user,
+        pass,
+        fromEmail,
+        cleanTo,
+        toHeader,
+        from,
+        replyTo,
+        subject,
+        html,
+        text,
+        attachments,
+        headers
+      });
+    } catch (err) {
+      lastErr = err;
+      if (!lastErr.code) lastErr.code = "smtp_error";
+      if (lastErr.code === "smtp_auth_failed") sawAuthFailure = true;
+      if (lastErr.code === "bad_recipient") throw lastErr;
     }
-    const mail = await smtp.talk(`MAIL FROM:<${fromEmail}>`);
-    if (mail.code !== 250) throw new Error(mail.text);
-    const rcpt = await smtp.talk(`RCPT TO:<${cleanTo}>`);
-    if (rcpt.code !== 250) throw new Error(rcpt.text);
-    const data = await smtp.talk("DATA");
-    if (data.code !== 354) throw new Error(data.text);
-    const done = await smtp.talk(raw.replace(/^\./gm, "..") + "\r\n.");
-    if (done.code !== 250) throw new Error(done.text);
-    await smtp.talk("QUIT").catch(() => {});
-    return { provider: "smtp", to: cleanTo, messageId };
-  } finally {
-    await smtp.close();
   }
+
+  if (sawAuthFailure) {
+    const authErr = new Error("SMTP login failed");
+    authErr.code = "smtp_auth_failed";
+    throw authErr;
+  }
+  throw lastErr || new Error("SMTP send failed");
 }
 
 export async function sendResend({ to, fromName, replyTo, subject, html, text, attachments, headers, env, fetchImpl }) {
@@ -464,12 +556,16 @@ export async function sendTransactionalEmail(opts, env) {
   }
 
   const order = [];
-  if (prefer === "resend" && resendConfigured) {
+  if (prefer === "smtp" && smtpConfigured) {
+    order.push("smtp");
+    if (resendConfigured) order.push("resend");
+  } else if (prefer === "resend" && resendConfigured) {
     order.push("resend");
     if (smtpConfigured) order.push("smtp");
   } else {
-    if (smtpConfigured) order.push("smtp");
+    // Default: Resend (HTTPS) before SMTP sockets when both exist.
     if (resendConfigured) order.push("resend");
+    if (smtpConfigured) order.push("smtp");
   }
 
   let lastErr = null;

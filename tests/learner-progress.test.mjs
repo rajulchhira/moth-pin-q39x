@@ -7,15 +7,16 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import "./cloudflare-sockets-loader.mjs";
 
-import { onRequest as progressApi } from "../functions/api/progress.js";
-import { onRequest as videoOtp } from "../functions/api/video/otp.js";
-import { handler as ticketHandler } from "../functions/_shared/ticket.js";
-import { signTicket, oauthUserFromGoogle } from "../functions/_shared/auth.js";
-import { CATALOG_KV_KEY } from "../functions/_shared/catalog.js";
-import { COMMERCE_KV_KEY } from "../functions/_shared/commerce.js";
-import { PROGRESS_PREFIX } from "../functions/_shared/progress.js";
-import { learnerCookie, staffCookie } from "../functions/_shared/session.js";
+const { onRequest: progressApi } = await import("../functions/api/progress.js");
+const { onRequest: videoOtp } = await import("../functions/api/video/otp.js");
+const { handler: ticketHandler } = await import("../functions/_shared/ticket.js");
+const { signTicket, oauthUserFromGoogle } = await import("../functions/_shared/auth.js");
+const { CATALOG_KV_KEY } = await import("../functions/_shared/catalog.js");
+const { COMMERCE_KV_KEY } = await import("../functions/_shared/commerce.js");
+const { PROGRESS_PREFIX } = await import("../functions/_shared/progress.js");
+const { learnerCookie, staffCookie } = await import("../functions/_shared/session.js");
 
 process.env.SESSION_SECRET = "test-session-secret-0123456789";
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");

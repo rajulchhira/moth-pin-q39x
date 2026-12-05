@@ -412,7 +412,7 @@ test("POST /api/auth/send-otp returns clean error when mail is unconfigured or f
   assert.equal(unconfBody.code, "email_not_configured");
   assert.equal(kv.puts.length, 0);
 
-  // Provider transport error -> 502 email_delivery_failed, does not write OTP or rate-limit key.
+  // Provider transport error -> 503 email_delivery_failed, does not write OTP or rate-limit key.
   const failRes = await sendOtpOnRequest({
     request: makePost("https://www.bizgarh.com/api/auth/send-otp", {
       email: "user@example.com",
@@ -426,7 +426,7 @@ test("POST /api/auth/send-otp returns clean error when mail is unconfigured or f
       throw err;
     }
   });
-  assert.equal(failRes.status, 502);
+  assert.equal(failRes.status, 503);
   const failBody = await failRes.json();
   assert.equal(failBody.ok, false);
   assert.equal(failBody.code, "email_delivery_failed");
@@ -627,10 +627,10 @@ test("POST /api/auth/send-otp returns clear message on SMTP auth failure without
     request: makePost("https://www.bizgarh.com/api/auth/send-otp", { email: "saurabh@example.com", purpose: "login" }),
     env
   });
-  assert.equal(res.status, 502);
+  assert.equal(res.status, 503);
   const body = await res.json();
   assert.equal(body.ok, false);
-  assert.equal(body.code, "email_delivery_failed");
+  assert.equal(body.code, "email_auth_failed");
   assert.match(body.error, /continue with Google/i);
   assert.doesNotMatch(body.error, /check your email address/i);
 });

@@ -307,10 +307,12 @@ export async function sendOtpChallenge({ env, email, purpose, name, now, sendEma
       || errCode === "smtp_not_configured"
       || errCode === "resend_not_configured";
     const isAuthFailure = errCode === "smtp_auth_failed";
+    // Use 503 (not 502): Cloudflare's edge replaces bare 502 Function responses with an HTML
+    // "Bad gateway" page, which hides our JSON error from the client.
     return {
       ok: false,
-      status: isUnconfigured ? 503 : 502,
-      code: isUnconfigured ? "email_not_configured" : "email_delivery_failed",
+      status: 503,
+      code: isUnconfigured ? "email_not_configured" : (isAuthFailure ? "email_auth_failed" : "email_delivery_failed"),
       error: isUnconfigured
         ? "Email delivery is currently unavailable. Please try again later or continue with Google."
         : isAuthFailure
