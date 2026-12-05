@@ -1391,6 +1391,46 @@ AdminCore.lessonsOpened = (email, courseId) => {
   return Number(row[courseId] || 0);
 };
 
+/**
+ * Pull every learner's mobile number from auth_user KV (/api/auth/directory, staff only)
+ * into local tradeshalaUsers.profile.phone so the Students table can show it.
+ */
+AdminCore.hydrateLearnerPhones = async () => {
+  let data = null;
+  try {
+    const res = await fetch("/api/auth/directory", { credentials: "same-origin", cache: "no-store" });
+    if (!res.ok) return false;
+    data = await res.json().catch(() => null);
+  } catch { return false; }
+  if (!data || !data.ok || !data.users || typeof data.users !== "object") return false;
+  const usersKey = typeof USERS_KEY !== "undefined" ? USERS_KEY : "tradeshalaUsers";
+  const list = typeof readList === "function" ? readList(usersKey) : [];
+  if (!Array.isArray(list) || !list.length) return false;
+  let changed = false;
+  const byMail = new Map(list.map((u, i) => [String(u?.email || "").trim().toLowerCase(), i]));
+  Object.entries(data.users).forEach(([email, row]) => {
+    const mail = String(email || "").trim().toLowerCase();
+    if (!mail || !row) return;
+    if (typeof AdminCore.isDemoLearnerEmail === "function" && AdminCore.isDemoLearnerEmail(mail)) return;
+    if (typeof isTestAccessEmail === "function" && isTestAccessEmail(mail)) return;
+    const phone = String(row.phone || "").trim();
+    if (!phone) return;
+    const idx = byMail.get(mail);
+    if (idx == null) return;
+    const prev = list[idx] || {};
+    const prevPhone = String(prev.profile?.phone || prev.phone || "").trim();
+    if (prevPhone === phone) return;
+    list[idx] = {
+      ...prev,
+      phone,
+      profile: { ...(prev.profile || {}), phone }
+    };
+    changed = true;
+  });
+  if (changed && typeof writeList === "function") writeList(usersKey, list);
+  return changed;
+};
+
 AdminCore.adoptPublicUser = () => {
   const u = typeof getUser === "function" ? getUser() : null;
   if (!u?.email) return false;

@@ -588,3 +588,66 @@ export async function changeAuthUserPassword({ env, email, currentPassword, newP
   await writeAuthUser(env, record);
   return { ok: true, status: 200, user: publicAuthUser(record) };
 }
+
+/**
+ * Signed-in learner updates name / phone on auth_user:<email> without changing the password.
+ * Creates a password-less auth_user row only when none exists yet (Google / OTP accounts).
+ */
+export async function updateAuthUserProfile({ env, email, name, phone, now }) {
+  const cleanEmail = normalizeAuthEmail(email);
+  if (!isValidAuthEmailServer(cleanEmail)) {
+    return { ok: false, status: 400, code: "bad_email", error: "Please enter a valid email address." };
+  }
+  const kv = salesKv(env);
+  if (!kv) {
+    return { ok: false, status: 503, code: "kv_missing", error: "Authentication service is temporarily unavailable." };
+  }
+  const ts = typeof now === "number" ? now : Date.now();
+  const iso = new Date(ts).toISOString();
+  const existing = await readAuthUser(env, cleanEmail);
+  const prev = existing.record || {};
+  const nextPhone = phone != null ? cleanPhone(phone) : cleanPhone(prev.phone);
+  const record = {
+    v: 1,
+    email: cleanEmail,
+    name: cleanName(name != null ? name : prev.name, cleanEmail),
+    phone: nextPhone,
+    passwordSalt: prev.passwordSalt || "",
+    passwordHash: prev.passwordHash || "",
+    iterations: prev.iterations || PBKDF2_ITERATIONS,
+    providers: Array.isArray(prev.providers) && prev.providers.length ? prev.providers.slice() : ["email"],
+    emailVerified: Boolean(prev.emailVerified ?? true),
+    status: String(prev.status || "active"),
+    createdAt: prev.createdAt || iso,
+    updatedAt: iso
+  };
+  await writeAuthUser(env, record);
+  return { ok: true, status: 200, user: publicAuthUser(record) };
+}
+
+/** Staff directory: email → { name, phone } from auth_user:* (no password material). */
+export async function listAuthUserDirectory(env, maxLearners = 2000) {
+  const kv = salesKv(env);
+  const out = {};
+  if (!kv || typeof kv.list !== "function") return out;
+  const names = [];
+  let cursor;
+  do {
+    const page = await kv.list({ prefix: AUTH_USER_KV_PREFIX, cursor, limit: 1000 });
+    for (const k of page.keys || []) names.push(k.name);
+    cursor = page.list_complete === false ? page.cursor : undefined;
+  } while (cursor && names.length < maxLearners);
+  for (let i = 0; i < names.length; i += 25) {
+    const chunk = names.slice(i, i + 25);
+    const docs = await Promise.all(chunk.map(async (n) => {
+      const email = n.slice(AUTH_USER_KV_PREFIX.length);
+      const { record } = await readAuthUser(env, email);
+      return record ? publicAuthUser(record) : null;
+    }));
+    docs.forEach((u) => {
+      if (u && u.email) out[u.email] = { name: u.name, phone: u.phone || "" };
+    });
+  }
+  return out;
+}
+
