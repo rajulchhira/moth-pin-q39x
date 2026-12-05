@@ -17,28 +17,42 @@ const js = read("js/control-desk.js");
 
 test("control.html loads the desk stylesheet after admin.css and the shell after admin-app.js", () => {
   const admin = html.indexOf("/css/admin.css?v=");
-  const desk = html.indexOf("/css/control-desk.css?v=desk285");
+  const desk = html.indexOf("/css/control-desk.css?v=desk286");
   assert.ok(admin > 0 && desk > admin);
-  assert.match(html, /\/css\/admin\.css\?v=desk285/);
+  assert.match(html, /\/css\/admin\.css\?v=desk286/);
   const app = html.indexOf('"/js/admin-app.js?v=');
   const shell = html.indexOf('"/js/control-desk.js?v=desk282"');
   assert.ok(app > 0 && shell > app);
 });
 
-test("light Control sidebar uses theme tokens (pale bg, dark ink) while dark keeps the ink rail", () => {
-  assert.match(css, /--cd-side:\s*#ffffff/);
+test("light Control sidebar uses theme tokens (glass pale bg, dark ink) while dark keeps the ink rail", () => {
+  assert.match(css, /--cd-side:\s*rgba\(255,\s*255,\s*255,\s*0\.72\)/);
   assert.match(css, /--cd-side-brand:\s*#0b1020/);
   assert.match(css, /--cd-side-nav:\s*#3d4a66/);
   assert.match(css, /--cd-side-scroll:\s*rgba\(15,\s*23,\s*42,\s*\.22\)/);
-  assert.match(css, /html\.control-html\[data-control-theme="dark"\][\s\S]*?--cd-side:\s*#0a0f1f/);
+  assert.match(css, /html\.control-html\[data-control-theme="dark"\][\s\S]*?--cd-side:\s*rgba\(10,\s*15,\s*31,\s*0\.78\)/);
   assert.match(css, /html\.control-html\[data-control-theme="dark"\][\s\S]*?--cd-side-brand:\s*#ffffff/);
   assert.match(css, /background:\s*var\(--cd-side-wash\)/);
   assert.match(css, /scrollbar-color:\s*var\(--cd-side-scroll\)/);
   assert.match(css, /\.ad-brand \.logo-word \{ color: var\(--cd-side-brand\)/);
+  assert.match(css, /backdrop-filter:\s*blur\(10px\)\s*saturate\(1\.1\)/);
   assert.match(read("css/admin.css"), /data-control-theme="light"\] \.ad-side/);
   assert.match(read("js/admin-app.js"), /CONTROL_THEME_KEY = "controlTheme"/);
   assert.match(read("js/admin-app.js"), /localStorage\.setItem\(CONTROL_THEME_KEY, next\)/);
   assert.match(html, /localStorage\.getItem\("controlTheme"\)/);
+});
+
+test("desk286 restores desk238 animated mesh gradient (both themes) and respects reduced motion", () => {
+  assert.doesNotMatch(css, /\.ad-mesh-photo,\s*\n\s*html\.control-html \.ad-mesh-waves \{ display: none !important; \}/);
+  assert.match(css, /html\.control-html \.ad-mesh-photo,\s*\n\s*html\.control-html \.ad-mesh-waves \{\s*\n\s*display: block !important;/);
+  assert.match(css, /animation:\s*adMeshDrift 14s ease-in-out infinite alternate/);
+  assert.match(css, /animation:\s*adMeshDriftAlt 18s ease-in-out infinite alternate/);
+  assert.match(css, /animation:\s*adMeshKenBurns 16s ease-in-out infinite alternate/);
+  assert.match(css, /animation:\s*adMeshWaves 16s ease-in-out infinite alternate/);
+  assert.match(css, /html\.control-html\[data-control-reduce-motion="1"\] \.ad-mesh-layer-a/);
+  const admin = read("css/admin.css");
+  assert.match(admin, /@keyframes adMeshDrift/);
+  assert.match(admin, /@keyframes adMeshKenBurns/);
 });
 
 test("only /control uses the desk stylesheet and every rule is scoped to html.control-html", () => {
