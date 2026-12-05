@@ -1018,6 +1018,7 @@ body.is-cb .ad-side-foot { margin-top: auto; }
 .cb-bar i { display: block; height: 100%; background: #4f46e5; }
 
 /* desk287: Students list Mobile + Progress columns (bar + %) */
+/* desk290: Mobile falls back through CRM leads / commerce / support */
 .ad-prog {
   display: inline-flex;
   align-items: center;

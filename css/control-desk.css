@@ -1298,6 +1298,7 @@ html.control-html .cb-bar { background: var(--cd-surface-2); border: 1px solid v
 html.control-html .cb-bar i { background: var(--cd-grad); }
 
 /* desk287: Students Mobile + Progress columns */
+/* desk290: Mobile from CRM leads + multi-source fallback */
 html.control-html .ad-prog-bar { background: var(--cd-surface-2); border: 1px solid var(--cd-line); }
 html.control-html .ad-prog-bar i { background: var(--cd-grad); }
 html.control-html .ad-prog em { color: var(--cd-ink); }

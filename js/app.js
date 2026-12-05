@@ -2205,7 +2205,121 @@ function scheduleWebinarsPush() {
   }, 400);
 }
 
-/** Flush every pending Control → public KV debounce (courses/staff/webinars/commerce/instructors). */
+/** Shared CRM leads (phones) via KV — so Control Students Mobile works cross-browser. */
+const LEADS_API = "/api/catalog/leads";
+let __leadsPushTimer = 0;
+let __leadsHydrated = false;
+
+function mergeLeadLists(localList, remoteList) {
+  const map = new Map();
+  (Array.isArray(localList) ? localList : []).forEach((row) => {
+    if (row?.id) map.set(String(row.id), row);
+  });
+  (Array.isArray(remoteList) ? remoteList : []).forEach((row) => {
+    if (!row?.id) return;
+    const prev = map.get(String(row.id));
+    if (!prev) {
+      map.set(String(row.id), row);
+      return;
+    }
+    const prevAt = Date.parse(prev.at || "") || 0;
+    const nextAt = Date.parse(row.at || "") || 0;
+    const newer = nextAt >= prevAt ? row : prev;
+    const older = newer === row ? prev : row;
+    map.set(String(row.id), {
+      ...older,
+      ...newer,
+      phone: String(newer.phone || "").trim() || String(older.phone || "").trim(),
+      email: String(newer.email || older.email || "").trim(),
+      name: String(newer.name || older.name || "").trim()
+    });
+  });
+  return Array.from(map.values());
+}
+
+async function pushLeadsRemote(opts) {
+  const silent = !opts || opts.silent !== false;
+  if (__leadsPushTimer) {
+    clearTimeout(__leadsPushTimer);
+    __leadsPushTimer = 0;
+  }
+  const headers = typeof catalogStaffHeaders === "function"
+    ? catalogStaffHeaders()
+    : { "Content-Type": "application/json" };
+  if (!headers["X-Staff-Email"]) {
+    if (!silent) console.warn("[leads] skip push — no staff session");
+    return { ok: false, skipped: "no_staff" };
+  }
+  try {
+    const key = typeof LEAD_STORE_KEY !== "undefined" ? LEAD_STORE_KEY : "tradeshalaLeads";
+    const leads = typeof readList === "function" ? readList(key) : [];
+    const res = await fetch(LEADS_API, {
+      method: "PUT",
+      headers,
+      credentials: "same-origin",
+      body: JSON.stringify({ leads })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      if (!silent) console.warn("[leads] push failed", data?.error || res.status);
+      return { ok: false, error: data?.error || String(res.status) };
+    }
+    if (Array.isArray(data.leads) && typeof writeList === "function") {
+      writeList(key, mergeLeadLists(leads, data.leads));
+    }
+    return { ok: true, data };
+  } catch (err) {
+    if (!silent) console.warn("[leads] push error", err);
+    return { ok: false, error: String(err?.message || err) };
+  }
+}
+
+function scheduleLeadsPush() {
+  if (__leadsPushTimer) clearTimeout(__leadsPushTimer);
+  __leadsPushTimer = setTimeout(() => {
+    __leadsPushTimer = 0;
+    pushLeadsRemote({ silent: true });
+  }, 400);
+}
+
+async function hydrateLeadsFromRemote() {
+  try {
+    const headers = typeof catalogStaffHeaders === "function" ? catalogStaffHeaders() : {};
+    if (!headers["X-Staff-Email"]) {
+      __leadsHydrated = true;
+      return { ok: false, skipped: "no_staff" };
+    }
+    const res = await fetch(LEADS_API, {
+      method: "GET",
+      headers,
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined
+    });
+    if (!res.ok) {
+      __leadsHydrated = true;
+      return { ok: false, status: res.status };
+    }
+    const data = await res.json().catch(() => null);
+    __leadsHydrated = true;
+    if (!data || !data.ok || !Array.isArray(data.leads)) return { ok: false };
+    const key = typeof LEAD_STORE_KEY !== "undefined" ? LEAD_STORE_KEY : "tradeshalaLeads";
+    const prev = typeof readList === "function" ? readList(key) : [];
+    const next = mergeLeadLists(prev, data.leads);
+    if (typeof writeList === "function") writeList(key, next);
+    // Push local-only leads up so other desks see CRM phones.
+    if (prev.length && next.length >= prev.length) scheduleLeadsPush();
+    return { ok: true, count: next.length };
+  } catch (err) {
+    __leadsHydrated = true;
+    return { ok: false, error: String(err?.message || err) };
+  }
+}
+window.hydrateLeadsFromRemote = hydrateLeadsFromRemote;
+window.pushLeadsRemote = pushLeadsRemote;
+window.scheduleLeadsPush = scheduleLeadsPush;
+
+/** Flush every pending Control → public KV debounce (courses/staff/webinars/commerce/instructors/leads). */
 async function flushControlSync(opts) {
   const silent = !opts || opts.silent !== false;
   const out = {};
@@ -2223,6 +2337,9 @@ async function flushControlSync(opts) {
   }
   if (typeof pushCommerceRemote === "function") {
     try { out.commerce = await pushCommerceRemote({ silent }); } catch (e) { out.commerce = { ok: false, error: String(e?.message || e) }; }
+  }
+  if (typeof pushLeadsRemote === "function") {
+    try { out.leads = await pushLeadsRemote({ silent }); } catch (e) { out.leads = { ok: false, error: String(e?.message || e) }; }
   }
   return out;
 }
@@ -8503,7 +8620,8 @@ async function startCourseCheckout(id) {
       order_id: order.order_id,
       prefill: {
         name: u?.name || "",
-        email: u?.email || ""
+        email: u?.email || "",
+        contact: String(u?.profile?.phone || u?.phone || "").trim()
       },
       notes: { courseId: id },
       theme: { color: "#4F46E5" },
