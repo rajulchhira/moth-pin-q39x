@@ -332,7 +332,9 @@ async function handlePost(context) {
         status: finalTicket.emailDelivery.status,
         to: finalTicket.emailDelivery.to,
         at: finalTicket.emailDelivery.at,
-        sentAt: finalTicket.emailDelivery.sentAt
+        sentAt: finalTicket.emailDelivery.sentAt,
+        // Safe machine code only (no secrets / raw SMTP transcripts).
+        code: finalTicket.emailDelivery.code || ""
       }
     : null;
 

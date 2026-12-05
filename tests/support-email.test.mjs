@@ -15,6 +15,7 @@ function learnerCookieHeader(email) {
 const {
   buildMimeMessage,
   mailConfigStatus,
+  resolveSmtpEndpoints,
   resolveSupportToEmail,
   sendResend,
   sendSmtp,
@@ -23,7 +24,8 @@ const {
 
 const {
   buildSupportEmailPayload,
-  dispatchSupportEmail
+  dispatchSupportEmail,
+  shouldInlineSupportAttachments
 } = await import("../functions/_shared/support-mail.js");
 
 const { onRequest: supportOnRequest } = await import("../functions/api/support.js");
@@ -111,7 +113,7 @@ function clearMailProcessEnv() {
   for (const k of [
     "SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASS", "MAIL_FROM",
     "RESEND_API_KEY", "RESEND_FROM", "EMAIL_PROVIDER",
-    "SUPPORT_TO_EMAIL", "DESK_EMAIL"
+    "SUPPORT_TO_EMAIL", "DESK_EMAIL", "SUPPORT_INLINE_ATTACHMENTS"
   ]) {
     delete process.env[k];
   }
@@ -194,6 +196,18 @@ test("mail.js: sendTransactionalEmail uses Resend when SMTP_PASS missing and rep
   assert.equal(status.to, "support@bizgarh.com");
   assert.equal(JSON.stringify(status).includes("re_secret_key"), false);
   assert.equal(resolveSupportToEmail({}), "desk@bizgarh.com");
+
+  // When both providers are configured, prefer Resend (HTTPS) unless EMAIL_PROVIDER=smtp.
+  const both = mailConfigStatus({ SMTP_PASS: "x", RESEND_API_KEY: "re_secret_key" });
+  assert.equal(both.provider, "resend");
+  const forceSmtp = mailConfigStatus({ SMTP_PASS: "x", RESEND_API_KEY: "re_secret_key", EMAIL_PROVIDER: "smtp" });
+  assert.equal(forceSmtp.provider, "smtp");
+
+  const endpoints = resolveSmtpEndpoints({ SMTP_HOST: "smtpout.secureserver.net", SMTP_PORT: "465" });
+  assert.equal(endpoints[0].host, "smtpout.secureserver.net");
+  assert.ok(endpoints.some((e) => e.host === "smtp.titan.email" && e.port === 465));
+  assert.equal(shouldInlineSupportAttachments({}), false);
+  assert.equal(shouldInlineSupportAttachments({ SUPPORT_INLINE_ATTACHMENTS: "1" }), true);
 });
 
 test("support-mail.js: payload includes Name, Email, replyTo, WhatsApp wa.me link, Ticket ID, Message, and full clickable attachment URLs", () => {
@@ -251,7 +265,7 @@ test("support-mail.js: falls back to link-only email if provider rejects MIME at
       body: "Here is my file",
       attachments: [{ id: "att_12345678", name: "doc.pdf", type: "application/pdf", kind: "doc", size: 1000, url: "/api/support/attachment/att_12345678" }]
     },
-    env: {},
+    env: { SUPPORT_INLINE_ATTACHMENTS: "1" },
     origin: "https://www.bizgarh.com",
     rawAttachments: [{ id: "att_12345678", name: "doc.pdf", type: "application/pdf", bytes: new Uint8Array([1, 2, 3]).buffer }],
     sendEmailImpl: mockSender
@@ -299,8 +313,9 @@ test("POST /api/support dispatches email to desk@bizgarh.com with replyTo + atta
   assert.equal(sentEmails.length, 1);
   assert.equal(sentEmails[0].to, "desk@bizgarh.com");
   assert.ok(sentEmails[0].replyTo.includes("tester@example.com"));
-  assert.equal(sentEmails[0].attachments.length, 1);
-  assert.equal(sentEmails[0].attachments[0].filename, "issue.png");
+  // Default: link-only notification (attachment stored in KV/R2; URL in HTML body).
+  assert.equal(sentEmails[0].attachments.length, 0);
+  assert.ok(sentEmails[0].html.includes("/api/support/attachment/"));
 
   const stored = JSON.parse(await kv.get(SUPPORT_TICKETS_KV_KEY));
   assert.equal(stored.tickets.length, 1);
@@ -308,6 +323,35 @@ test("POST /api/support dispatches email to desk@bizgarh.com with replyTo + atta
   assert.equal(stored.tickets[0].emailDelivery.provider, "smtp");
   assert.equal(stored.tickets[0].emailDelivery.attempts, 1);
   assert.ok(stored.tickets[0].emailDelivery.sentAt);
+  assert.equal(stored.tickets[0].attachments.length, 1);
+});
+
+test("POST /api/support can inline small MIME attachments when SUPPORT_INLINE_ATTACHMENTS=1", async () => {
+  clearMailProcessEnv();
+  const kv = createMockKv();
+  const sentEmails = [];
+  const fd = new FormData();
+  fd.set("name", "Inline Tester");
+  fd.set("email", "inline@example.com");
+  fd.set("whatsapp", "+919876543210");
+  fd.set("message", "Please find screenshot");
+  fd.append("attachments", new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" }));
+
+  const res = await supportOnRequest({
+    request: new Request("https://www.bizgarh.com/api/support", {
+      method: "POST",
+      headers: { Origin: "https://www.bizgarh.com" },
+      body: fd
+    }),
+    env: { SALES: kv, SMTP_PASS: "configured-pass", SUPPORT_INLINE_ATTACHMENTS: "1" },
+    sendEmailImpl: async (opts) => {
+      sentEmails.push(opts);
+      return { provider: "smtp", to: opts.to, messageId: "<inline@bizgarh.com>" };
+    }
+  });
+  assert.equal(res.status, 201);
+  assert.equal(sentEmails[0].attachments.length, 1);
+  assert.equal(sentEmails[0].attachments[0].filename, "shot.png");
 });
 
 test("POST /api/support saves ticket & records emailDelivery failed when mail fails; Control GET exposes error & PATCH retry_email succeeds", async () => {
@@ -403,10 +447,10 @@ test("POST /api/support saves ticket & records emailDelivery failed when mail fa
   assert.equal(retryBody.emailDelivery.status, "sent");
   assert.equal(retryBody.emailDelivery.attempts, 2);
   assert.ok(retryBody.emailDelivery.sentAt);
-  // Attachment was reloaded from KV and attached on retry.
+  // Retry keeps link-only by default; ticket attachment remains in KV for Control.
   assert.equal(retryCalls.length, 1);
-  assert.equal(retryCalls[0].attachments.length, 1);
-  assert.equal(retryCalls[0].attachments[0].filename, "receipt.png");
+  assert.equal(retryCalls[0].attachments.length, 0);
+  assert.ok(retryCalls[0].html.includes("/api/support/attachment/"));
 });
 
 test("POST /api/support handles become-a-creator queries with creator subject", async () => {

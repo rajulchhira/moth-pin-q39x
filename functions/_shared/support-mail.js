@@ -6,8 +6,23 @@ import { publicOrigin } from "./auth.js";
 import { resolveSupportToEmail, sendTransactionalEmail } from "./mail.js";
 import { readSupportAttachment } from "./support.js";
 
-export const MAX_EMAIL_ATT_BYTES = 2 * 1024 * 1024; // 2 MB per direct MIME attachment
-export const MAX_EMAIL_ATT_TOTAL = 4 * 1024 * 1024; // 4 MB total direct MIME attachments
+export const MAX_EMAIL_ATT_BYTES = 512 * 1024; // 512 KB per direct MIME attachment (Workers SMTP-safe)
+export const MAX_EMAIL_ATT_TOTAL = 1024 * 1024; // 1 MB total direct MIME attachments
+
+function envFlag(env, key, fallback = false) {
+  const raw = env && env[key] != null
+    ? String(env[key]).trim().toLowerCase()
+    : (typeof process !== "undefined" && process?.env?.[key] != null
+      ? String(process.env[key]).trim().toLowerCase()
+      : "");
+  if (!raw) return fallback;
+  return raw === "1" || raw === "true" || raw === "yes" || raw === "on";
+}
+
+/** Inline MIME only when explicitly enabled — default is link-only (R2/KV URLs in the body). */
+export function shouldInlineSupportAttachments(env) {
+  return envFlag(env, "SUPPORT_INLINE_ATTACHMENTS", false);
+}
 
 function esc(s) {
   return String(s || "").replace(/[&<>"']/g, (ch) => ({
@@ -343,6 +358,19 @@ export async function loadSmallAttachmentsFromStorage(env, attachments) {
   return out;
 }
 
+function isTransientMailError(err) {
+  const code = String(err?.code || "");
+  const msg = String(err?.message || err || "");
+  if (code === "smtp_auth_failed" || code === "email_not_configured" || code === "smtp_not_configured"
+    || code === "resend_not_configured" || code === "bad_recipient") {
+    return false;
+  }
+  return code === "smtp_error"
+    || code === "smtp_message_too_large"
+    || code === "resend_error"
+    || /timeout|closed|ECONN|network|temporar|try again|421|451|452/i.test(msg);
+}
+
 export async function dispatchSupportEmail({
   ticket,
   env,
@@ -355,11 +383,16 @@ export async function dispatchSupportEmail({
   const to = resolveSupportToEmail(env);
   const attempts = Math.max(0, Number(prevDelivery?.attempts) || 0) + 1;
   const prevSentAt = prevDelivery?.sentAt || null;
-  const { mimeAttachments, attachedIds } = selectMimeAttachments(rawAttachments);
+  // Default: notification email with clickable R2/KV links (no large MIME through Workers SMTP).
+  const inline = shouldInlineSupportAttachments(env);
+  const selected = inline
+    ? selectMimeAttachments(rawAttachments)
+    : { mimeAttachments: [], attachedIds: [] };
+  const { mimeAttachments, attachedIds } = selected;
   const payload = buildSupportEmailPayload({ ticket, origin, env, attachedIds });
 
-  const sendOnce = (atts) => sender({
-    ...payload,
+  const sendOnce = (atts, bodyPayload) => sender({
+    ...(bodyPayload || payload),
     attachments: atts,
     env
   }, env);
@@ -376,10 +409,23 @@ export async function dispatchSupportEmail({
         && code !== "email_not_configured"
         && code !== "smtp_not_configured"
         && code !== "resend_not_configured"
-        && code !== "bad_recipient";
-      if (!canFallbackLinkOnly) throw firstErr;
-      const linkOnlyPayload = buildSupportEmailPayload({ ticket, origin, env, attachedIds: [] });
-      result = await sender({ ...linkOnlyPayload, attachments: [], env }, env);
+        && code !== "bad_recipient"
+        && code !== "smtp_auth_failed";
+      if (!canFallbackLinkOnly) {
+        if (!isTransientMailError(firstErr)) throw firstErr;
+        // One short automatic retry for transient transport failures.
+        await new Promise((r) => setTimeout(r, 400));
+        result = await sendOnce(mimeAttachments);
+      } else {
+        const linkOnlyPayload = buildSupportEmailPayload({ ticket, origin, env, attachedIds: [] });
+        try {
+          result = await sendOnce([], linkOnlyPayload);
+        } catch (linkErr) {
+          if (!isTransientMailError(linkErr)) throw linkErr;
+          await new Promise((r) => setTimeout(r, 400));
+          result = await sendOnce([], linkOnlyPayload);
+        }
+      }
     }
 
     const sentAt = new Date().toISOString();

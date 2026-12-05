@@ -5,14 +5,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import "./cloudflare-sockets-loader.mjs";
 
-import { onRequest as createOrder } from "../functions/api/create-order.js";
-import { onRequest as verifyPayment } from "../functions/api/verify-payment.js";
-import { onRequest as webhook } from "../functions/api/razorpay-webhook.js";
-import { onRequest as welcome } from "../functions/api/welcome.js";
-import { onRequest as commerceApi } from "../functions/api/catalog/commerce.js";
-import { CATALOG_KV_KEY } from "../functions/_shared/catalog.js";
-import { COMMERCE_KV_KEY } from "../functions/_shared/commerce.js";
+const { onRequest: createOrder } = await import("../functions/api/create-order.js");
+const { onRequest: verifyPayment } = await import("../functions/api/verify-payment.js");
+const { onRequest: webhook } = await import("../functions/api/razorpay-webhook.js");
+const { onRequest: welcome } = await import("../functions/api/welcome.js");
+const { onRequest: commerceApi } = await import("../functions/api/catalog/commerce.js");
+const { CATALOG_KV_KEY } = await import("../functions/_shared/catalog.js");
+const { COMMERCE_KV_KEY } = await import("../functions/_shared/commerce.js");
 
 const KEY_ID = "rzp_test_abc";
 const KEY_SECRET = "secret_xyz";

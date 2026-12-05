@@ -4,17 +4,18 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import "./cloudflare-sockets-loader.mjs";
 
-import { onRequest as staffLogin } from "../functions/api/auth/staff-login.js";
-import { onRequest as staffPassword } from "../functions/api/auth/staff-password.js";
-import { onRequest as staffApi } from "../functions/api/catalog/staff.js";
-import { onRequest as commerceApi } from "../functions/api/catalog/commerce.js";
-import { onRequest as videoOtp } from "../functions/api/video/otp.js";
-import { onRequest as videoUpload } from "../functions/api/video/upload.js";
-import { onRequest as register } from "../functions/api/auth/register.js";
-import { CATALOG_KV_KEY, STAFF_KV_KEY } from "../functions/_shared/catalog.js";
-import { COMMERCE_KV_KEY } from "../functions/_shared/commerce.js";
-import { learnerCookie, staffCookie } from "../functions/_shared/session.js";
+const { onRequest: staffLogin } = await import("../functions/api/auth/staff-login.js");
+const { onRequest: staffPassword } = await import("../functions/api/auth/staff-password.js");
+const { onRequest: staffApi } = await import("../functions/api/catalog/staff.js");
+const { onRequest: commerceApi } = await import("../functions/api/catalog/commerce.js");
+const { onRequest: videoOtp } = await import("../functions/api/video/otp.js");
+const { onRequest: videoUpload } = await import("../functions/api/video/upload.js");
+const { onRequest: register } = await import("../functions/api/auth/register.js");
+const { CATALOG_KV_KEY, STAFF_KV_KEY } = await import("../functions/_shared/catalog.js");
+const { COMMERCE_KV_KEY } = await import("../functions/_shared/commerce.js");
+const { learnerCookie, staffCookie } = await import("../functions/_shared/session.js");
 
 process.env.SESSION_SECRET = "test-session-secret-0123456789";
 

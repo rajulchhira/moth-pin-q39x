@@ -1846,7 +1846,7 @@ function bindApp() {
         } else if (res.delivered) {
           toast("Email sent to " + (res.emailDelivery?.to || "desk@bizgarh.com"));
         } else {
-          toast("Email failed: " + (res.emailDelivery?.error || "check Cloudflare Pages env vars"));
+          toast("Email failed: " + (res.emailDelivery?.code || res.emailDelivery?.error || "check Cloudflare Pages env vars"));
         }
         paint();
         if (inDrawer) {
