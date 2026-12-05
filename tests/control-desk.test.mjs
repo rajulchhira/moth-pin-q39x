@@ -17,11 +17,28 @@ const js = read("js/control-desk.js");
 
 test("control.html loads the desk stylesheet after admin.css and the shell after admin-app.js", () => {
   const admin = html.indexOf("/css/admin.css?v=");
-  const desk = html.indexOf("/css/control-desk.css?v=desk282");
+  const desk = html.indexOf("/css/control-desk.css?v=desk285");
   assert.ok(admin > 0 && desk > admin);
+  assert.match(html, /\/css\/admin\.css\?v=desk285/);
   const app = html.indexOf('"/js/admin-app.js?v=');
   const shell = html.indexOf('"/js/control-desk.js?v=desk282"');
   assert.ok(app > 0 && shell > app);
+});
+
+test("light Control sidebar uses theme tokens (pale bg, dark ink) while dark keeps the ink rail", () => {
+  assert.match(css, /--cd-side:\s*#ffffff/);
+  assert.match(css, /--cd-side-brand:\s*#0b1020/);
+  assert.match(css, /--cd-side-nav:\s*#3d4a66/);
+  assert.match(css, /--cd-side-scroll:\s*rgba\(15,\s*23,\s*42,\s*\.22\)/);
+  assert.match(css, /html\.control-html\[data-control-theme="dark"\][\s\S]*?--cd-side:\s*#0a0f1f/);
+  assert.match(css, /html\.control-html\[data-control-theme="dark"\][\s\S]*?--cd-side-brand:\s*#ffffff/);
+  assert.match(css, /background:\s*var\(--cd-side-wash\)/);
+  assert.match(css, /scrollbar-color:\s*var\(--cd-side-scroll\)/);
+  assert.match(css, /\.ad-brand \.logo-word \{ color: var\(--cd-side-brand\)/);
+  assert.match(read("css/admin.css"), /data-control-theme="light"\] \.ad-side/);
+  assert.match(read("js/admin-app.js"), /CONTROL_THEME_KEY = "controlTheme"/);
+  assert.match(read("js/admin-app.js"), /localStorage\.setItem\(CONTROL_THEME_KEY, next\)/);
+  assert.match(html, /localStorage\.getItem\("controlTheme"\)/);
 });
 
 test("only /control uses the desk stylesheet and every rule is scoped to html.control-html", () => {

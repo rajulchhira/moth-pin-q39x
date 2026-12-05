@@ -1,6 +1,7 @@
-/* Control desk redesign (desk282). Loaded after admin.css on /control only.
-   One system: solid surfaces on a quiet brand wash, an ink sidebar with icons, tabular numbers,
-   and short purposeful motion. Light and dark both come from the --cd-* tokens below. */
+/* Control desk redesign (desk282+). Loaded after admin.css on /control only.
+   One system: solid surfaces on a quiet brand wash, a theme-aware sidebar with icons, tabular numbers,
+   and short purposeful motion. Light and dark both come from the --cd-* tokens below.
+   desk285: light theme sidebar (bg, text, active, borders, owner card, foot links, scrollbar). */
 
 html.control-html {
   --cd-bg: #f3f5fb;
@@ -22,7 +23,28 @@ html.control-html {
   --cd-warn-bg: #fff3dc;
   --cd-bad: #b91c1c;
   --cd-bad-bg: #fde9e9;
-  --cd-side: #0a0f1f;
+  --cd-side: #ffffff;
+  --cd-side-wash:
+    radial-gradient(120% 34% at 0% 0%, rgba(99, 91, 255, .1), transparent 70%),
+    linear-gradient(180deg, #ffffff 0%, #f5f7fc 100%);
+  --cd-side-border: #e2e6f0;
+  --cd-side-brand: #0b1020;
+  --cd-side-who-bg: #f3f5fb;
+  --cd-side-who-border: #e2e6f0;
+  --cd-side-who: #566178;
+  --cd-side-who-name: #0b1020;
+  --cd-side-label: #7b879e;
+  --cd-side-nav: #3d4a66;
+  --cd-side-nav-hover-bg: rgba(79, 70, 229, .08);
+  --cd-side-nav-hover: #0b1020;
+  --cd-side-foot: #3d4a66;
+  --cd-side-foot-border: #e2e6f0;
+  --cd-side-foot-hover-bg: rgba(79, 70, 229, .08);
+  --cd-side-foot-hover: #0b1020;
+  --cd-side-scroll: rgba(15, 23, 42, .22);
+  --cd-side-focus: #4f46e5;
+  --cd-side-drawer-shadow: 24px 0 48px rgba(15, 23, 42, .14);
+  --cd-side-scrim: rgba(15, 23, 42, .35);
   --cd-radius: 18px;
   --cd-radius-sm: 12px;
   --cd-shadow: 0 1px 2px rgba(11, 16, 32, .04), 0 8px 24px rgba(11, 16, 32, .055);
@@ -57,6 +79,28 @@ html.control-html[data-control-theme="dark"] {
   --cd-warn-bg: rgba(245, 158, 11, .14);
   --cd-bad: #f87171;
   --cd-bad-bg: rgba(239, 68, 68, .14);
+  --cd-side: #0a0f1f;
+  --cd-side-wash:
+    radial-gradient(120% 34% at 0% 0%, rgba(99, 91, 255, .34), transparent 70%),
+    linear-gradient(180deg, #0e1433 0%, #0a0f1f 38%);
+  --cd-side-border: rgba(255, 255, 255, .06);
+  --cd-side-brand: #ffffff;
+  --cd-side-who-bg: rgba(255, 255, 255, .055);
+  --cd-side-who-border: rgba(255, 255, 255, .07);
+  --cd-side-who: #9fb0d0;
+  --cd-side-who-name: #ffffff;
+  --cd-side-label: #6f7c9c;
+  --cd-side-nav: #aeb9d6;
+  --cd-side-nav-hover-bg: rgba(255, 255, 255, .07);
+  --cd-side-nav-hover: #ffffff;
+  --cd-side-foot: #9fb0d0;
+  --cd-side-foot-border: rgba(255, 255, 255, .08);
+  --cd-side-foot-hover-bg: rgba(255, 255, 255, .07);
+  --cd-side-foot-hover: #ffffff;
+  --cd-side-scroll: rgba(255, 255, 255, .18);
+  --cd-side-focus: #c7d2fe;
+  --cd-side-drawer-shadow: 30px 0 80px rgba(0, 0, 0, .4);
+  --cd-side-scrim: rgba(8, 12, 28, .55);
   --cd-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 10px 28px rgba(0, 0, 0, .28);
   --cd-shadow-lift: 0 2px 6px rgba(0, 0, 0, .3), 0 20px 44px rgba(79, 70, 229, .3);
 }
@@ -147,41 +191,53 @@ html.control-html .ad-login-card .btn-block { min-height: 48px; margin-top: 10px
 html.control-html .ad-app { grid-template-columns: 264px minmax(0, 1fr); }
 
 html.control-html .ad-side {
-  background:
-    radial-gradient(120% 34% at 0% 0%, rgba(99, 91, 255, .34), transparent 70%),
-    linear-gradient(180deg, #0e1433 0%, var(--cd-side) 38%);
-  border-right: 1px solid rgba(255, 255, 255, .06);
+  background: var(--cd-side-wash);
+  background-color: var(--cd-side);
+  border-right: 1px solid var(--cd-side-border);
+  color: var(--cd-side-nav);
   padding: 18px 12px 14px;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-html.control-html .ad-brand { padding: 4px 10px 14px; transition: opacity .18s; }
+html.control-html .ad-brand {
+  padding: 4px 10px 14px;
+  color: var(--cd-side-brand);
+  transition: opacity .18s;
+}
 html.control-html .ad-brand:hover { opacity: .86; }
+html.control-html .ad-brand .logo-word { color: var(--cd-side-brand); }
 html.control-html .ad-who {
   margin: 0 4px 12px;
   padding: 10px 12px;
   border-radius: 14px;
-  background: rgba(255, 255, 255, .055);
-  border: 1px solid rgba(255, 255, 255, .07);
-  color: #9fb0d0;
+  background: var(--cd-side-who-bg);
+  border: 1px solid var(--cd-side-who-border);
+  color: var(--cd-side-who);
   font-size: 12px;
   line-height: 1.5;
 }
-html.control-html .ad-who::first-line { color: #fff; font-weight: 800; font-size: 13.5px; }
+html.control-html .ad-who::first-line {
+  color: var(--cd-side-who-name);
+  font-weight: 800;
+  font-size: 13.5px;
+}
 html.control-html .ad-nav {
   gap: 2px;
   padding: 0 4px 8px 0;
   align-content: start;
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, .18) transparent;
+  scrollbar-color: var(--cd-side-scroll) transparent;
 }
 html.control-html .ad-nav::-webkit-scrollbar { width: 6px; }
-html.control-html .ad-nav::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .16); border-radius: 99px; }
+html.control-html .ad-nav::-webkit-scrollbar-thumb {
+  background: var(--cd-side-scroll);
+  border-radius: 99px;
+}
 html.control-html .ad-nav::-webkit-scrollbar-track { background: transparent; }
 html.control-html .ad-nav-label {
   font-size: 10.5px;
   letter-spacing: .12em;
-  color: #6f7c9c;
+  color: var(--cd-side-label);
   padding: 16px 12px 6px;
 }
 html.control-html .ad-nav button {
@@ -190,14 +246,17 @@ html.control-html .ad-nav button {
   gap: 11px;
   padding: 8px 12px;
   border-radius: 12px;
-  color: #aeb9d6;
+  color: var(--cd-side-nav);
   font-size: 13.5px;
   font-weight: 700;
   transition: background .18s, color .18s, transform .18s var(--cd-ease);
 }
 html.control-html .ad-nav button .cd-ico { width: 18px; height: 18px; flex: none; opacity: .82; transition: transform .25s var(--cd-ease), opacity .18s; }
 html.control-html .ad-nav button .cd-nav-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-html.control-html .ad-nav button:hover { background: rgba(255, 255, 255, .07); color: #fff; }
+html.control-html .ad-nav button:hover {
+  background: var(--cd-side-nav-hover-bg);
+  color: var(--cd-side-nav-hover);
+}
 html.control-html .ad-nav button:hover .cd-ico { transform: translateX(2px) scale(1.06); opacity: 1; }
 html.control-html .ad-nav button:active { transform: scale(.98); }
 html.control-html .ad-nav button.on {
@@ -220,10 +279,13 @@ html.control-html .ad-nav button.on::after {
 @keyframes cdDot { 50% { box-shadow: 0 0 0 6px rgba(255, 138, 192, 0); } }
 html.control-html .ad-nav button:focus-visible,
 html.control-html .ad-side-foot a:focus-visible,
-html.control-html .ad-side-foot button:focus-visible { outline: 2px solid #c7d2fe; outline-offset: 2px; }
-html.control-html .ad-nav-theme-label { color: #aeb9d6; padding: 10px 12px 4px; }
+html.control-html .ad-side-foot button:focus-visible {
+  outline: 2px solid var(--cd-side-focus);
+  outline-offset: 2px;
+}
+html.control-html .ad-nav-theme-label { color: var(--cd-side-nav); padding: 10px 12px 4px; }
 html.control-html .ad-nav-theme-row { padding: 2px 12px 8px; }
-html.control-html .ad-side-foot { border-top: 1px solid rgba(255, 255, 255, .08); gap: 2px; }
+html.control-html .ad-side-foot { border-top: 1px solid var(--cd-side-foot-border); gap: 2px; }
 html.control-html .ad-side-foot a,
 html.control-html .ad-side-foot button {
   display: flex;
@@ -232,13 +294,16 @@ html.control-html .ad-side-foot button {
   min-height: 38px;
   padding: 8px 12px;
   border-radius: 11px;
-  color: #9fb0d0;
+  color: var(--cd-side-foot);
   font-size: 13.5px;
   font-weight: 700;
   transition: background .18s, color .18s;
 }
 html.control-html .ad-side-foot a:hover,
-html.control-html .ad-side-foot button:hover { background: rgba(255, 255, 255, .07); color: #fff; }
+html.control-html .ad-side-foot button:hover {
+  background: var(--cd-side-foot-hover-bg);
+  color: var(--cd-side-foot-hover);
+}
 html.control-html .ad-side-foot .cd-ico { width: 18px; height: 18px; }
 
 html.control-html .ad-main { padding: 0 34px 88px; }
@@ -725,8 +790,8 @@ html.control-html .ad-menu.cd-menu { display: none; }
 }
 @media (max-width: 860px) {
   html.control-html .ad-app { grid-template-columns: minmax(0, 1fr); }
-  html.control-html .ad-side { width: min(310px, 86vw); box-shadow: 30px 0 80px rgba(0, 0, 0, .4); transition: transform .32s var(--cd-ease); }
-  html.control-html .ad-nav-scrim { background: rgba(8, 12, 28, .55); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+  html.control-html .ad-side { width: min(310px, 86vw); box-shadow: var(--cd-side-drawer-shadow); transition: transform .32s var(--cd-ease); }
+  html.control-html .ad-nav-scrim { background: var(--cd-side-scrim); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
   html.control-html .ad-main { padding: 0 16px calc(96px + env(safe-area-inset-bottom, 0px)); }
   html.control-html .ad-head {
     margin: 0 -16px 16px;
@@ -1069,7 +1134,7 @@ html.control-html .ad-kpis + p { margin-top: 16px; }
 @media (max-width: 860px) {
   /* The closed menu sits off-screen: its shadow must not leak onto the page edge. */
   html.control-html .ad-side { box-shadow: none; }
-  html.control-html .ad-app.nav-open .ad-side { box-shadow: 30px 0 80px rgba(0, 0, 0, .4); }
+  html.control-html .ad-app.nav-open .ad-side { box-shadow: var(--cd-side-drawer-shadow); }
 }
 
 /* ---------- Builders (course, mentorship, webinar): every colour from the tokens ---------- */
