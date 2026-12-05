@@ -2560,6 +2560,15 @@ body.nav-dim::before {
 }
 .field-error.hidden { display: none; }
 .checkout-contact-modal .field { margin: 14px 0; }
+.checkout-contact-modal {
+  padding-bottom: max(28px, env(safe-area-inset-bottom, 0px));
+}
+@media (max-width: 720px) {
+  .checkout-contact-modal {
+    max-height: min(92dvh, calc(var(--vv-height, 100dvh) - 16px));
+    padding-bottom: max(36px, calc(16px + env(safe-area-inset-bottom, 0px)));
+  }
+}
 .phone-prompt-banner {
   position: sticky;
   top: 0;
