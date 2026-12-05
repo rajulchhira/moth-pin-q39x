@@ -11,6 +11,8 @@ const Ad = {
   mentorTab: "",
   webinarId: "",
   webinarTab: "",
+  /** Creator email when owner opens that person's CRM from Control. */
+  crmEmail: "",
   /** Per-mode .ad-nav scrollTop — survives paint()/innerHTML remounts. */
   sideNavScroll: Object.create(null)
 };
@@ -29,7 +31,8 @@ const NAV = [
     { id: "performance", label: "Creator Performance", mod: "creator", act: "view" },
     { id: "referrals", label: "Referrals", mod: "creator", act: "view" },
     { id: "commissions", label: "Commissions", mod: "commission", act: "view" },
-    { id: "payouts", label: "Payouts", mod: "payouts", act: "view" }
+    { id: "payouts", label: "Payouts", mod: "payouts", act: "view" },
+    { id: "crm", label: "CRM", owner: true }
   ]},
   { group: "Courses", items: [
     { id: "courses", label: "Course", mod: "courses", act: "view" },
@@ -411,6 +414,7 @@ function visibleNav() {
     ...g,
     items: g.items.filter((it) => {
       if (it.themeSidebar) return true;
+      if (it.id === "crm") return !!(AdminCore.canAccessOwnerCrm && AdminCore.canAccessOwnerCrm());
       if (it.owner && !AdminCore.isOwner()) return false;
       if (it.id === "dashboard") return true;
       if (it.id === "performance" || it.id === "referrals" || it.id === "commissions" || it.id === "payouts") {
@@ -456,6 +460,10 @@ function parseAdminRoute(hash) {
   if (parts[0] === "webinar") return { route: "webinars", webinarId: "", tab: "" };
   // Theme is sidebar-only (CRM pattern) — never a main view
   if (raw === "theme" || raw === "settings/theme") return { route: "dashboard", courseId: "", tab: "" };
+  if (parts[0] === "crm" && parts[1]) {
+    return { route: "crm", courseId: "", tab: "", crmEmail: decodeURIComponent(parts[1]) };
+  }
+  if (parts[0] === "crm") return { route: "crm", courseId: "", tab: "", crmEmail: "" };
   return { route: VIEWS[raw] ? raw : "dashboard", courseId: "", tab: "" };
 }
 function applyAdminRoute(parsed) {
@@ -466,6 +474,7 @@ function applyAdminRoute(parsed) {
   Ad.mentorTab = parsed.route === "mentorBuilder" ? (parsed.tab || "") : "";
   Ad.webinarId = parsed.webinarId || "";
   Ad.webinarTab = parsed.route === "webinarBuilder" ? (parsed.tab || "") : "";
+  Ad.crmEmail = parsed.route === "crm" ? (parsed.crmEmail || "") : "";
 }
 
 /** Sidebar chrome mode key for scroll persistence + main-nav in-place sync. */
@@ -514,7 +523,8 @@ function syncSideNavActive() {
     const on = id === Ad.route
       || (id === "courses" && Ad.route === "courseBuilder")
       || (id === "mentors" && Ad.route === "mentorBuilder")
-      || (id === "webinars" && Ad.route === "webinarBuilder");
+      || (id === "webinars" && Ad.route === "webinarBuilder")
+      || (id === "crm" && Ad.route === "crm");
     btn.classList.toggle("on", !!on);
   });
   return true;
@@ -575,7 +585,7 @@ function renderSide(opts) {
             <div class="ad-nav-theme-row">${controlThemeToggleHTML("adThemeSide")}</div>
           </div>`;
         }
-        return `<button type="button" data-route="${it.id}" class="${Ad.route===it.id || (it.id==="courses" && Ad.route==="courseBuilder") || (it.id==="mentors" && Ad.route==="mentorBuilder") || (it.id==="webinars" && Ad.route==="webinarBuilder")?"on":""}">${it.label}</button>`;
+        return `<button type="button" data-route="${it.id}" class="${Ad.route===it.id || (it.id==="courses" && Ad.route==="courseBuilder") || (it.id==="mentors" && Ad.route==="mentorBuilder") || (it.id==="webinars" && Ad.route==="webinarBuilder") || (it.id==="crm" && Ad.route==="crm")?"on":""}">${it.label}</button>`;
       }).join("")}
     `).join("")}</nav>
     <div class="ad-side-foot">
@@ -646,6 +656,14 @@ function go(route, extra) {
   Ad.mentorTab = "";
   Ad.webinarId = "";
   Ad.webinarTab = "";
+  if (route === "crm") {
+    Ad.route = "crm";
+    Ad.crmEmail = extra?.crmEmail || "";
+    location.hash = Ad.crmEmail ? ("crm/" + encodeURIComponent(Ad.crmEmail)) : "crm";
+    paint();
+    return;
+  }
+  Ad.crmEmail = "";
   Ad.route = route;
   location.hash = route;
   paint();
@@ -699,6 +717,7 @@ function paint() {
     referrals: ["Referrals", "Clicks, signups, attributed sales"],
     commissions: ["Commission ledger", "Pending → paid"],
     payouts: ["Payouts", "Approval workflow"],
+    crm: ["CRM", "Open any creator’s CRM with full owner edit power"],
     courses: ["Courses", "Edit a classroom or start a new draft."],
     courseBuilder: ["Course", "Details, page, lessons, then go live"],
     nextpath: ["Next path", "After this classroom / webinar / desk, open that one"],
@@ -763,10 +782,51 @@ function paint() {
       : Ad.webinarTab === "next" ? ["Next", "After the session ends, show this next."]
       : ["What students see", "Picture, price, story, and learn list."];
   }
+  if (Ad.route === "crm" && Ad.crmEmail) {
+    const row = AdminCore.staffRow(Ad.crmEmail);
+    const nm = row ? AdminCore.normalizeStaff(row).name : Ad.crmEmail;
+    t = ["CRM · " + nm, "Viewing as Owner — full edit power"];
+  }
   document.getElementById("adminTitle").textContent = t[0];
   document.getElementById("adminSub").textContent = t[1];
   document.body.classList.toggle("is-cb", Ad.route === "courseBuilder" || Ad.route === "mentorBuilder" || Ad.route === "webinarBuilder");
+  document.body.classList.toggle("is-owner-crm", Ad.route === "crm" && !!Ad.crmEmail);
   renderSide();
+  if (Ad.route !== "crm" || !Ad.crmEmail) {
+    try {
+      if (typeof CreatorCrm !== "undefined" && CreatorCrm.unmountOwnerDesk) CreatorCrm.unmountOwnerDesk();
+      else if (AdminCore.clearCrmViewAs) AdminCore.clearCrmViewAs();
+    } catch (_) { /* ignore */ }
+  }
+  if (Ad.route === "crm") {
+    if (!AdminCore.canAccessOwnerCrm || !AdminCore.canAccessOwnerCrm()) {
+      document.getElementById("adminView").innerHTML = `<div class="ad-card ad-forbidden"><h3>Not allowed</h3><p class="muted">Only the platform owner / super admin can open creator CRMs.</p></div>`;
+      return;
+    }
+    if (Ad.crmEmail) {
+      document.getElementById("adminView").innerHTML = `<div id="ownerCrmHost" class="owner-crm-host" aria-live="polite"></div>`;
+      const host = document.getElementById("ownerCrmHost");
+      try {
+        if (typeof CreatorCrm === "undefined" || !CreatorCrm.mountOwnerDesk) {
+          document.getElementById("adminView").innerHTML = `<div class="ad-card"><h3>CRM module not loaded</h3><p class="muted">Refresh once and try again.</p></div>`;
+          return;
+        }
+        CreatorCrm.mountOwnerDesk(host, {
+          email: Ad.crmEmail,
+          onBack: () => go("crm")
+        });
+      } catch (err) {
+        const msg = String(err && err.message || "");
+        document.getElementById("adminView").innerHTML = msg.startsWith("forbidden:")
+          ? `<div class="ad-card ad-forbidden"><h3>Not allowed</h3><p class="muted">You cannot open this CRM.</p></div>`
+          : `<div class="ad-card"><p>Could not open this creator CRM.</p></div>`;
+        if (!msg.startsWith("forbidden:")) console.error(err);
+      }
+      return;
+    }
+    document.getElementById("adminView").innerHTML = VIEWS.crm();
+    return;
+  }
   if (Ad.route === "courseBuilder" && typeof CourseAdmin !== "undefined") {
     const c = CourseAdmin.byId(Ad.courseId);
     if (!c) {
@@ -990,6 +1050,49 @@ const VIEWS = {
     return `<section class="staff-desk">
       <div class="staff-aside">${create}${grant}</div>
       <div class="staff-list">${cards || `<div class="cb-empty-box"><p>No sub-admins yet.</p></div>`}</div>
+    </section>`;
+  },
+  crm() {
+    if (!AdminCore.canAccessOwnerCrm || !AdminCore.canAccessOwnerCrm()) {
+      return `<div class="ad-card ad-forbidden"><h3>Not allowed</h3><p class="muted">Only the platform owner / super admin can open creator CRMs.</p></div>`;
+    }
+    const q = String(Ad.q || "").trim().toLowerCase();
+    const rows = (AdminCore.crmStaffDirectory ? AdminCore.crmStaffDirectory() : [])
+      .map((n) => {
+        const pack = typeof instructorPack === "function" ? instructorPack(n.name) : {};
+        const title = pack.title || pack.tag || (n.creatorEnabled ? "Creator" : "Sub-admin");
+        const roleLabel = n.role === "subadmin" ? "Sub-admin" : (n.role || "Staff");
+        const leads = AdminCore.leads().filter((l) => AdminCore.canonicalEmail(l.creatorEmail) === AdminCore.canonicalEmail(n.email)).length;
+        const hay = [n.name, n.email, title, roleLabel, n.status, n.referralCode].join(" ").toLowerCase();
+        return { n, title, roleLabel, leads, hay };
+      })
+      .filter((r) => !q || r.hay.includes(q));
+    const list = rows.map((r) => {
+      const photo = String(r.n.photo || "").trim();
+      const img = photo
+        ? `<img class="owner-crm-avatar" src="${adEsc(photo)}" alt="">`
+        : `<span class="owner-crm-avatar owner-crm-avatar-ph" aria-hidden="true">${adEsc((r.n.name || "?").slice(0, 1).toUpperCase())}</span>`;
+      return `<button type="button" class="owner-crm-row" data-open-crm="${adEsc(r.n.email)}">
+        ${img}
+        <span class="owner-crm-row-main">
+          <strong>${adEsc(r.n.name)}</strong>
+          <span class="muted">${adEsc(r.title)} · ${adEsc(r.roleLabel)}</span>
+        </span>
+        <span class="owner-crm-row-meta">
+          <span class="owner-crm-status owner-crm-status-${adEsc(r.n.status || "active")}">${adEsc(r.n.status || "active")}</span>
+          <span class="muted">${r.leads} lead${r.leads === 1 ? "" : "s"}</span>
+        </span>
+      </button>`;
+    }).join("");
+    return `<section class="owner-crm-list" aria-label="Creator CRM directory">
+      <div class="owner-crm-list-toolbar">
+        <label class="owner-crm-search">
+          <span class="sr-only">Search CRM owners</span>
+          <input type="search" id="ownerCrmSearch" value="${adEsc(Ad.q || "")}" placeholder="Search by name, title, email…" autocomplete="off">
+        </label>
+        <p class="muted owner-crm-list-count">${rows.length} with CRM</p>
+      </div>
+      <div class="owner-crm-rows">${list || `<div class="cb-empty-box"><p>${q ? "No CRM matches that search." : "No creator CRMs yet."}</p></div>`}</div>
     </section>`;
   },
   social() {
@@ -1755,6 +1858,15 @@ async function socialPreviewStats() {
 
 function bindApp() {
   document.getElementById("adminView").addEventListener("click", (e) => {
+    const openCrm = e.target.closest("[data-open-crm]");
+    if (openCrm) {
+      if (!AdminCore.canAccessOwnerCrm || !AdminCore.canAccessOwnerCrm()) {
+        toast("Only owner / super admin can open creator CRMs");
+        return;
+      }
+      go("crm", { crmEmail: openCrm.getAttribute("data-open-crm") });
+      return;
+    }
     const range = e.target.closest("[data-range]");
     if (range) {
       Ad.range = range.dataset.range;
@@ -2008,12 +2120,13 @@ function bindApp() {
     if (lx && typeof openLiveExtras === "function") { openLiveExtras(lx.dataset.liveExtras); return; }
   });
   document.getElementById("adminView").addEventListener("input", (e) => {
-    if (e.target.id === "adSearch") {
+    if (e.target.id === "adSearch" || e.target.id === "ownerCrmSearch") {
       Ad.q = e.target.value;
       Ad.page = 1;
       const pos = e.target.selectionStart;
+      const keepId = e.target.id;
       paint();
-      const inp = document.getElementById("adSearch");
+      const inp = document.getElementById(keepId);
       if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
     }
   });
