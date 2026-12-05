@@ -2549,6 +2549,66 @@ body.nav-dim::before {
   outline: none;
 }
 .field input:focus, .field textarea:focus { border-color: var(--teal); }
+.field input[aria-invalid="true"], .field textarea[aria-invalid="true"] {
+  border-color: #dc2626;
+}
+.field-error {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  color: #b91c1c;
+  line-height: 1.35;
+}
+.field-error.hidden { display: none; }
+.checkout-contact-modal .field { margin: 14px 0; }
+.checkout-contact-modal {
+  padding-bottom: max(28px, env(safe-area-inset-bottom, 0px));
+}
+@media (max-width: 720px) {
+  .checkout-contact-modal {
+    max-height: min(92dvh, calc(var(--vv-height, 100dvh) - 16px));
+    padding-bottom: max(36px, calc(16px + env(safe-area-inset-bottom, 0px)));
+  }
+}
+.phone-prompt-banner {
+  position: sticky;
+  top: 0;
+  z-index: 80;
+  background: #fff8f1;
+  border-bottom: 1px solid #f0dcc4;
+  color: #3f3a34;
+}
+.phone-prompt-banner.hidden { display: none; }
+.phone-prompt-inner {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 12px 18px;
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.phone-prompt-copy strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 700;
+  margin-bottom: 2px;
+}
+.phone-prompt-copy p {
+  margin: 0;
+  font-size: 13px;
+  color: #6b635a;
+}
+.phone-prompt-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+@media (max-width: 640px) {
+  .phone-prompt-inner { padding: 12px 14px; align-items: stretch; }
+  .phone-prompt-actions { width: 100%; }
+  .phone-prompt-actions .btn { flex: 1; }
+}
 .close-x { position: absolute; right: 12px; top: 10px; border: 0; background: 0; font-size: 20px; cursor: pointer; }
 .switch { text-align: center; margin-top: 12px; font-size: 13px; }
 .switch button { border: 0; background: 0; color: var(--teal); font-weight: 650; cursor: pointer; }
@@ -11156,3 +11216,5 @@ html.bg-loading body > :not(#bgWait) { opacity: 0 !important; }
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
+
+/* cache-bust desk291: checkout contact field errors + soft phone prompt banner */

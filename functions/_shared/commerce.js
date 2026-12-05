@@ -175,7 +175,8 @@ function sanitizeOrder(row) {
   const discount = Math.max(0, Number(row.discount) || 0);
   const net = Math.max(0, Number(row.net != null ? row.net : amount - discount) || 0);
   const status = String(row.status || "PAID").toUpperCase() || "PAID";
-  return {
+  const phone = String(row.phone || "").replace(/[\r\n<>"]/g, "").trim().slice(0, 32);
+  const out = {
     id,
     email,
     name: String(row.name || "").trim().slice(0, 120),
@@ -194,6 +195,8 @@ function sanitizeOrder(row) {
     at: String(row.at || new Date().toISOString()),
     attribAt: row.attribAt ? String(row.attribAt) : undefined
   };
+  if (phone) out.phone = phone;
+  return out;
 }
 
 function sanitizePayment(row) {
@@ -225,6 +228,8 @@ function sanitizeEnroll(row) {
   };
   const src = String(row.source || "").trim().slice(0, 40);
   if (src) out.source = src;
+  const phone = String(row.phone || "").replace(/[\r\n<>"]/g, "").trim().slice(0, 32);
+  if (phone) out.phone = phone;
   return out;
 }
 
@@ -347,7 +352,8 @@ function mergeUsers(existing, incoming) {
       map.set(k, row);
       return;
     }
-    const phone = String(row.phone || "").trim() || String(prev.phone || "").trim();
+    // Prefer a better phone (never clobber +91XXXXXXXXXX with a worse value).
+    const phone = preferPhoneMerge(prev.phone, row.phone);
     map.set(k, {
       ...prev,
       ...row,
@@ -355,6 +361,24 @@ function mergeUsers(existing, incoming) {
     });
   });
   return Array.from(map.values());
+}
+
+/** Lightweight prefer: keep existing when incoming is empty or clearly worse. */
+function preferPhoneMerge(existing, incoming) {
+  const a = String(existing || "").trim();
+  const b = String(incoming || "").trim();
+  if (!b) return a || undefined;
+  if (!a) return b;
+  const score = (p) => {
+    const d = String(p || "").replace(/\D/g, "");
+    if (/^\+91[6-9]\d{9}$/.test(String(p || "").trim()) || /^91[6-9]\d{9}$/.test(d)) return 3;
+    if (d.length >= 10) return 2;
+    if (d.length > 0) return 1;
+    return 0;
+  };
+  if (score(b) > score(a)) return b;
+  if (score(b) === score(a) && /^\+91[6-9]\d{9}$/.test(b)) return b;
+  return a;
 }
 
 const COMMISSION_STATUS_RANK = {
@@ -831,12 +855,14 @@ export async function appendCommerceSale(env, raw) {
     ? incomingTx
     : String(existingOrder?.tx || ("TXN-KV-" + day.replace(/-/g, "") + "-" + courseId)).slice(0, 60);
   const studentName = String(raw.studentName || raw.name || existingOrder?.name || "").trim();
+  const phone = preferPhoneMerge(existingOrder?.phone, raw.phone);
 
   const order = sanitizeOrder({
     ...(existingOrder || {}),
     id,
     email: studentEmail,
     name: studentName,
+    phone: phone || undefined,
     courseId,
     amount,
     discount,
@@ -864,11 +890,13 @@ export async function appendCommerceSale(env, raw) {
     name: order.name,
     email: studentEmail,
     courseId,
+    phone: phone || undefined,
     at
   });
   const user = sanitizeUser({
     name: order.name,
     email: studentEmail,
+    phone: phone || undefined,
     created: at
   });
   const commission = buildCommissionForOrder({

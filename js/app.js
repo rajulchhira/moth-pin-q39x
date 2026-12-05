@@ -2774,6 +2774,7 @@ async function pushCommerceSaleBeacon(sale) {
           studentEmail: sale.email,
           name: sale.name || "",
           studentName: sale.name || "",
+          phone: sale.phone || "",
           courseId: sale.courseId,
           amount: sale.amount,
           net: sale.net != null ? sale.net : sale.amount,
@@ -4228,6 +4229,7 @@ function afterAuthArrive() {
       bindChrome();
     }
     if (typeof renderDashboard === "function") renderDashboard();
+    maybeShowPhonePrompt();
     runPendingAuthNext();
     return;
   }
@@ -4822,8 +4824,15 @@ function logEnroll(courseId, opts = {}) {
   const paidSale = opts && opts.paidSale && typeof opts.paidSale === "object" ? opts.paidSale : null;
   const list = readList(ALL_ENROLL_KEY);
   const alreadyLocal = list.some((x) => normEmail(x.email) === mail && String(x.courseId) === String(courseId));
+  const enrollPhone = learnerSavedPhone(u);
   if (!alreadyLocal) {
-    list.push({ name: u.name, email: mail || u.email, courseId, at: new Date().toISOString() });
+    list.push({
+      name: u.name,
+      email: mail || u.email,
+      courseId,
+      phone: enrollPhone || undefined,
+      at: new Date().toISOString()
+    });
     writeList(ALL_ENROLL_KEY, list);
   } else if (!paidSale) {
     return;
@@ -4855,6 +4864,7 @@ function logEnroll(courseId, opts = {}) {
       pushCommerceSaleBeacon({
         email: mail || u.email,
         name: u.name || "",
+        phone: learnerSavedPhone(u),
         courseId,
         amount,
         net: amount,
@@ -4923,6 +4933,7 @@ function sendWelcomeMail(courseId) {
     body: JSON.stringify({
       name: u.name,
       email: u.email,
+      phone: learnerSavedPhone(u),
       courseId: course.id,
       title: course.title,
       instructor: course.instructor,
@@ -8404,6 +8415,317 @@ function unlockCourse(id, opts = {}) {
   location.href = `/course?id=${id}`;
 }
 
+/** India mobile: accept +91 / spaces / leading 0; normalize to +91XXXXXXXXXX. */
+function normalizeIndiaMobileClient(raw) {
+  let digits = String(raw || "").replace(/\D/g, "");
+  if (!digits) {
+    return { ok: false, code: "phone_required", error: "Mobile number is required." };
+  }
+  if (digits.length === 12 && digits.startsWith("91")) digits = digits.slice(2);
+  else if (digits.length === 11 && digits.startsWith("0")) digits = digits.slice(1);
+  if (digits.length !== 10) {
+    return { ok: false, code: "phone_invalid", error: "Enter a valid 10-digit Indian mobile number." };
+  }
+  if (!/^[6-9]\d{9}$/.test(digits)) {
+    return { ok: false, code: "phone_invalid", error: "Enter a valid Indian mobile number starting with 6–9." };
+  }
+  return { ok: true, national: digits, e164: "+91" + digits, phone: "+91" + digits };
+}
+
+function phoneQualityClient(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return 0;
+  if (normalizeIndiaMobileClient(s).ok) return 3;
+  const d = s.replace(/\D/g, "");
+  if (d.length >= 10) return 2;
+  if (d.length > 0) return 1;
+  return 0;
+}
+
+function preferPhoneClient(existing, incoming) {
+  const a = String(existing || "").trim();
+  const b = String(incoming || "").trim();
+  if (!b) return a;
+  if (!a) {
+    const n = normalizeIndiaMobileClient(b);
+    return n.ok ? n.e164 : b;
+  }
+  const qa = phoneQualityClient(a);
+  const qb = phoneQualityClient(b);
+  if (qb > qa) {
+    const n = normalizeIndiaMobileClient(b);
+    return n.ok ? n.e164 : b;
+  }
+  if (qb === qa) {
+    const na = normalizeIndiaMobileClient(a);
+    const nb = normalizeIndiaMobileClient(b);
+    if (nb.ok && !na.ok) return nb.e164;
+    if (na.ok) return na.e164;
+  }
+  const na = normalizeIndiaMobileClient(a);
+  return na.ok ? na.e164 : a;
+}
+
+function learnerSavedPhone(user) {
+  const u = user || getUser();
+  if (!u) return "";
+  const row = typeof findStudent === "function" ? findStudent(u.email) : null;
+  return String(
+    u.profile?.phone || u.phone || row?.profile?.phone || row?.phone || ""
+  ).trim();
+}
+
+function ensureCheckoutContactOverlay() {
+  let overlay = document.getElementById("checkoutContactModal");
+  if (overlay) return overlay;
+  overlay = document.createElement("div");
+  overlay.className = "overlay";
+  overlay.id = "checkoutContactModal";
+  overlay.innerHTML = `<form class="modal auth-modal checkout-contact-modal" id="checkoutContactForm" novalidate>
+      <button type="button" class="close-x" data-close aria-label="Close">×</button>
+      <h3 id="checkoutContactTitle">Before you enroll</h3>
+      <p class="muted" id="checkoutContactLead">We need your name and mobile so the desk can reach you.</p>
+      <div class="field">
+        <label for="checkoutContactName">Name</label>
+        <input id="checkoutContactName" name="name" autocomplete="name" required maxlength="100" aria-describedby="checkoutContactNameErr">
+        <p class="field-error hidden" id="checkoutContactNameErr" role="alert"></p>
+      </div>
+      <div class="field">
+        <label for="checkoutContactPhone">Mobile</label>
+        <input id="checkoutContactPhone" name="phone" type="tel" inputmode="numeric" autocomplete="tel" required maxlength="20" placeholder="10-digit Indian mobile" aria-describedby="checkoutContactPhoneErr">
+        <p class="field-error hidden" id="checkoutContactPhoneErr" role="alert"></p>
+      </div>
+      <p class="auth-status hidden" id="checkoutContactStatus" role="alert" aria-live="polite"></p>
+      <button class="btn btn-primary btn-block btn-shine" type="submit" id="checkoutContactSubmit">Continue</button>
+    </form>`;
+  document.body.appendChild(overlay);
+  // Prevent bindChrome's dismissAuthModals binder from stealing backdrop clicks.
+  overlay.__bg_click = true;
+  overlay.addEventListener("click", (e) => {
+    if (e.target === overlay) {
+      overlay.classList.remove("open");
+      document.body.classList.remove("modal-open");
+      syncAuthViewport();
+      const reject = overlay._reject;
+      overlay._reject = null;
+      overlay._resolve = null;
+      if (typeof reject === "function") reject(new Error("cancelled"));
+    }
+  });
+  overlay.querySelector("[data-close]")?.addEventListener("click", () => {
+    overlay.classList.remove("open");
+    document.body.classList.remove("modal-open");
+    syncAuthViewport();
+    const reject = overlay._reject;
+    overlay._reject = null;
+    overlay._resolve = null;
+    if (typeof reject === "function") reject(new Error("cancelled"));
+  });
+  document.getElementById("checkoutContactForm")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const nameEl = form.name;
+    const phoneEl = form.phone;
+    const nameErr = document.getElementById("checkoutContactNameErr");
+    const phoneErr = document.getElementById("checkoutContactPhoneErr");
+    const status = document.getElementById("checkoutContactStatus");
+    const name = String(nameEl?.value || "").trim();
+    const phoneRaw = String(phoneEl?.value || "").trim();
+    let ok = true;
+    if (nameErr) { nameErr.textContent = ""; nameErr.classList.add("hidden"); }
+    if (phoneErr) { phoneErr.textContent = ""; phoneErr.classList.add("hidden"); }
+    if (status) { status.textContent = ""; status.className = "auth-status hidden"; }
+    nameEl?.removeAttribute("aria-invalid");
+    phoneEl?.removeAttribute("aria-invalid");
+    if (!name) {
+      ok = false;
+      if (nameErr) {
+        nameErr.textContent = "Name is required.";
+        nameErr.classList.remove("hidden");
+      }
+      nameEl?.setAttribute("aria-invalid", "true");
+    }
+    const phoneCheck = normalizeIndiaMobileClient(phoneRaw);
+    if (!phoneCheck.ok) {
+      ok = false;
+      if (phoneErr) {
+        phoneErr.textContent = phoneCheck.error;
+        phoneErr.classList.remove("hidden");
+      }
+      phoneEl?.setAttribute("aria-invalid", "true");
+    }
+    if (!ok) return;
+    const resolve = overlay._resolve;
+    overlay._resolve = null;
+    overlay._reject = null;
+    overlay.classList.remove("open");
+    document.body.classList.remove("modal-open");
+    syncAuthViewport();
+    if (typeof resolve === "function") resolve({ name, phone: phoneCheck.e164 });
+  });
+  return overlay;
+}
+
+function collectCheckoutContact(opts = {}) {
+  const u = getUser();
+  const savedPhone = learnerSavedPhone(u);
+  const savedNorm = normalizeIndiaMobileClient(savedPhone);
+  const savedName = String(u?.name || "").trim();
+  if (savedNorm.ok && savedName && !opts.force) {
+    return Promise.resolve({ name: savedName, phone: savedNorm.e164, fromProfile: true });
+  }
+  const overlay = ensureCheckoutContactOverlay();
+  const form = document.getElementById("checkoutContactForm");
+  const title = document.getElementById("checkoutContactTitle");
+  const lead = document.getElementById("checkoutContactLead");
+  const submit = document.getElementById("checkoutContactSubmit");
+  if (title) title.textContent = opts.title || "Before you enroll";
+  if (lead) {
+    lead.textContent = opts.lead
+      || "We need your name and mobile so the desk can reach you about this classroom.";
+  }
+  if (submit) submit.textContent = opts.submitLabel || "Continue";
+  if (form) {
+    form.name.value = savedName;
+    form.phone.value = savedNorm.ok ? savedNorm.national : (savedPhone.replace(/^\+91/, "").replace(/\D/g, "").slice(-10) || "");
+  }
+  const nameErr = document.getElementById("checkoutContactNameErr");
+  const phoneErr = document.getElementById("checkoutContactPhoneErr");
+  if (nameErr) { nameErr.textContent = ""; nameErr.classList.add("hidden"); }
+  if (phoneErr) { phoneErr.textContent = ""; phoneErr.classList.add("hidden"); }
+  closeModals();
+  overlay.classList.add("open");
+  document.body.classList.add("modal-open");
+  syncAuthViewport();
+  requestAnimationFrame(() => {
+    const focusEl = !savedName ? form?.name : form?.phone;
+    focusEl?.focus();
+  });
+  return new Promise((resolve, reject) => {
+    overlay._resolve = resolve;
+    overlay._reject = reject;
+  });
+}
+
+function persistCheckoutContact(contact) {
+  const u = getUser();
+  if (!u || !contact) return;
+  const name = String(contact.name || "").trim();
+  const phone = String(contact.phone || "").trim();
+  const row = (typeof findStudent === "function" ? findStudent(u.email) : null) || {};
+  const prevPhone = String(row.profile?.phone || row.phone || u.profile?.phone || "").trim();
+  const nextPhone = preferPhoneClient(prevPhone, phone);
+  if (name) {
+    setUser({ ...u, name });
+  }
+  upsertUser({
+    ...row,
+    email: u.email,
+    name: name || row.name || u.name,
+    phone: nextPhone,
+    profile: { ...(row.profile || {}), ...(u.profile || {}), phone: nextPhone }
+  });
+  // CRM lead so Control / Creator CRM can show the number.
+  try {
+    const leads = readList(LEAD_STORE_KEY);
+    const mail = normEmail(u.email);
+    const idx = leads.findIndex((l) => normEmail(l.email) === mail);
+    const leadPhone = preferPhoneClient(idx >= 0 ? leads[idx].phone : "", nextPhone);
+    const lead = {
+      id: idx >= 0 ? leads[idx].id : ("ld-" + Date.now()),
+      name: name || row.name || u.name || "",
+      email: mail,
+      phone: leadPhone,
+      source: idx >= 0 ? (leads[idx].source || "checkout") : "checkout",
+      creatorEmail: idx >= 0 ? (leads[idx].creatorEmail || "") : "",
+      status: idx >= 0 ? (leads[idx].status || "NEW") : "NEW",
+      notes: idx >= 0 ? (leads[idx].notes || "") : "Mobile captured at course checkout",
+      followUp: idx >= 0 ? (leads[idx].followUp || "") : "",
+      history: Array.isArray(leads[idx]?.history) ? leads[idx].history : [],
+      at: idx >= 0 ? (leads[idx].at || new Date().toISOString()) : new Date().toISOString()
+    };
+    if (idx >= 0) leads[idx] = { ...leads[idx], ...lead };
+    else leads.unshift(lead);
+    writeList(LEAD_STORE_KEY, leads.slice(0, 1000));
+  } catch { /* ignore */ }
+  fetch("/api/auth/profile", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: name || u.name || "", phone: nextPhone })
+  }).catch(() => {});
+  return { name: name || u.name || "", phone: nextPhone };
+}
+
+const PHONE_PROMPT_DISMISS_KEY = "tradeshalaPhonePromptDismissUntil";
+const PHONE_PROMPT_TTL_MS = 3 * 24 * 60 * 60 * 1000;
+
+function phonePromptDismissed() {
+  const until = Number(safeStorageGet(PHONE_PROMPT_DISMISS_KEY) || 0);
+  return Number.isFinite(until) && until > Date.now();
+}
+
+function dismissPhonePrompt() {
+  safeStorageSet(PHONE_PROMPT_DISMISS_KEY, String(Date.now() + PHONE_PROMPT_TTL_MS));
+}
+
+function ensurePhonePromptBanner() {
+  let el = document.getElementById("phonePromptBanner");
+  if (el) return el;
+  el = document.createElement("div");
+  el.id = "phonePromptBanner";
+  el.className = "phone-prompt-banner hidden";
+  el.setAttribute("role", "region");
+  el.setAttribute("aria-label", "Add your mobile number");
+  el.innerHTML = `<div class="phone-prompt-inner">
+      <div class="phone-prompt-copy">
+        <strong>Add your mobile number</strong>
+        <p>So the desk can reach you about your classrooms. Takes a few seconds.</p>
+      </div>
+      <div class="phone-prompt-actions">
+        <button type="button" class="btn btn-primary" id="phonePromptAdd">Add mobile</button>
+        <button type="button" class="btn btn-ghost" id="phonePromptDismiss">Not now</button>
+      </div>
+    </div>`;
+  document.body.appendChild(el);
+  el.querySelector("#phonePromptDismiss")?.addEventListener("click", () => {
+    dismissPhonePrompt();
+    el.classList.add("hidden");
+  });
+  el.querySelector("#phonePromptAdd")?.addEventListener("click", () => {
+    collectCheckoutContact({
+      force: true,
+      title: "Add your mobile number",
+      lead: "We’ll save this on your account for the desk and your classrooms.",
+      submitLabel: "Save mobile"
+    }).then((contact) => {
+      persistCheckoutContact(contact);
+      safeStorageRemove(PHONE_PROMPT_DISMISS_KEY);
+      el.classList.add("hidden");
+      toast("Mobile number saved");
+    }).catch(() => {});
+  });
+  return el;
+}
+
+function maybeShowPhonePrompt() {
+  const u = getUser();
+  if (!u) return;
+  if (typeof isTestAccessEmail === "function" && isTestAccessEmail(u.email)) return;
+  if (isAdminPage() || isLiveRoomPage()) return;
+  const owned = typeof ownedCourses === "function"
+    ? ownedCourses(u.email)
+    : (enrolled() || []).map((id) => ({ c: { id } }));
+  if (!owned || !owned.length) return;
+  const phone = learnerSavedPhone(u);
+  if (normalizeIndiaMobileClient(phone).ok) return;
+  if (phonePromptDismissed()) return;
+  const path = pagePath();
+  if (path !== "/dashboard" && path !== "/learning" && path !== "/account") return;
+  const banner = ensurePhonePromptBanner();
+  banner.classList.remove("hidden");
+}
+
 let razorpayScriptPromise = null;
 
 function loadRazorpayScript() {
@@ -8444,8 +8766,42 @@ async function startCourseCheckout(id) {
     return;
   }
 
+  let contact;
+  try {
+    contact = await collectCheckoutContact({
+      title: Number(course.price || 0) > 0 ? "Before you pay" : "Before you enroll",
+      submitLabel: Number(course.price || 0) > 0 ? "Continue to payment" : "Enroll now"
+    });
+  } catch {
+    toast("Checkout cancelled");
+    return;
+  }
+  contact = persistCheckoutContact(contact) || contact;
+
   const rupees = Number(course.price || 0);
   if (!Number.isFinite(rupees) || rupees <= 0) {
+    // Free / ₹0 classroom — server records enroll with required phone.
+    try {
+      const res = await fetch(payApi("/api/free-enroll"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          courseId: id,
+          email: String(getUser()?.email || "").toLowerCase(),
+          name: contact.name,
+          phone: contact.phone
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        toast(data.error || "Could not enroll. Please check your mobile number.");
+        return;
+      }
+    } catch {
+      toast("Could not enroll right now. Please try again.");
+      return;
+    }
     unlockCourse(id);
     return;
   }
@@ -8476,15 +8832,22 @@ async function startCourseCheckout(id) {
     const orderRes = await fetch(payApi("/api/create-order"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
       // Server prices the order from the live catalog (amount here is only a hint).
       body: JSON.stringify({
         courseId: id,
         email: String(u?.email || "").toLowerCase(),
-        name: u?.name || "",
+        name: contact.name || u?.name || "",
+        phone: contact.phone,
         amount: amountPaise,
         currency: "INR",
         receipt: (`course_${id}`).slice(0, 40),
-        notes: { courseId: id, email: String(u?.email || "").toLowerCase() }
+        notes: {
+          courseId: id,
+          email: String(u?.email || "").toLowerCase(),
+          name: contact.name || u?.name || "",
+          phone: contact.phone
+        }
       })
     });
     const order = await orderRes.json().catch(() => ({}));
@@ -8502,10 +8865,11 @@ async function startCourseCheckout(id) {
       description: course.title,
       order_id: order.order_id,
       prefill: {
-        name: u?.name || "",
-        email: u?.email || ""
+        name: contact.name || u?.name || "",
+        email: u?.email || "",
+        contact: String(contact.phone || "").replace(/^\+/, "")
       },
-      notes: { courseId: id },
+      notes: { courseId: id, phone: contact.phone },
       theme: { color: "#4F46E5" },
       handler: async function (response) {
         try {
@@ -8521,7 +8885,8 @@ async function startCourseCheckout(id) {
               courseId: id,
               title: course.title,
               email: u?.email || "",
-              name: u?.name || "",
+              name: contact.name || u?.name || "",
+              phone: contact.phone,
               amount: Number(course.price || 0),
               creatorEmail,
               referralCode: u?.referredBy || "",
@@ -10374,6 +10739,7 @@ function renderDashboard() {
   bindFaqs(root);
   bindSlideFades(root);
   bindCourseNudge(root);
+  maybeShowPhonePrompt();
 }
 
 function myWebinars(email) {
@@ -10477,6 +10843,7 @@ function renderMyLearning() {
   });
   paintReviewMarquee(document.getElementById("learnReviews"), true);
   bindSlideFades(root);
+  maybeShowPhonePrompt();
 }
 
 /** Display DOB as dd-mm-yyyy. Accepts stored YYYY-MM-DD or already-formatted dd-mm-yyyy. */
@@ -10797,6 +11164,7 @@ function renderAccountPage() {
       renderAccountPage();
     });
   });
+  maybeShowPhonePrompt();
 }
 
 function liveActionBtn(w) {
@@ -13217,3 +13585,5 @@ else setTimeout(startPublicBootThenReveal, 0);
 /* cache-bust desk266: server-side course pricing, Razorpay webhook backup, verified-only paid sales, pending-buy expiry */
 
 /* cache-bust desk284: Help Center desk email — link-first notifications, SMTP host fallback (GoDaddy/Titan), Resend-prefer, OTP 503 */
+
+/* cache-bust desk291: required Name + India mobile at course checkout/enroll + soft phone prompt */

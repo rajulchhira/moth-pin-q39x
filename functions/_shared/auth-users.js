@@ -160,7 +160,35 @@ function cleanName(raw, email) {
 }
 
 function cleanPhone(raw) {
-  return String(raw || "").replace(/[\r\n<>"]/g, "").trim().slice(0, 32);
+  const s = String(raw || "").replace(/[\r\n<>"]/g, "").trim().slice(0, 32);
+  if (!s) return "";
+  // Prefer E.164 India when the value normalizes cleanly.
+  try {
+    const digits = s.replace(/\D/g, "");
+    let national = digits;
+    if (national.length === 12 && national.startsWith("91")) national = national.slice(2);
+    else if (national.length === 11 && national.startsWith("0")) national = national.slice(1);
+    if (/^[6-9]\d{9}$/.test(national)) return "+91" + national;
+  } catch { /* keep raw cleaned string */ }
+  return s;
+}
+
+/** Never replace a good phone with a worse incoming value. */
+function preferAuthPhone(existing, incoming) {
+  const a = cleanPhone(existing);
+  const b = cleanPhone(incoming);
+  if (!b) return a;
+  if (!a) return b;
+  const score = (p) => {
+    if (/^\+91[6-9]\d{9}$/.test(p)) return 3;
+    const d = String(p || "").replace(/\D/g, "");
+    if (d.length >= 10) return 2;
+    if (d.length > 0) return 1;
+    return 0;
+  };
+  if (score(b) > score(a)) return b;
+  if (score(b) === score(a) && /^\+91[6-9]\d{9}$/.test(b)) return b;
+  return a;
 }
 
 export async function readAuthUser(env, email) {
@@ -606,7 +634,9 @@ export async function updateAuthUserProfile({ env, email, name, phone, now }) {
   const iso = new Date(ts).toISOString();
   const existing = await readAuthUser(env, cleanEmail);
   const prev = existing.record || {};
-  const nextPhone = phone != null ? cleanPhone(phone) : cleanPhone(prev.phone);
+  const nextPhone = phone != null
+    ? preferAuthPhone(prev.phone, phone)
+    : cleanPhone(prev.phone);
   const record = {
     v: 1,
     email: cleanEmail,

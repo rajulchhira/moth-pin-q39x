@@ -122,13 +122,13 @@ test("learner can save phone to auth_user; staff directory returns it; test emai
   assert.equal(blocked.users.length, 0);
 });
 
-test("Control students assets stay cache-busted (desk289+ keeps desk287 columns)", () => {
+test("Control students assets stay cache-busted (desk291+ keeps Students Mobile columns)", () => {
   const html = read("control.html");
   assert.match(html, /\/css\/admin\.css\?v=desk289/);
   assert.match(html, /\/css\/control-desk\.css\?v=desk289/);
   assert.match(html, /\/js\/admin-app\.js\?v=desk289/);
   assert.match(html, /\/js\/admin-core\.js\?v=desk289/);
-  assert.match(html, /\/js\/app\.js\?v=desk287/);
+  assert.match(html, /\/js\/app\.js\?v=desk291/);
   assert.match(read("css/admin.css"), /desk287: Students list Mobile \+ Progress/);
   assert.match(read("css/control-desk.css"), /desk287: Students Mobile \+ Progress/);
 });
@@ -142,9 +142,17 @@ test("updateAuthUserProfile writes phone without requiring a password change", a
     phone: "9876543210"
   });
   assert.equal(r.ok, true);
-  assert.equal(r.user.phone, "9876543210");
+  assert.equal(r.user.phone, "+919876543210");
   const raw = await env.SALES.get(AUTH_USER_KV_PREFIX + "new@example.com");
   const rec = JSON.parse(raw);
-  assert.equal(rec.phone, "9876543210");
+  assert.equal(rec.phone, "+919876543210");
   assert.equal(rec.passwordHash, "");
+  // Never overwrite a good E.164 phone with a worse stub.
+  const keep = await updateAuthUserProfile({
+    env,
+    email: "new@example.com",
+    name: "New User",
+    phone: "98"
+  });
+  assert.equal(keep.user.phone, "+919876543210");
 });
