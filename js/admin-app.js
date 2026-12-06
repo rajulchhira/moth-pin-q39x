@@ -28,11 +28,11 @@ const NAV = [
   ]},
   { group: "Sub-admins / Creators", items: [
     { id: "staff", label: "Admins", mod: "staff", act: "view", owner: true },
+    { id: "crm", label: "CRM", owner: true },
     { id: "performance", label: "Creator Performance", mod: "creator", act: "view" },
     { id: "referrals", label: "Referrals", mod: "creator", act: "view" },
     { id: "commissions", label: "Commissions", mod: "commission", act: "view" },
-    { id: "payouts", label: "Payouts", mod: "payouts", act: "view" },
-    { id: "crm", label: "CRM", owner: true }
+    { id: "payouts", label: "Payouts", mod: "payouts", act: "view" }
   ]},
   { group: "Courses", items: [
     { id: "courses", label: "Course", mod: "courses", act: "view" },

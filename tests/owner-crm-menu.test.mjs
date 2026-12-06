@@ -1,6 +1,7 @@
 /**
- * Control owner CRM menu (desk289): list under Sub-admins / Creators, open a
- * creator’s CRM with full owner edit power, enforce owner-only access in code.
+ * Control owner CRM menu (desk292): list under Sub-admins / Creators (CRM
+ * directly below Admins), open a creator’s CRM with full owner edit power,
+ * enforce owner-only access in code.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -21,6 +22,19 @@ test("Control NAV adds CRM under Sub-admins / Creators for owner only", () => {
   assert.match(app, /data-open-crm/);
   assert.match(app, /CreatorCrm\.mountOwnerDesk/);
   assert.match(app, /go\("crm",\s*\{\s*crmEmail:/);
+});
+
+test("CRM sits directly below Admins in Sub-admins / Creators NAV", () => {
+  const app = read("js/admin-app.js");
+  const m = app.match(/group:\s*"Sub-admins \/ Creators",\s*items:\s*\[([\s\S]*?)\]\s*\},/);
+  assert.ok(m, "Sub-admins / Creators NAV group present");
+  const ids = [...m[1].matchAll(/id:\s*"([^"]+)"/g)].map((x) => x[1]);
+  const staff = ids.indexOf("staff");
+  const crm = ids.indexOf("crm");
+  assert.ok(staff >= 0, "Admins (staff) present");
+  assert.ok(crm >= 0, "CRM present");
+  assert.equal(crm, staff + 1, "CRM must be immediately after Admins");
+  assert.deepEqual(ids, ["staff", "crm", "performance", "referrals", "commissions", "payouts"]);
 });
 
 test("AdminCore enforces owner CRM access and view-as scoping", () => {
@@ -53,17 +67,17 @@ test("CreatorCrm exports owner mount that reuses the same views", () => {
   assert.match(crm, /Drop any accidental CRM mesh left on Control/);
 });
 
-test("control.html loads creator-crm + desk289 cache-bust for owner CRM", () => {
+test("control.html loads creator-crm + desk292 cache-bust for owner CRM", () => {
   const html = read("control.html");
   assert.match(html, /\/css\/creator-crm\.css\?v=desk289/);
   assert.match(html, /\/css\/control-desk\.css\?v=desk289/);
   assert.match(html, /\/js\/admin-core\.js\?v=desk289/);
   assert.match(html, /\/js\/creator-crm\.js\?v=desk289/);
-  assert.match(html, /\/js\/admin-app\.js\?v=desk289/);
+  assert.match(html, /\/js\/admin-app\.js\?v=desk292/);
   assert.match(html, /\/js\/control-desk\.js\?v=desk289/);
   const coreIdx = html.indexOf('"/js/admin-core.js?v=desk289"');
   const crmIdx = html.indexOf('"/js/creator-crm.js?v=desk289"');
-  const appIdx = html.indexOf('"/js/admin-app.js?v=desk289"');
+  const appIdx = html.indexOf('"/js/admin-app.js?v=desk292"');
   assert.ok(coreIdx > 0 && crmIdx > coreIdx && appIdx > crmIdx);
 });
 
