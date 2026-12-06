@@ -1,4 +1,4 @@
-/* Creator CRM dashboard — desk210 Profile change password + show toggles */
+/* Creator CRM dashboard — desk293 Overview>Students hides email/mobile (Control Users>Students keeps them) */
 (function () {
   const PROD_KEY = "tradeshalaCreatorProduction";
   const SOCIAL_KEY = "tradeshalaCreatorSocialLinks";
@@ -3087,25 +3087,6 @@
     overlay.innerHTML = renderSheetPanel(sheetId, staff, lvl);
   }
 
-  function fmtMobile(raw) {
-    const digits = String(raw || "").replace(/\D/g, "");
-    if (digits.length === 10) return "+91 " + digits.slice(0, 5) + " " + digits.slice(5);
-    if (digits.length === 12 && digits.startsWith("91")) {
-      return "+91 " + digits.slice(2, 7) + " " + digits.slice(7);
-    }
-    return raw ? String(raw) : "—";
-  }
-
-  function demoPhoneFor(email, i) {
-    const base = [
-      "9876543210", "9823012345", "9811122233", "9988776655", "9765432109",
-      "9898989898", "9123456780", "9001122334", "9876500011", "9811100099",
-      "9822011122", "9900112233"
-    ];
-    const hash = String(email || "").split("").reduce((a, c) => a + c.charCodeAt(0), 0);
-    return base[(hash + (i || 0)) % base.length];
-  }
-
   function ensureStudentsDemo() {
     // Intentionally empty — do not invent students / enrollments for the CRM desk.
   }
@@ -3124,19 +3105,6 @@
       .sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0));
   }
 
-  function userPhone(email) {
-    const mail = String(email || "").toLowerCase();
-    if (typeof readList === "function" && typeof USERS_KEY !== "undefined") {
-      const u = readList(USERS_KEY).find((x) => String(x.email || "").toLowerCase() === mail);
-      if (u?.phone) return u.phone;
-    }
-    if (typeof AdminCore !== "undefined" && AdminCore.leads) {
-      const lead = AdminCore.leads().find((l) => String(l.email || "").toLowerCase() === mail);
-      if (lead?.phone) return lead.phone;
-    }
-    return "";
-  }
-
   function buildStudentsBundle(staff) {
     ensureStudentsDemo(staff);
     ensureOutstandingDemo(staff);
@@ -3146,7 +3114,7 @@
 
     const useSeed = false;
 
-    const rows = students.map((s, idx) => {
+    const rows = students.map((s) => {
       const mail = String(s.email || "").toLowerCase();
       const mine = enrolls
         .filter((e) => String(e.email || "").toLowerCase() === mail)
@@ -3214,14 +3182,11 @@
         ? (openSupport ? openSupport + " open · " + support.length + " total" : support.length + " closed")
         : "No tickets";
 
-      const phone = userPhone(mail) || demoPhoneFor(mail, idx);
-
+      // desk293: Overview > Students must not expose email/mobile in UI or DOM.
+      // Keep mail only as an internal lookup key — never put it in markup/data-*.
       return {
         key: mail,
         name: s.name || mine[0]?.name || "—",
-        mobile: fmtMobile(phone),
-        mobileRaw: phone,
-        email: s.email || mail,
         registeredAt: firstAt,
         courseEnrolled,
         courseList: courseTitles.join("; "),
@@ -3240,6 +3205,11 @@
           : "Inactive"
       };
     }).sort((a, b) => new Date(b.registeredAt || 0) - new Date(a.registeredAt || 0));
+
+    // Opaque DOM tokens (not email) so data-crm-student* attributes never leak contacts.
+    rows.forEach((r, i) => {
+      r.token = "st" + String(i + 1);
+    });
 
     return { rows, total: rows.length };
   }
@@ -3301,8 +3271,6 @@
             <h3>Identity</h3>
             <div class="crm-student-id-grid">
               <div><span>Name</span><b>${esc(row.name)}</b></div>
-              <div><span>Mobile</span><b>${esc(row.mobile)}</b></div>
-              <div><span>Email</span><b>${esc(row.email)}</b></div>
               <div><span>Registration</span><b>${esc(fmtDate(row.registeredAt))}</b></div>
               <div><span>Amount paid</span><b>${esc(inrFull(row.amountPaid))}</b></div>
               <div><span>Avg progress</span><b>${esc(String(row.progress))}%</b></div>
@@ -3341,10 +3309,10 @@
       </div>`;
   }
 
-  function openStudentProfile(staff, email, focus) {
+  function openStudentProfile(staff, token, focus) {
     const bundle = buildStudentsBundle(staff);
-    const mail = String(email || "").toLowerCase();
-    const row = bundle.rows.find((r) => r.key === mail);
+    const tok = String(token || "");
+    const row = bundle.rows.find((r) => r.token === tok);
     if (!row) return;
     closeAnalyticsSheet();
     let overlay = $("#crmStudentOverlay");
@@ -3357,7 +3325,7 @@
         if (e.target === overlay) closeStudentProfile();
       });
     }
-    overlay.dataset.studentEmail = mail;
+    overlay.dataset.studentToken = tok;
     overlay.innerHTML = renderStudentProfilePanel(row, focus);
     const target = focus === "support"
       ? $("#crmStudentSupport", overlay)
@@ -3370,8 +3338,6 @@
   function studentsSheetHTML(rows) {
     const head = `
       <th>Name</th>
-      <th>Mobile</th>
-      <th>Email</th>
       <th>Registration date</th>
       <th>Course enrolled</th>
       <th>Amount paid</th>
@@ -3380,10 +3346,8 @@
       <th>Support history</th>`;
     const body = rows.length
       ? rows.map((r) => `
-        <tr class="crm-student-row" data-crm-student="${esc(r.key)}" tabindex="0">
-          <td><button type="button" class="crm-student-name" data-crm-student="${esc(r.key)}">${esc(r.name)}</button></td>
-          <td>${esc(r.mobile)}</td>
-          <td>${esc(r.email)}</td>
+        <tr class="crm-student-row" data-crm-student="${esc(r.token)}" tabindex="0">
+          <td><button type="button" class="crm-student-name" data-crm-student="${esc(r.token)}">${esc(r.name)}</button></td>
           <td>${esc(fmtDate(r.registeredAt))}</td>
           <td title="${esc(r.courseList)}">${esc(r.courseEnrolled)}</td>
           <td>${esc(inrFull(r.amountPaid))}</td>
@@ -3394,13 +3358,13 @@
             </div>
           </td>
           <td>
-            <button type="button" class="crm-link-btn crm-sheet-link" data-crm-student-txn="${esc(r.key)}">${esc(r.txnSummary)}</button>
+            <button type="button" class="crm-link-btn crm-sheet-link" data-crm-student-txn="${esc(r.token)}">${esc(r.txnSummary)}</button>
           </td>
           <td>
-            <button type="button" class="crm-link-btn crm-sheet-link" data-crm-student-support="${esc(r.key)}">${esc(r.supportSummary)}</button>
+            <button type="button" class="crm-link-btn crm-sheet-link" data-crm-student-support="${esc(r.token)}">${esc(r.supportSummary)}</button>
           </td>
         </tr>`).join("")
-      : `<tr><td colspan="9" class="crm-sheet-empty">No students enrolled on your courses yet</td></tr>`;
+      : `<tr><td colspan="7" class="crm-sheet-empty">No students enrolled on your courses yet</td></tr>`;
     return `<div class="crm-sheet-scroll crm-students-scroll"><table class="crm-sheet-table crm-students-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
   }
 
@@ -3409,8 +3373,9 @@
     const bundle = buildStudentsBundle(s);
     let rows = bundle.rows;
     if (q) {
+      // desk293: search by name/course only — never match email or mobile.
       rows = rows.filter((r) =>
-        [r.name, r.email, r.mobile, r.mobileRaw, r.courseEnrolled, r.courseList]
+        [r.name, r.courseEnrolled, r.courseList]
           .join(" ")
           .toLowerCase()
           .includes(q)
@@ -3425,7 +3390,7 @@
             <p>Spreadsheet roster of learners on your courses. Click a name or row for the full profile.</p>
           </div>
           <label class="crm-period crm-students-search">Search
-            <input id="crmStudentsSearch" type="search" placeholder="Name, email, mobile, course" value="${esc(q)}" autocomplete="off">
+            <input id="crmStudentsSearch" type="search" placeholder="Name, course" value="${esc(q)}" autocomplete="off">
           </label>
         </div>
         <section class="crm-section">
