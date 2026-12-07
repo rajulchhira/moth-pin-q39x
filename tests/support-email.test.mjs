@@ -25,6 +25,7 @@ const {
 const {
   buildSupportEmailPayload,
   dispatchSupportEmail,
+  publicSupportDeliveryError,
   shouldInlineSupportAttachments
 } = await import("../functions/_shared/support-mail.js");
 
@@ -307,8 +308,10 @@ test("POST /api/support dispatches email to desk@bizgarh.com with replyTo + atta
   assert.equal(res.status, 201);
   const body = await res.json();
   assert.equal(body.ok, true);
+  assert.equal(body.delivered, true);
   assert.equal(body.emailDelivery.status, "sent");
   assert.equal(body.emailDelivery.to, "desk@bizgarh.com");
+  assert.equal(body.error, undefined);
 
   assert.equal(sentEmails.length, 1);
   assert.equal(sentEmails[0].to, "desk@bizgarh.com");
@@ -384,9 +387,20 @@ test("POST /api/support saves ticket & records emailDelivery failed when mail fa
   assert.equal(postRes.status, 201);
   const postBody = await postRes.json();
   assert.equal(postBody.ok, true);
+  assert.equal(postBody.delivered, false);
   assert.equal(postBody.emailDelivery.status, "failed");
+  assert.equal(postBody.emailDelivery.to, "desk@bizgarh.com");
+  assert.equal(postBody.emailDelivery.code, "email_not_configured");
+  assert.equal(postBody.code, "email_not_configured");
+  assert.match(postBody.error, /desk@bizgarh\.com/);
+  assert.match(postBody.error, /saved/i);
   // Public POST response does not expose internal config details on ticket object.
   assert.equal(postBody.ticket.emailDelivery, undefined);
+  // Query must still be stored in KV as the fallback when mail fails.
+  const failedStored = JSON.parse(await kv.get(SUPPORT_TICKETS_KV_KEY));
+  assert.equal(failedStored.tickets.length, 1);
+  assert.equal(failedStored.tickets[0].emailDelivery.status, "failed");
+  assert.equal(failedStored.tickets[0].emailDelivery.to, "desk@bizgarh.com");
 
   // 2. Staff GET returns full emailDelivery failure + mailConfig warning.
   const staffGetRes = await supportOnRequest({
@@ -451,6 +465,55 @@ test("POST /api/support saves ticket & records emailDelivery failed when mail fa
   assert.equal(retryCalls.length, 1);
   assert.equal(retryCalls[0].attachments.length, 0);
   assert.ok(retryCalls[0].html.includes("/api/support/attachment/"));
+});
+
+test("support-mail.js: publicSupportDeliveryError never exposes secrets and covers auth failure", () => {
+  assert.match(publicSupportDeliveryError("smtp_auth_failed"), /desk@bizgarh\.com/);
+  assert.match(publicSupportDeliveryError("email_not_configured"), /desk@bizgarh\.com/);
+  assert.equal(publicSupportDeliveryError("smtp_auth_failed").includes("SMTP_PASS"), false);
+  assert.equal(publicSupportDeliveryError("smtp_auth_failed").includes("password"), false);
+});
+
+test("POST /api/support surfaces smtp_auth_failed without fake success while keeping KV ticket", async () => {
+  clearMailProcessEnv();
+  const kv = createMockKv();
+  const req = new Request("https://www.bizgarh.com/api/support", {
+    method: "POST",
+    headers: {
+      Origin: "https://www.bizgarh.com",
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      name: "Auth Fail Probe",
+      email: "probe@example.com",
+      whatsapp: "+919876543210",
+      message: "Simulated SMTP auth failure path"
+    })
+  });
+
+  const res = await supportOnRequest({
+    request: req,
+    env: { SALES: kv, SMTP_PASS: "wrong-but-present" },
+    sendEmailImpl: async () => {
+      const err = new Error("SMTP login failed");
+      err.code = "smtp_auth_failed";
+      throw err;
+    }
+  });
+  assert.equal(res.status, 201);
+  const body = await res.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.delivered, false);
+  assert.equal(body.emailDelivery.status, "failed");
+  assert.equal(body.emailDelivery.to, "desk@bizgarh.com");
+  assert.equal(body.emailDelivery.code, "smtp_auth_failed");
+  assert.equal(body.code, "smtp_auth_failed");
+  assert.match(body.error, /could not email the desk/i);
+  assert.match(body.error, /desk@bizgarh\.com/);
+
+  const stored = JSON.parse(await kv.get(SUPPORT_TICKETS_KV_KEY));
+  assert.equal(stored.tickets[0].emailDelivery.status, "failed");
+  assert.equal(stored.tickets[0].emailDelivery.code, "smtp_auth_failed");
 });
 
 test("POST /api/support handles become-a-creator queries with creator subject", async () => {

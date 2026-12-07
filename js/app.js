@@ -13162,6 +13162,19 @@ async function startPublicBoot() {
 
         if (res.ok && data && data.ok && data.ticket) {
           savedTicket = data.ticket;
+          const deliveryFailed = data.delivered === false
+            || data.emailDelivery?.status === "failed";
+          if (deliveryFailed) {
+            mergeSupportTicketsLocal([savedTicket]);
+            form.reset();
+            clearFiles();
+            setFormMessage(
+              data.error
+                || "Your message was saved, but we could not email the desk right now. Please also write to desk@bizgarh.com.",
+              true
+            );
+            return;
+          }
         } else if (res.status >= 400 && res.status < 500 && res.status !== 404 && res.status !== 405) {
           setFormMessage(data?.error || "Please check your details and attachments.", true);
           return;
@@ -13355,6 +13368,39 @@ async function startPublicBoot() {
             const errTxt = data?.error || "Could not submit your application right now. Please try again or email desk@bizgarh.com.";
             if (msg) msg.textContent = errTxt;
             toast(errTxt);
+            return;
+          }
+          const deliveryFailed = data.delivered === false
+            || data.emailDelivery?.status === "failed";
+          if (deliveryFailed) {
+            if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = origLabel; }
+            const errTxt = data.error
+              || "Your application was saved, but we could not email the desk right now. Please also write to desk@bizgarh.com.";
+            if (msg) msg.textContent = errTxt;
+            toast(errTxt);
+            // Keep a local copy so the application is not lost on this device.
+            try {
+              const apps = readList(CREATOR_APPS_KEY);
+              apps.unshift({
+                id: "ca-" + Date.now(),
+                fullName,
+                mobile: digits,
+                email,
+                city,
+                years,
+                expertise,
+                marketOther: hasOther ? marketOther : "",
+                about,
+                status: "NEW",
+                source: "become-a-creator",
+                at: new Date().toISOString(),
+                deskMailFailed: true
+              });
+              writeList(CREATOR_APPS_KEY, apps.slice(0, 500));
+            } catch { /* ignore */ }
+            form.reset();
+            syncExpertiseUI();
+            setMultiOpen(false);
             return;
           }
         } catch {
@@ -13592,3 +13638,5 @@ else setTimeout(startPublicBootThenReveal, 0);
 /* cache-bust desk294: unify Control+CRM student progress via AdminCore.learnerCourseProgress (My Learning courseCompletion) */
 
 /* cache-bust desk295: CDN re-bust after desk294 immutable poison on /js/* ?v=desk294 */
+
+/* cache-bust desk297: Help Center — no fake success when desk email fails; clear error + KV-saved notice */
