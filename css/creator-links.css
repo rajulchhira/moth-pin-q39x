@@ -286,6 +286,27 @@ img { display: block; max-width: 100%; }
 .cl-community-copy small { display: block; margin-top: 2px; font-family: var(--body); font-weight: 600; font-size: 13px; opacity: 0.85; }
 .cl-community-go { position: relative; padding: 8px 14px; border-radius: 999px; background: rgba(255, 255, 255, 0.18); border: 1px solid rgba(255, 255, 255, 0.35); font-weight: 800; font-size: 13.5px; }
 
+/* desk298: "Open for collab" card with the Bizgarh desk email. */
+.cl-collab {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 76px;
+  padding: 14px 16px;
+  border-radius: 22px;
+  background: #fff;
+  border: 1px solid var(--line);
+  box-shadow: 0 10px 26px rgba(79, 70, 229, 0.08);
+  color: var(--ink);
+  transition: transform 0.15s ease;
+}
+.cl-collab:active { transform: scale(0.98); }
+.cl-collab-ico { display: grid; place-items: center; width: 46px; height: 46px; flex: none; border-radius: 50%; background: var(--indigo-soft); }
+.cl-collab-ico svg { width: 24px; height: 24px; fill: var(--indigo); }
+.cl-collab-copy { flex: 1; min-width: 0; font-family: var(--head); font-weight: 800; font-size: 15.5px; line-height: 1.25; }
+.cl-collab-copy small { display: block; margin-top: 3px; font-family: var(--body); font-weight: 700; font-size: 13.5px; color: var(--indigo); overflow-wrap: anywhere; }
+.cl-collab-go { padding: 8px 14px; border-radius: 999px; background: linear-gradient(135deg, var(--indigo), var(--violet)); color: #fff; font-weight: 800; font-size: 13.5px; }
+
 .cl-socials { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 10px; margin-top: 12px; }
 .cl-social {
   display: flex;

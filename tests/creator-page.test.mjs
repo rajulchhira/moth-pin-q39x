@@ -90,6 +90,15 @@ test("creator page course cards show Explore and the learn link, no price or enr
   assert.doesNotMatch(js, /priceBlock|buyLabel|cl-off-tag|Enroll for/);
   assert.doesNotMatch(html, /clStickyPrice/);
   assert.match(html, /tabindex="-1">Explore<\/a>/);
-  assert.match(html, /\/css\/creator-links\.css\?v=desk297/);
+  assert.match(html, /\/css\/creator-links\.css\?v=desk298/);
   assert.match(html, /\/js\/creator-links\.js\?v=desk297/);
+});
+
+test("creator page has an Open for collab card that mails the Bizgarh desk (desk298)", () => {
+  const html = fs.readFileSync(path.join(ROOT, "rehan.html"), "utf8");
+  const css = fs.readFileSync(path.join(ROOT, "css/creator-links.css"), "utf8");
+  assert.match(html, /<h2 class="cl-h2" id="clCollabH">Open for collab<\/h2>/);
+  assert.match(html, /href="mailto:desk@bizgarh\.com\?subject=Collab%20with%20Bizgarh" data-link-id="collab-email"/);
+  assert.match(html, /<small>desk@bizgarh\.com<\/small>/);
+  assert.match(css, /\.cl-collab \{/);
 });
