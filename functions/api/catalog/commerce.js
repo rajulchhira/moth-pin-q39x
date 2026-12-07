@@ -30,8 +30,10 @@ import {
   importDigestsIntoCommerce,
   isTestAccessEmail,
   learnerCountsFromDoc,
+  findEnroll,
   mergeWriteCommerceDoc,
   readCommerceDoc,
+  stripNewGrantEnrolls,
   summarizeSales
 } from "../../_shared/commerce.js";
 import { requireIndiaMobile } from "../../_shared/phone.js";
@@ -294,7 +296,73 @@ async function handler(event) {
       }
 
       assertStaff(actor);
-      const doc = await mergeWriteCommerceDoc(event.env, body, actor.email);
+
+      // Owner/superadmin manual course grant (no order, no payment, source:"grant").
+      if (body && (body.action === "grant_access" || body.grantAccess === true)) {
+        if (!actor.canMutate) {
+          return socialJson(event, {
+            ok: false,
+            error: "Only owner / superadmin can grant course access",
+            code: "forbidden"
+          }, 403);
+        }
+        const enrollIn = body.enroll && typeof body.enroll === "object" ? body.enroll : {};
+        const email = normEmail(body.email || enrollIn.email);
+        const courseId = String(body.courseId || enrollIn.courseId || "").trim().slice(0, 80);
+        const name = String(body.name || enrollIn.name || "").trim().slice(0, 120);
+        const note = String(body.note || enrollIn.note || "").replace(/[\r\n<>]/g, " ").trim().slice(0, 200);
+        if (!email || !email.includes("@")) {
+          return socialJson(event, { ok: false, error: "Enter a valid email", code: "bad_email" }, 400);
+        }
+        if (!courseId) {
+          return socialJson(event, { ok: false, error: "Pick a course", code: "bad_course" }, 400);
+        }
+        if (!name) {
+          return socialJson(event, { ok: false, error: "Enter the student name", code: "bad_name" }, 400);
+        }
+        const { ok, missing, doc: current } = await readCommerceDoc(event.env);
+        if (!ok && missing === "kv") {
+          return socialJson(event, { ok: false, error: "SALES KV binding missing", code: "kv_missing" }, 503);
+        }
+        if (findEnroll(current, email, courseId)) {
+          return socialJson(event, {
+            ok: false,
+            error: "Already enrolled in this course",
+            code: "duplicate",
+            email,
+            courseId
+          }, 409);
+        }
+        const at = String(body.at || enrollIn.at || new Date().toISOString());
+        const enroll = { name, email, courseId, at, source: "grant" };
+        if (note) enroll.note = note;
+        const phone = String(body.phone || enrollIn.phone || "").trim().slice(0, 32);
+        if (phone) enroll.phone = phone;
+        const userRow = { name, email, created: at };
+        if (phone) userRow.phone = phone;
+        const doc = await mergeWriteCommerceDoc(event.env, { enrolls: [enroll], users: [userRow] }, actor.email);
+        return socialJson(event, {
+          ok: true,
+          granted: true,
+          enroll,
+          version: doc.version,
+          updatedAt: doc.updatedAt,
+          updatedBy: doc.updatedBy,
+          orders: doc.orders,
+          payments: doc.payments,
+          enrolls: doc.enrolls,
+          refunds: doc.refunds,
+          commissions: doc.commissions,
+          payouts: doc.payouts || [],
+          users: doc.users,
+          digestSummary: doc.digestSummary
+        });
+      }
+
+      // Staff merge push: keep creator sync, but only owners may add new grant enrolls.
+      const { doc: currentForGrants } = await readCommerceDoc(event.env);
+      const safeBody = actor.canMutate ? body : stripNewGrantEnrolls(currentForGrants, body);
+      const doc = await mergeWriteCommerceDoc(event.env, safeBody, actor.email);
       return socialJson(event, {
         ok: true,
         version: doc.version,

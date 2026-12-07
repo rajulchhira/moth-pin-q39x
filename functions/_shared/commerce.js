@@ -245,7 +245,49 @@ function sanitizeEnroll(row) {
   if (src) out.source = src;
   const phone = String(row.phone || "").replace(/[\r\n<>"]/g, "").trim().slice(0, 32);
   if (phone) out.phone = phone;
+  const note = String(row.note || "").replace(/[\r\n<>]/g, " ").trim().slice(0, 200);
+  if (note) out.note = note;
   return out;
+}
+
+function enrollKeyOf(row) {
+  return normEmail(row?.email) + "|" + String(row?.courseId || "");
+}
+
+function isGrantEnroll(row) {
+  return String(row?.source || "").toLowerCase() === "grant";
+}
+
+/**
+ * Sub-admins may merge commerce, but only owner/superadmin may introduce
+ * source:"grant" enrolls. Strip unauthorized new grants so creator sync pushes
+ * keep working when their local ledger already mirrors existing KV grants.
+ */
+export function stripNewGrantEnrolls(currentDoc, incomingBody) {
+  if (!incomingBody || typeof incomingBody !== "object" || Array.isArray(incomingBody)) {
+    return incomingBody;
+  }
+  const enrolls = asArray(incomingBody.enrolls);
+  if (!enrolls.length) return incomingBody;
+  const existing = new Map();
+  asArray(currentDoc?.enrolls).forEach((row) => {
+    if (!row) return;
+    existing.set(enrollKeyOf(row), row);
+  });
+  const filtered = enrolls.filter((row) => {
+    if (!row || !isGrantEnroll(row)) return true;
+    const prev = existing.get(enrollKeyOf(row));
+    return !!(prev && isGrantEnroll(prev));
+  });
+  if (filtered.length === enrolls.length) return incomingBody;
+  return { ...incomingBody, enrolls: filtered };
+}
+
+export function findEnroll(doc, email, courseId) {
+  const mail = normEmail(email);
+  const cid = String(courseId || "").trim();
+  if (!mail || !cid) return null;
+  return asArray(doc?.enrolls).find((e) => e && normEmail(e.email) === mail && String(e.courseId || "") === cid) || null;
 }
 
 function sanitizeRefund(row) {
