@@ -1,4 +1,4 @@
-/* Creator CRM dashboard — desk294 shared AdminCore progress; desk293 hides Overview>Students email/mobile */
+/* Creator CRM dashboard — desk295 shared (CDN re-bust); desk294 shared AdminCore progress; desk293 hides Overview>Students email/mobile */
 (function () {
   const PROD_KEY = "tradeshalaCreatorProduction";
   const SOCIAL_KEY = "tradeshalaCreatorSocialLinks";

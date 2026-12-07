@@ -13590,3 +13590,5 @@ else setTimeout(startPublicBootThenReveal, 0);
 /* cache-bust desk293: CRM Overview>Students hides student email/mobile; Control Users>Students keeps them */
 
 /* cache-bust desk294: unify Control+CRM student progress via AdminCore.learnerCourseProgress (My Learning courseCompletion) */
+
+/* cache-bust desk295: CDN re-bust after desk294 immutable poison on /js/* ?v=desk294 */
