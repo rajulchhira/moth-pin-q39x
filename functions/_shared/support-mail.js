@@ -371,6 +371,21 @@ function isTransientMailError(err) {
     || /timeout|closed|ECONN|network|temporar|try again|421|451|452/i.test(msg);
 }
 
+/** Safe, public-facing copy when desk email fails (never includes secrets or SMTP transcripts). */
+export function publicSupportDeliveryError(code) {
+  const c = String(code || "").trim();
+  if (c === "email_not_configured" || c === "smtp_not_configured" || c === "resend_not_configured") {
+    return "Your message was saved, but desk email is not configured right now. Please also write to desk@bizgarh.com.";
+  }
+  if (c === "smtp_auth_failed" || c === "email_auth_failed") {
+    return "Your message was saved, but we could not email the desk right now. Please also write to desk@bizgarh.com.";
+  }
+  if (c === "bad_recipient") {
+    return "Your message was saved, but the desk email address looks invalid. Please write to desk@bizgarh.com.";
+  }
+  return "Your message was saved, but we could not email the desk right now. Please also write to desk@bizgarh.com.";
+}
+
 export async function dispatchSupportEmail({
   ticket,
   env,

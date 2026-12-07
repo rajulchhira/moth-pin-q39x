@@ -13,7 +13,8 @@ import { readLearnerSession } from "../_shared/session.js";
 import { mailConfigStatus, resolveSupportToEmail } from "../_shared/mail.js";
 import {
   dispatchSupportEmail,
-  loadSmallAttachmentsFromStorage
+  loadSmallAttachmentsFromStorage,
+  publicSupportDeliveryError
 } from "../_shared/support-mail.js";
 import {
   MAX_ATTACHMENTS,
@@ -330,7 +331,7 @@ async function handlePost(context) {
   const publicDelivery = finalTicket.emailDelivery
     ? {
         status: finalTicket.emailDelivery.status,
-        to: finalTicket.emailDelivery.to,
+        to: finalTicket.emailDelivery.to || deskTo,
         at: finalTicket.emailDelivery.at,
         sentAt: finalTicket.emailDelivery.sentAt,
         // Safe machine code only (no secrets / raw SMTP transcripts).
@@ -338,10 +339,20 @@ async function handlePost(context) {
       }
     : null;
 
+  const delivered = Boolean(mailResult.ok);
+  // Ticket is always persisted in KV first. When SMTP/Resend fails, still return 201 so
+  // the query is not lost — but never claim delivery succeeded (no fake success).
   return supportJson(request, {
     ok: true,
+    delivered,
     ticket: stripInternalTicketFields(finalTicket),
-    emailDelivery: publicDelivery
+    emailDelivery: publicDelivery,
+    ...(delivered
+      ? {}
+      : {
+          error: publicSupportDeliveryError(publicDelivery?.code),
+          code: publicDelivery?.code || "email_delivery_failed"
+        })
   }, 201);
 }
 

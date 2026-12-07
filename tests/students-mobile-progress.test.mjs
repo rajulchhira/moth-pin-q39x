@@ -128,7 +128,7 @@ test("Control students assets stay cache-busted (desk295+ keeps Students Mobile 
   assert.match(html, /\/css\/control-desk\.css\?v=desk289/);
   assert.match(html, /\/js\/admin-app\.js\?v=desk296/);
   assert.match(html, /\/js\/admin-core\.js\?v=desk295/);
-  assert.match(html, /\/js\/app\.js\?v=desk291/);
+  assert.match(html, /\/js\/app\.js\?v=desk297/);
   assert.match(read("css/admin.css"), /desk287: Students list Mobile \+ Progress/);
   assert.match(read("css/control-desk.css"), /desk287: Students Mobile \+ Progress/);
 });
