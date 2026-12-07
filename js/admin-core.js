@@ -2173,6 +2173,115 @@ AdminCore.exportCsv = (rows, fields, name) => {
   a.click();
 };
 
+/**
+ * Owner/superadmin manual course unlock — writes enroll source:"grant" via staff
+ * commerce API (no order, no payment, not counted as revenue). desk301.
+ */
+AdminCore.grantCourseAccess = async ({ name, email, courseId, note } = {}) => {
+  if (!AdminCore.isOwner()) {
+    const err = new Error("Only owner / superadmin can grant course access");
+    err.code = "forbidden";
+    throw err;
+  }
+  const mail = String(email || "").trim().toLowerCase();
+  const cid = String(courseId || "").trim();
+  const studentName = String(name || "").trim().slice(0, 120);
+  const noteText = String(note || "").replace(/[\r\n<>]/g, " ").trim().slice(0, 200);
+  if (!mail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) {
+    const err = new Error("Enter a valid email");
+    err.code = "bad_email";
+    throw err;
+  }
+  if (!cid) {
+    const err = new Error("Pick a course");
+    err.code = "bad_course";
+    throw err;
+  }
+  if (!studentName) {
+    const err = new Error("Enter the student name");
+    err.code = "bad_name";
+    throw err;
+  }
+  const courses = typeof allCourses === "function" ? allCourses() : [];
+  if (!courses.some((c) => c && String(c.id) === cid)) {
+    const err = new Error("Course not found in catalog");
+    err.code = "unknown_course";
+    throw err;
+  }
+  const enrollKey = typeof ALL_ENROLL_KEY !== "undefined" ? ALL_ENROLL_KEY : "tradeshalaAllEnrolls";
+  const usersKey = typeof USERS_KEY !== "undefined" ? USERS_KEY : "tradeshalaUsers";
+  const enrolls = typeof readList === "function" ? readList(enrollKey) : [];
+  const already = enrolls.some((e) => String(e?.email || "").trim().toLowerCase() === mail && String(e?.courseId || "") === cid);
+  if (already) {
+    const err = new Error("Already enrolled in this course");
+    err.code = "duplicate";
+    throw err;
+  }
+
+  const users = typeof readList === "function" ? readList(usersKey) : [];
+  const existingUser = users.find((u) => String(u?.email || "").trim().toLowerCase() === mail);
+  const phone = String(existingUser?.profile?.phone || existingUser?.phone || "").trim().slice(0, 32);
+  const at = AdminCore.now();
+  const row = { name: studentName, email: mail, courseId: cid, at, source: "grant" };
+  if (noteText) row.note = noteText;
+  if (phone) row.phone = phone;
+
+  enrolls.push(row);
+  if (typeof writeList === "function") writeList(enrollKey, enrolls);
+
+  if (!existingUser && typeof writeList === "function") {
+    users.push({ name: studentName, email: mail, created: at, status: "active", ...(phone ? { phone, profile: { phone } } : {}) });
+    writeList(usersKey, users);
+  }
+
+  const headers = typeof catalogStaffHeaders === "function"
+    ? catalogStaffHeaders()
+    : { "Content-Type": "application/json" };
+  const payload = {
+    action: "grant_access",
+    name: studentName,
+    email: mail,
+    courseId: cid,
+    at,
+    ...(noteText ? { note: noteText } : {}),
+    ...(phone ? { phone } : {})
+  };
+
+  let data = {};
+  let resOk = false;
+  try {
+    const res = await fetch("/api/catalog/commerce", {
+      method: "PUT",
+      credentials: "same-origin",
+      headers,
+      body: JSON.stringify(payload)
+    });
+    data = await res.json().catch(() => ({}));
+    resOk = !!(res.ok && data.ok);
+    if (!resOk) {
+      const err = new Error(data.error || ("Grant failed (" + res.status + ")"));
+      err.code = data.code || "grant_failed";
+      err.status = res.status;
+      throw err;
+    }
+  } catch (err) {
+    // Roll back optimistic local enroll on network / API failure (keep prior duplicate errors).
+    if (err?.code !== "duplicate" && typeof writeList === "function") {
+      writeList(enrollKey, enrolls.filter((e) => !(String(e?.email || "").trim().toLowerCase() === mail && String(e?.courseId || "") === cid && String(e?.source || "") === "grant" && e.at === at)));
+    }
+    throw err;
+  }
+
+  if (typeof setRemoteCommerce === "function") {
+    try { setRemoteCommerce(data); } catch { /* ignore */ }
+  }
+  AdminCore.audit("course_access_grant", mail, noteText || "", cid);
+  try {
+    window.dispatchEvent(new CustomEvent("bizgarh:commerce", { detail: { courseId: cid, email: mail, grant: true } }));
+  } catch { /* ignore */ }
+  return { ok: true, enroll: data.enroll || row, data };
+};
+
 AdminCore.trackRefClick = (code) => {
   const list = storeList(CLICK_KEY);
   list.push({ code, at: AdminCore.now() });

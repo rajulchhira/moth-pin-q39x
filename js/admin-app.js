@@ -1239,10 +1239,20 @@ const VIEWS = {
   },
   enrolls() {
     AdminCore.assert("enrollments","view");
-    const rows = searchRows(AdminCore.scope.enrolls(readList(ALL_ENROLL_KEY)).toReversed(), ["name","email","courseId"]);
-    return `${toolbar("Search enrollments", "enrollments")}${table(["Student","Course","When"], slice(rows).map((e)=>`<tr>
+    const rows = searchRows(AdminCore.scope.enrolls(readList(ALL_ENROLL_KEY)).toReversed(), ["name","email","courseId","source"]);
+    const grantBtn = AdminCore.isOwner()
+      ? `<button type="button" class="btn btn-primary" data-grant-access>Grant access</button>`
+      : "";
+    const bar = `<div class="ad-toolbar">${grantBtn}<input id="adSearch" placeholder="Search enrollments" value="${adEsc(Ad.q)}">${AdminCore.can("enrollments","export")?`<button class="btn btn-ghost" data-export="enrollments">Export</button>`:""}${rangeBar()}</div>`;
+    return `${bar}${table(["Student","Course","Source","When"], slice(rows).map((e)=>{
+      const src = String(e.source || "").toLowerCase();
+      const srcLabel = src === "grant" ? badge("GRANT") : (src ? adEsc(src) : '<span class="muted">—</span>');
+      return `<tr>
       <td>${adEsc(e.name)}<div class="muted">${adEsc(e.email)}</div></td>
-      <td>${adEsc(adTitle(e.courseId))}</td><td>${new Date(e.at).toLocaleString("en-IN")}</td></tr>`))}${pager(rows.length)}`;
+      <td>${adEsc(adTitle(e.courseId))}</td>
+      <td>${srcLabel}</td>
+      <td>${new Date(e.at).toLocaleString("en-IN")}</td></tr>`;
+    }))}${pager(rows.length)}`;
   },
   orders() {
     AdminCore.assert("orders","view");
@@ -2076,6 +2086,32 @@ function bindApp() {
         </form></div></div>`);
       return;
     }
+    if (e.target.closest("[data-grant-access]")) {
+      if (!AdminCore.isOwner()) {
+        toast("Only owner / superadmin can grant course access");
+        return;
+      }
+      document.getElementById("adDrawer")?.remove();
+      const courseOpts = allCourses()
+        .slice()
+        .sort((a, b) => String(a.title || a.id).localeCompare(String(b.title || b.id)))
+        .map((c) => `<option value="${adEsc(c.id)}">${adEsc(c.title || c.id)}</option>`)
+        .join("");
+      document.getElementById("adminView").insertAdjacentHTML("beforeend", `<div class="ad-drawer" id="adDrawer"><div class="ad-drawer-card">
+        <button class="btn btn-ghost" data-close-drawer>Close</button>
+        <h3>Grant course access</h3>
+        <p class="muted">Unlocks the course for the learner with no payment. Recorded as an admin grant (not revenue).</p>
+        <form class="ad-form" id="grantCourseAccessForm" style="display:grid;gap:10px;margin-top:12px">
+          <label>Student name<input name="name" required placeholder="Full name" autocomplete="name"></label>
+          <label>Email<input name="email" type="email" required placeholder="learner@email.com" autocomplete="email"></label>
+          <label>Course<select name="courseId" required><option value="">Select course…</option>${courseOpts}</select></label>
+          <label>Note <span class="muted">(optional)</span><input name="note" maxlength="200" placeholder="Why this grant"></label>
+          <p class="muted" id="grantCourseAccessMsg" role="status" aria-live="polite"></p>
+          <button class="btn btn-primary" type="submit">Grant access</button>
+        </form>
+      </div></div>`);
+      return;
+    }
     const cm = e.target.closest("[data-cm]");
     if (cm) {
       AdminCore.assert("commission","approve");
@@ -2224,6 +2260,40 @@ function bindApp() {
       e.preventDefault();
       AdminCore.grantGoogleAdmin(f.email.value, f.name.value);
       paint();
+      return;
+    }
+    if (f.id === "grantCourseAccessForm") {
+      e.preventDefault();
+      if (!AdminCore.isOwner()) {
+        toast("Only owner / superadmin can grant course access");
+        return;
+      }
+      const msg = document.getElementById("grantCourseAccessMsg");
+      const btn = f.querySelector('button[type="submit"]');
+      const setMsg = (text, isErr) => {
+        if (!msg) return;
+        msg.textContent = text || "";
+        msg.style.color = isErr ? "#b42318" : "";
+      };
+      setMsg("");
+      if (btn) { btn.disabled = true; btn.textContent = "Granting…"; }
+      AdminCore.grantCourseAccess({
+        name: f.name.value,
+        email: f.email.value,
+        courseId: f.courseId.value,
+        note: f.note?.value || ""
+      }).then((res) => {
+        const title = typeof adTitle === "function" ? adTitle(res.enroll?.courseId || f.courseId.value) : f.courseId.value;
+        toast("Granted · " + title);
+        setMsg("Access granted for " + (res.enroll?.email || f.email.value.trim().toLowerCase()) + " · " + title, false);
+        document.getElementById("adDrawer")?.remove();
+        paint();
+      }).catch((err) => {
+        const text = err?.message || "Could not grant access";
+        setMsg(text, true);
+        toast(text);
+        if (btn) { btn.disabled = false; btn.textContent = "Grant access"; }
+      });
       return;
     }
     if (f.id === "addStaffForm") {
