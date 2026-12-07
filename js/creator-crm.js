@@ -1,4 +1,4 @@
-/* Creator CRM dashboard — desk293 Overview>Students hides email/mobile (Control Users>Students keeps them) */
+/* Creator CRM dashboard — desk294 shared AdminCore progress; desk293 hides Overview>Students email/mobile */
 (function () {
   const PROD_KEY = "tradeshalaCreatorProduction";
   const SOCIAL_KEY = "tradeshalaCreatorSocialLinks";
@@ -2294,7 +2294,33 @@
     return Number(c?.price || 0);
   }
 
+  /** desk294: same My Learning formula as Control (AdminCore.learnerCourseProgress). */
+  function courseProgressStats(email, courseId) {
+    if (typeof AdminCore !== "undefined" && typeof AdminCore.learnerCourseProgress === "function") {
+      return AdminCore.learnerCourseProgress(email, courseId);
+    }
+    if (typeof courseCompletion === "function") {
+      const s = courseCompletion(String(email || "").trim().toLowerCase(), courseId) || {};
+      return {
+        done: Number(s.done) || 0,
+        total: Number(s.total) || 0,
+        pct: Math.max(0, Math.min(100, Math.round(Number(s.pct) || 0))),
+        cert: !!s.cert
+      };
+    }
+    return { done: 0, total: 0, pct: 0, cert: false };
+  }
+
+  function progressPct(email, courseId) {
+    return courseProgressStats(email, courseId).pct;
+  }
+
   function lessonCount(courseId) {
+    // Prefer real published watchable lesson total from the shared helper's courseCompletion path.
+    if (typeof courseCompletion === "function") {
+      const total = Number(courseCompletion("", courseId)?.total || 0);
+      if (total > 0) return total;
+    }
     if (typeof courseById === "function") {
       const c = courseById(courseId);
       if (c && Array.isArray(c.lessons)) return c.lessons.length;
@@ -2304,18 +2330,7 @@
     }
     const c = typeof allCourses === "function" ? allCourses().find((x) => x.id === courseId) : null;
     if (c && Number(c.lessons)) return Number(c.lessons);
-    return 8;
-  }
-
-  function progressPct(email, courseId) {
-    if (typeof progressStore !== "function") return 0;
-    const all = progressStore();
-    const byUser = all[email] || all[String(email).toLowerCase()] || null;
-    if (!byUser || !byUser[courseId] || !byUser[courseId].lessons) return 0;
-    const done = Object.keys(byUser[courseId].lessons).filter((k) => byUser[courseId].lessons[k]).length;
-    const total = lessonCount(courseId);
-    if (!total) return 0;
-    return Math.min(100, Math.round((done / total) * 1000) / 10);
+    return 0;
   }
 
   function fmtDate(iso) {
@@ -2487,9 +2502,11 @@
         const t = new Date(e.at || 0).getTime();
         return t > a ? t : a;
       }, 0);
-      const avgPct = courses.length
-        ? Math.round(courses.reduce((a, e) => a + progressPct(s.email, e.courseId), 0) / courses.length)
-        : 0;
+      const avgPct = (typeof AdminCore !== "undefined" && typeof AdminCore.learnerOverallProgress === "function")
+        ? AdminCore.learnerOverallProgress(mail, courses).pct
+        : (courses.length
+          ? Math.round(courses.reduce((a, e) => a + progressPct(s.email, e.courseId), 0) / courses.length)
+          : 0);
       const active = hasLearningActivity(mail, courseIds) || hasLearningActivity(s.email, courseIds)
         || courses.some((e) => inLastDays(e.at, ACTIVE_DAYS));
       const first = firstEnrollAt.get(mail);
@@ -2645,9 +2662,8 @@
         return;
       }
       mine.forEach((e) => {
-        const pct = Number(progressPct(e.email, e.courseId) || s.progress || 0);
-        const total = lessonCount(e.courseId);
-        const done = Math.round((pct / 100) * total);
+        const stats = courseProgressStats(e.email, e.courseId);
+        const pct = Number(stats.pct || s.progress || 0);
         deepStudentRows.push({
           name: s.name || e.name || "—",
           email: s.email || e.email || "—",
@@ -2658,8 +2674,8 @@
           firstAt: s.firstAt || "",
           lastAt: s.lastAt || e.at || "",
           progress: pct,
-          lessonsDone: done,
-          lessonsTotal: total,
+          lessonsDone: stats.done,
+          lessonsTotal: stats.total,
           status: pct >= 100 ? "Completed" : (s.active ? "Active" : "Inactive"),
           isNew: s.isNew ? "Yes" : "No",
           active: s.active ? "Yes" : "No",
@@ -2671,8 +2687,8 @@
     result.deepNewRows = deepStudentRows.filter((r) => r.isNew === "Yes");
     result.deepActiveRows = deepStudentRows.filter((r) => r.active === "Yes");
     result.deepCompletionRows = completionRows.map((r) => {
-      const total = lessonCount(r.courseId);
-      const pct = Number(r.progress || 0);
+      const stats = courseProgressStats(r.email, r.courseId);
+      const pct = Number(stats.pct || r.progress || 0);
       return {
         name: r.name,
         email: r.email,
@@ -2680,8 +2696,8 @@
         courseId: r.courseId || "—",
         enrolled: r.enrolled,
         progress: pct,
-        lessonsDone: Math.round((pct / 100) * total),
-        lessonsTotal: total,
+        lessonsDone: stats.done,
+        lessonsTotal: stats.total,
         remaining: Math.max(0, 100 - pct),
         status: r.status,
         risk: pct < 25 ? "At risk" : pct < 70 ? "On track" : "Strong"
@@ -3138,22 +3154,24 @@
       );
       const amountPaid = paidOrders.reduce((a, o) => a + Number(o.net || o.amount || 0), 0);
 
-      const progressRows = mine.map((e, i) => {
-        let pct = progressPct(e.email, e.courseId);
-        const total = lessonCount(e.courseId);
+      const progressRows = mine.map((e) => {
+        const stats = courseProgressStats(e.email, e.courseId);
+        const pct = stats.pct;
         return {
           courseId: e.courseId,
           course: courseTitle(e.courseId),
           enrolled: e.at || "",
           progress: pct,
-          lessonsDone: Math.round((pct / 100) * total),
-          lessonsTotal: total,
+          lessonsDone: stats.done,
+          lessonsTotal: stats.total,
           status: pct >= 100 ? "Completed" : pct >= 40 ? "In progress" : "Started"
         };
       });
-      const avgProgress = progressRows.length
-        ? Math.round(progressRows.reduce((a, r) => a + Number(r.progress || 0), 0) / progressRows.length)
-        : 0;
+      const avgProgress = (typeof AdminCore !== "undefined" && typeof AdminCore.learnerOverallProgress === "function")
+        ? AdminCore.learnerOverallProgress(mail, mine).pct
+        : (progressRows.length
+          ? Math.round(progressRows.reduce((a, r) => a + Number(r.progress || 0), 0) / progressRows.length)
+          : 0);
 
       const transactions = mineOrders.map((o) => ({
         id: o.id || "—",

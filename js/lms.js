@@ -73,13 +73,15 @@ function quizAttempts() { return readList(QUIZ_ATTEMPT_KEY); }
 function progressStore() { return lmsMap(PROGRESS_KEY); }
 function learnerProgress(email, courseId) {
   const all = progressStore();
-  const byUser = all[email] || {};
+  const mail = String(email || "").trim();
+  const byUser = all[mail] || all[mail.toLowerCase()] || {};
   return byUser[courseId] || { lessons: {}, quizzes: {}, cert: false };
 }
 function patchProgress(email, courseId, patch) {
   const all = progressStore();
-  all[email] = all[email] || {};
-  all[email][courseId] = { ...learnerProgress(email, courseId), ...patch };
+  const mail = String(email || "").trim().toLowerCase();
+  all[mail] = all[mail] || {};
+  all[mail][courseId] = { ...learnerProgress(mail, courseId), ...patch };
   setLmsMap(PROGRESS_KEY, all);
 }
 function markLessonDone(email, courseId, idx) {
@@ -99,13 +101,19 @@ function lessonNeedsWatch(l) {
   if (kind === "live") return false;
   return kind === "video" || Boolean(l && (l.src || l.vdoId || l.fileKey));
 }
+/**
+ * Canonical lesson progress (My Learning source of truth).
+ * pct = completed watchable published lessons / total watchable published lessons.
+ * Do not use marketing `course.lessons` counts — Control + CRM must call this (via AdminCore).
+ */
 function courseCompletion(email, courseId) {
+  const mail = String(email || "").trim().toLowerCase();
   const published = typeof lessonsFor === "function" ? lessonsFor(courseId) : [];
   const watch = published.map((l, i) => ({ l, i })).filter((x) => lessonNeedsWatch(x.l));
   const tracked = watch.length ? watch : published.map((l, i) => ({ l, i }));
   const total = Math.max(tracked.length, 1);
-  const p = learnerProgress(email, courseId);
-  const done = tracked.filter((x) => p.lessons[x.i]).length;
+  const p = learnerProgress(mail, courseId);
+  const done = tracked.filter((x) => p.lessons[x.i] || p.lessons[String(x.i)]).length;
   const pct = Math.round((done / total) * 100);
   return { done, total, passed: 0, quizCount: 0, pct: Math.min(100, pct), cert: !!p.cert };
 }

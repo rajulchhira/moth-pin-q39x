@@ -13588,3 +13588,5 @@ else setTimeout(startPublicBootThenReveal, 0);
 
 /* cache-bust desk291: required Name + India mobile at course checkout/enroll + soft phone prompt */
 /* cache-bust desk293: CRM Overview>Students hides student email/mobile; Control Users>Students keeps them */
+
+/* cache-bust desk294: unify Control+CRM student progress via AdminCore.learnerCourseProgress (My Learning courseCompletion) */

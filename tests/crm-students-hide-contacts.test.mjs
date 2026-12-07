@@ -91,10 +91,10 @@ test("Control Users > Students still shows Email + Mobile (unchanged)", () => {
   assert.match(app, /label:\s*"Mobile"/);
 });
 
-test("desk293 cache-bust loads creator-crm on Control and Creator pages", () => {
+test("desk294 cache-bust loads creator-crm on Control and Creator pages", () => {
   const control = read("control.html");
   const creator = read("creator.html");
-  assert.match(control, /\/js\/creator-crm\.js\?v=desk293/);
-  assert.match(creator, /\/js\/creator-crm\.js\?v=desk293/);
-  assert.match(read("js/creator-crm.js"), /desk293 Overview>Students hides email\/mobile/);
+  assert.match(control, /\/js\/creator-crm\.js\?v=desk294/);
+  assert.match(creator, /\/js\/creator-crm\.js\?v=desk294/);
+  assert.match(read("js/creator-crm.js"), /desk293 hides Overview>Students email\/mobile/);
 });
