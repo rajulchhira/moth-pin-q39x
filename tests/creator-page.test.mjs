@@ -97,8 +97,9 @@ test("creator page course cards show Explore and the learn link, no price or enr
 test("creator page has an Open for collab card that mails the Bizgarh desk (desk298)", () => {
   const html = fs.readFileSync(path.join(ROOT, "rehan.html"), "utf8");
   const css = fs.readFileSync(path.join(ROOT, "css/creator-links.css"), "utf8");
-  assert.match(html, /<h2 class="cl-h2" id="clCollabH">Open for collab<\/h2>/);
+  assert.match(html, /<span class="cl-collab-dot"><\/span>Open for collab<\/span>/);
+  assert.match(html, /<h2 class="cl-collab-title" id="clCollabH">/);
   assert.match(html, /href="mailto:desk@bizgarh\.com\?subject=Collab%20with%20Bizgarh" data-link-id="collab-email"/);
-  assert.match(html, /<small>desk@bizgarh\.com<\/small>/);
+  assert.match(html, /<\/svg>desk@bizgarh\.com<\/span>/);
   assert.match(css, /\.cl-collab \{/);
 });
