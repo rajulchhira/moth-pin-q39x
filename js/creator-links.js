@@ -111,6 +111,7 @@
           '<div class="cl-course-body"><h3 class="cl-course-title">' + esc(c.title) + "</h3>" +
           (meta ? '<p class="cl-course-meta">' + esc(meta) + "</p>" : "") +
           '<a class="cl-buy" href="' + esc(c.url) + '" data-link-id="explore-' + esc(c.id) + '">Explore</a>' +
+          '<a class="cl-details" href="' + esc(c.url) + '" data-link-id="details-' + esc(c.id) + '">See what you will learn</a>' +
           "</div></article>";
       }
       return '<a class="cl-course is-compact" href="' + esc(c.url) + '" data-link-id="course-' + esc(c.id) + '">' + media +
