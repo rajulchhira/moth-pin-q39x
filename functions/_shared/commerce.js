@@ -31,7 +31,18 @@ const DEMO_LEARNER_EMAILS = new Set([
   "rahulm@gmail.com", "tanvi@gmail.com"
 ]);
 
-/** Internal QA / test-access accounts: all courses unlocked, strictly excluded from all counts & KV ledgers. */
+/**
+ * Shared case-insensitive exclusion list for Control/CRM counts & lists.
+ * Add emails here only — one-line change. Data stays in KV; login unchanged.
+ * Keep in sync with ADMIN_HIDDEN_COUNT_EMAILS / HIDDEN_COUNT_EMAILS in js/admin-core.js, js/app.js, js/creator-crm.js.
+ */
+export const HIDDEN_COUNT_EMAILS = new Set([
+  "saurabh.rajak.9@gmail.com",
+  "rajulchhira1@gmail.com",
+  "bizgarh@gmail.com"
+]);
+
+/** Internal QA unlock-all accounts: every course unlocked; never persisted via commerce sanitize/KV sale writes. Subset of HIDDEN_COUNT_EMAILS. */
 export const TEST_ACCESS_EMAILS = new Set([
   "saurabh.rajak.9@gmail.com"
 ]);
@@ -50,13 +61,17 @@ function normEmail(email) {
   return String(email || "").trim().toLowerCase();
 }
 
+export function isHiddenCountEmail(email) {
+  return HIDDEN_COUNT_EMAILS.has(normEmail(email));
+}
+
 export function isTestAccessEmail(email) {
   return TEST_ACCESS_EMAILS.has(normEmail(email));
 }
 
 export function isExcludedLearnerEmail(email) {
   const m = normEmail(email);
-  return DEMO_LEARNER_EMAILS.has(m) || TEST_ACCESS_EMAILS.has(m);
+  return DEMO_LEARNER_EMAILS.has(m) || HIDDEN_COUNT_EMAILS.has(m);
 }
 
 /** Collect all live catalog course IDs (seed keep-courses + KV edits/extras, excluding deleted/retired). */

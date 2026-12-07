@@ -190,6 +190,10 @@ test("control.html script bundle parses cleanly in shared global scope with zero
   assert.ok(ctx.AdminCore, "AdminCore must be defined after loading js/admin-core.js");
   assert.equal(ctx.AdminCore.isTestAccessEmail("saurabh.rajak.9@gmail.com"), true);
   assert.equal(ctx.AdminCore.isDemoLearnerEmail("saurabh.rajak.9@gmail.com"), true);
+  assert.equal(ctx.AdminCore.isHiddenCountEmail("rajulchhira1@gmail.com"), true);
+  assert.equal(ctx.AdminCore.isHiddenCountEmail("bizgarh@gmail.com"), true);
+  assert.equal(ctx.AdminCore.isDemoLearnerEmail("bizgarh@gmail.com"), true);
+  assert.equal(ctx.AdminCore.isTestAccessEmail("bizgarh@gmail.com"), false);
   assert.equal(ctx.AdminCore.isTestAccessEmail("regular@example.com"), false);
   assert.equal(typeof ctx.bootAdminUi, "function", "bootAdminUi must be defined");
   assert.equal(typeof ctx.showAdmin, "function", "showAdmin must be defined");
@@ -248,11 +252,11 @@ test("js/admin-core.js does not redeclare js/app.js top-level TEST_ACCESS_EMAILS
   assert.match(adminCoreSrc, /\bconst\s+ADMIN_TEST_ACCESS_EMAILS\s*=\s*new\s+Set\(/);
 
   const controlHtml = fs.readFileSync(path.join(ROOT, "control.html"), "utf8");
-  assert.match(controlHtml, /\/js\/admin-core\.js\?v=desk295/);
-  assert.match(controlHtml, /\/js\/app\.js\?v=desk297/);
+  assert.match(controlHtml, /\/js\/admin-core\.js\?v=desk300/);
+  assert.match(controlHtml, /\/js\/app\.js\?v=desk300/);
   assert.match(controlHtml, /\/js\/admin-course\.js\?v=desk282/);
-  assert.match(controlHtml, /\/js\/admin-app\.js\?v=desk296/);
+  assert.match(controlHtml, /\/js\/admin-app\.js\?v=desk300/);
 
   const creatorHtml = fs.readFileSync(path.join(ROOT, "creator.html"), "utf8");
-  assert.match(creatorHtml, /\/js\/admin-core\.js\?v=desk295/);
+  assert.match(creatorHtml, /\/js\/admin-core\.js\?v=desk300/);
 });

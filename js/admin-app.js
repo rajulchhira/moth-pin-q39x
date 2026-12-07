@@ -1095,7 +1095,7 @@ const VIEWS = {
         const pack = typeof instructorPack === "function" ? instructorPack(n.name) : {};
         const title = pack.title || pack.tag || (n.creatorEnabled ? "Creator" : "Sub-admin");
         const roleLabel = n.role === "subadmin" ? "Sub-admin" : (n.role || "Staff");
-        const leads = AdminCore.leads().filter((l) => AdminCore.canonicalEmail(l.creatorEmail) === AdminCore.canonicalEmail(n.email)).length;
+        const leads = AdminCore.scope.leads(AdminCore.leads()).filter((l) => AdminCore.canonicalEmail(l.creatorEmail) === AdminCore.canonicalEmail(n.email)).length;
         const hay = [n.name, n.email, title, roleLabel, n.status, n.referralCode].join(" ").toLowerCase();
         return { n, title, roleLabel, leads, hay };
       })
@@ -1187,7 +1187,7 @@ const VIEWS = {
         courseIds: AdminCore.ownedCourseIds(n),
         range: "all"
       });
-      const leads = AdminCore.leads().filter((l) => AdminCore.canonicalEmail(l.creatorEmail) === AdminCore.canonicalEmail(n.email));
+      const leads = AdminCore.scope.leads(AdminCore.leads()).filter((l) => AdminCore.canonicalEmail(l.creatorEmail) === AdminCore.canonicalEmail(n.email));
       const conv = clicks.filter((x) => x.code === n.referralCode).length;
       return { n, summary, leads, clicks: conv, conv: conv ? Math.round(summary.salesCount / conv * 100) : 0 };
     });
