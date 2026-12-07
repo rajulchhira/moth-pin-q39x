@@ -122,6 +122,7 @@ function publicCourses(catDoc, owner) {
   for (const c of extras) if (c && c.id) byId[c.id] = { ...(byId[c.id] || {}), ...c, id: c.id };
   return Object.values(byId).filter((c) => {
     if (!c.title || c.deleted || c.unpublished || c.status === "unlisted" || c.status === "draft" || hidden.has(String(c.id))) return false;
+    if (!owner) return true; // brand page: every published course
     const mail = norm(c.ownerEmail);
     return owner.emails.includes(mail) || (owner.name && norm(c.instructor) === norm(owner.name));
   });
@@ -147,7 +148,48 @@ function courseCard(c, slug) {
   };
 }
 
+/** desk301: Bizgarh's own link-in-bio (/links) — every published course, brand links. */
+const BRAND_SLUG = "bizgarh";
+const BRAND_PAGE = {
+  name: "Bizgarh",
+  tagline: "Creator-driven learning for Indian traders. Process, risk and journals, not tips.",
+  photo: "/img/bizgarh-avatar-336.png?v=desk267",
+  links: {
+    telegram: "https://t.me/bizgarh",
+    instagram: "https://www.instagram.com/bizgarh",
+    youtube: "https://www.youtube.com/@bizgarh",
+    facebook: "https://www.facebook.com/bizgarh"
+  }
+};
+
+function buildBrand(catDoc) {
+  const courses = publicCourses(catDoc, null)
+    .map((c) => courseCard(c, BRAND_SLUG))
+    .sort((a, b) => (a.id === "slingshot" ? -1 : b.id === "slingshot" ? 1 : a.title.localeCompare(b.title)));
+  return {
+    _row: {},
+    _cat: catDoc,
+    page: {
+      ok: true,
+      brand: true,
+      slug: BRAND_SLUG,
+      name: BRAND_PAGE.name,
+      title: "",
+      tagline: BRAND_PAGE.tagline,
+      bio: "",
+      photo: BRAND_PAGE.photo,
+      stats: { years: "", learners: "", languages: [] },
+      links: { ...BRAND_PAGE.links },
+      courses
+    }
+  };
+}
+
 async function build(env, slug) {
+  if (slug === BRAND_SLUG) {
+    const cat = await readCatalogDoc(env).catch(() => null);
+    return buildBrand(cat && cat.doc);
+  }
   const [insRes, catRes, staffRes] = await Promise.all([
     readInstructorsDoc(env).catch(() => null),
     readCatalogDoc(env).catch(() => null),

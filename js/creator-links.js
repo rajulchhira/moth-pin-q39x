@@ -9,6 +9,7 @@
   var STORAGE_KEY = "bizgarhLinkClicks";
   var slug = String(window.__creatorSlug || "rehan-khan");
   if (slug === "rehan") slug = "rehan-khan";
+  var BRAND = slug === "bizgarh"; // desk301: Bizgarh's own /links page
 
   var ICONS = {
     telegram: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.8 5.3 4.1 11.3c-1 .4-1 1-.2 1.3l4 1.2 1.5 4.7c.2.5.6.6 1 .4l2.2-1.8 4.2 3.1c.8.4 1.3.2 1.5-.7l2.7-13c.3-1.1-.4-1.6-1.2-1.2zM8.8 13l8.2-5.2c.4-.2.7 0 .4.3l-7 6.4-.2 2.8z"/></svg>',
@@ -64,6 +65,25 @@
       url: "/course?id=slingshot"
     }]
   };
+
+  /* desk301: Bizgarh's /links page still works if the API is down. */
+  var BRAND_FALLBACK = {
+    ok: true,
+    brand: true,
+    slug: "bizgarh",
+    name: "Bizgarh",
+    tagline: "Creator-driven learning for Indian traders. Process, risk and journals, not tips.",
+    photo: "/img/bizgarh-avatar-336.png?v=desk267",
+    stats: {},
+    links: {
+      telegram: "https://t.me/bizgarh",
+      instagram: "https://www.instagram.com/bizgarh",
+      youtube: "https://www.youtube.com/@bizgarh",
+      facebook: "https://www.facebook.com/bizgarh"
+    },
+    courses: FALLBACK.courses
+  };
+  function fallback() { return BRAND ? BRAND_FALLBACK : slug === "rehan-khan" ? FALLBACK : null; }
 
   function renderFacts(p) {
     var s = p.stats || {};
@@ -146,7 +166,7 @@
     var collab = document.querySelector(".cl-collab");
     if (collab) {
       var who = String(p.name || "").trim();
-      var subject = who ? "Collab with " + who + " at Bizgarh" : "Collab with Bizgarh";
+      var subject = who && !BRAND ? "Collab with " + who + " at Bizgarh" : "Collab with Bizgarh";
       collab.setAttribute("href", "mailto:desk@bizgarh.com?subject=" + encodeURIComponent(subject));
     }
   }
@@ -187,7 +207,7 @@
     if (!btn) return;
     btn.onclick = function () {
       var url = location.origin + location.pathname;
-      var data = { title: (p.name || "Bizgarh") + " on Bizgarh", url: url };
+      var data = { title: BRAND ? "Bizgarh links" : (p.name || "Bizgarh") + " on Bizgarh", url: url };
       track("share", url);
       if (navigator.share) {
         navigator.share(data).catch(function () { /* cancelled */ });
@@ -202,7 +222,7 @@
   }
 
   function render(p) {
-    document.title = (p.name || "Creator") + " | Courses | Bizgarh";
+    if (!BRAND) document.title = (p.name || "Creator") + " | Courses | Bizgarh"; // /links keeps its own title
     var name = $("clName");
     if (name) name.textContent = p.name || "";
     var tag = $("clTagline");
@@ -243,7 +263,7 @@
     var timer = setTimeout(function () {
       if (done) return;
       done = true;
-      if (slug === "rehan-khan") render(FALLBACK); else renderMissing();
+      if (fallback()) render(fallback()); else renderMissing();
     }, 6000);
     fetch("/api/creator-page?slug=" + encodeURIComponent(slug), { headers: { Accept: "application/json" } })
       .then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); })
@@ -252,20 +272,20 @@
         done = true;
         clearTimeout(timer);
         if (res.body && res.body.ok) render(res.body);
-        else if (slug === "rehan-khan") render(FALLBACK);
+        else if (fallback()) render(fallback());
         else renderMissing();
       })
       .catch(function () {
         if (done) return;
         done = true;
         clearTimeout(timer);
-        if (slug === "rehan-khan") render(FALLBACK); else renderMissing();
+        if (fallback()) render(fallback()); else renderMissing();
       });
   }
 
   function init() {
     bindClicks();
-    if (slug === "rehan-khan") render(FALLBACK); // instant first paint, refreshed by the API
+    if (fallback()) render(fallback()); // instant first paint, refreshed by the API
     load();
   }
 

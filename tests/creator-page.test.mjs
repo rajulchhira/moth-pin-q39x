@@ -90,8 +90,8 @@ test("creator page course cards show Explore and the learn link, no price or enr
   assert.doesNotMatch(js, /priceBlock|buyLabel|cl-off-tag|Enroll for/);
   assert.doesNotMatch(html, /clStickyPrice/);
   assert.match(html, /tabindex="-1">Explore<\/a>/);
-  assert.match(html, /\/css\/creator-links\.css\?v=desk298/);
-  assert.match(html, /\/js\/creator-links\.js\?v=desk299/);
+  assert.match(html, /\/css\/creator-links\.css\?v=desk301/);
+  assert.match(html, /\/js\/creator-links\.js\?v=desk301/);
 });
 
 test("creator page has an Open for collab card that mails the Bizgarh desk (desk298)", () => {
@@ -108,4 +108,30 @@ test("collab mail subject names each creator: Collab with <name> at Bizgarh (des
   const js = fs.readFileSync(path.join(ROOT, "js/creator-links.js"), "utf8");
   assert.match(js, /"Collab with " \+ who \+ " at Bizgarh"/);
   assert.match(js, /"mailto:desk@bizgarh\.com\?subject=" \+ encodeURIComponent\(subject\)/);
+});
+
+test("Bizgarh /links uses the creator page design with every published course (desk301)", async () => {
+  const res = await call(env(), "slug=bizgarh");
+  assert.equal(res.status, 200);
+  const text = await res.text();
+  assert.doesNotMatch(text, /base64|secret-pw|Secret draft/);
+  const body = JSON.parse(text);
+  assert.equal(body.brand, true);
+  assert.equal(body.name, "Bizgarh");
+  assert.deepEqual(body.courses.map((c) => c.id), ["slingshot", "c-neha", "other"]);
+  assert.equal(body.links.telegram, "https://t.me/bizgarh");
+  assert.equal(body.links.website, undefined); // the footer links the site
+  const banner = await call(env(), "slug=bizgarh&asset=banner&course=slingshot");
+  assert.equal(banner.status, 200);
+
+  const html = fs.readFileSync(path.join(ROOT, "links.html"), "utf8");
+  assert.match(html, /window\.__creatorSlug = "bizgarh"/);
+  assert.match(html, /<body class="cl-body cl-brandpage">/);
+  assert.match(html, /\/css\/creator-links\.css\?v=desk301/);
+  assert.match(html, /\/js\/creator-links\.js\?v=desk301/);
+  assert.match(html, /href="mailto:desk@bizgarh\.com\?subject=Collab%20with%20Bizgarh" data-link-id="collab-email"/);
+  assert.doesNotMatch(html, /"\/js\/links\.js|"\/css\/links\.css|links-scene/);
+  const js = fs.readFileSync(path.join(ROOT, "js/creator-links.js"), "utf8");
+  assert.match(js, /var BRAND = slug === "bizgarh";/);
+  assert.match(js, /who && !BRAND \? "Collab with " \+ who \+ " at Bizgarh" : "Collab with Bizgarh"/);
 });
