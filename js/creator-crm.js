@@ -85,6 +85,12 @@
     "nisha.b@gmail.com", "vikram.g@gmail.com", "ankit.rao@gmail.com", "sneha.p@gmail.com",
     "karan.m@gmail.com", "divya.i@gmail.com", "ritesh@gmail.com", "kavya@gmail.com"
   ]);
+  /** Keep in sync with HIDDEN_COUNT_EMAILS in functions/_shared/commerce.js / js/admin-core.js / js/app.js. */
+  const CRM_HIDDEN_COUNT_EMAILS = new Set([
+    "saurabh.rajak.9@gmail.com",
+    "rajulchhira1@gmail.com",
+    "bizgarh@gmail.com"
+  ]);
   const CRM_TEST_ACCESS_EMAILS = new Set([
     "saurabh.rajak.9@gmail.com"
   ]);
@@ -92,7 +98,7 @@
   function isCrmDemoOrder(o) {
     if (!o) return false;
     const mail = String(o.email || o.studentEmail || "").trim().toLowerCase();
-    if (CRM_DEMO_EMAILS.has(mail) || CRM_TEST_ACCESS_EMAILS.has(mail)) return true;
+    if (CRM_DEMO_EMAILS.has(mail) || CRM_HIDDEN_COUNT_EMAILS.has(mail)) return true;
     const id = String(o.id || o.orderId || "");
     const tx = String(o.tx || "");
     return /^ord-demo/i.test(id) || /^TXNDEMO/i.test(tx) || /^out-/i.test(id);
@@ -235,7 +241,8 @@
   function isDemoEmailCrm(email) {
     const e = String(email || "").trim().toLowerCase();
     if (!e) return false;
-    if (CRM_DEMO_EMAILS.has(e) || CRM_TEST_ACCESS_EMAILS.has(e)) return true;
+    if (CRM_DEMO_EMAILS.has(e) || CRM_HIDDEN_COUNT_EMAILS.has(e)) return true;
+    if (typeof isHiddenCountEmail === "function" && isHiddenCountEmail(e)) return true;
     if (typeof isTestAccessEmail === "function" && isTestAccessEmail(e)) return true;
     return typeof AdminCore !== "undefined" && typeof AdminCore.isDemoLearnerEmail === "function"
       ? AdminCore.isDemoLearnerEmail(e)

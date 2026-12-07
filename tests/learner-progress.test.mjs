@@ -140,6 +140,6 @@ test("browser code saves finished lessons on the server and Control reads them",
   assert.match(core, /AdminCore\.hydrateLearnerProgress = async/);
   for (const page of ["course.html", "control.html", "creator.html"]) {
     const html = fs.readFileSync(path.join(REPO_ROOT, page), "utf8");
-    assert.match(html, /js\/app\.js\?v=desk297/, page);
+    assert.match(html, /js\/app\.js\?v=desk300/, page);
   }
 });

@@ -422,7 +422,18 @@ const COURSE_ACCESS_GRANT_ALL = [
   { email: "bizgarh@gmail.com", name: "Bizgarh" }
 ];
 
-/** Internal QA / test-access accounts: every course unlocked locally & cross-device, strictly excluded from all counts & KV ledgers. */
+/**
+ * Shared case-insensitive exclusion list for Control/CRM counts & lists.
+ * Add emails here only — one-line change. Keep in sync with HIDDEN_COUNT_EMAILS in
+ * functions/_shared/commerce.js, js/admin-core.js, js/creator-crm.js.
+ */
+const HIDDEN_COUNT_EMAILS = [
+  "saurabh.rajak.9@gmail.com",
+  "rajulchhira1@gmail.com",
+  "bizgarh@gmail.com"
+];
+
+/** Internal QA unlock-all accounts (subset of HIDDEN_COUNT_EMAILS): local+cross-device unlock; never written to ALL_ENROLL_KEY / KV sale ledgers. */
 const TEST_ACCESS_EMAILS = [
   "saurabh.rajak.9@gmail.com"
 ];
@@ -433,6 +444,10 @@ function normEmail(email) {
 function isSuperAdminEmail(email) {
   const e = normEmail(email);
   return SUPER_ADMINS.some((s) => s.email === e);
+}
+function isHiddenCountEmail(email) {
+  const e = normEmail(email);
+  return HIDDEN_COUNT_EMAILS.includes(e);
 }
 function isTestAccessEmail(email) {
   const e = normEmail(email);
@@ -573,6 +588,7 @@ function ensureCourseAccessGrants() {
 window.ensureCourseAccessGrants = ensureCourseAccessGrants;
 window.rebuildEnrolledForCurrentUser = rebuildEnrolledForCurrentUser;
 window.isCourseAccessGrantAllEmail = isCourseAccessGrantAllEmail;
+window.isHiddenCountEmail = isHiddenCountEmail;
 window.isTestAccessEmail = isTestAccessEmail;
 function grantedAdminEmails() {
   try {
@@ -2649,12 +2665,15 @@ function applyCommerceDocToLocal(data) {
     writeList(payoutKey, nextPayouts);
   }
 
+  // Hydrate filter: seeded demos + unlock-all only. Team hide-count emails stay in local
+  // ledgers so those learners can still use the site; counts/lists filter them at read time.
   const isDemoLearner = (row) => {
     const mail = row?.email || row?.studentEmail || row?.student;
     if (typeof isTestAccessEmail === "function" && isTestAccessEmail(mail)) return true;
-    return typeof AdminCore !== "undefined"
-      && typeof AdminCore.isDemoLearnerEmail === "function"
-      && AdminCore.isDemoLearnerEmail(mail);
+    if (typeof AdminCore !== "undefined" && typeof AdminCore.isPurgeableDemoEmail === "function") {
+      return AdminCore.isPurgeableDemoEmail(mail);
+    }
+    return false;
   };
 
   const prevEnrolls = readList(enrollKey);
@@ -2677,17 +2696,28 @@ function applyCommerceDocToLocal(data) {
 }
 
 function buildCommercePushPayload() {
+  // Push omits seeded demos + unlock-all only. Team hide-count rows stay pushable so KV is not wiped.
   const demo = (row) => {
-    if (typeof isTestAccessEmail === "function" && isTestAccessEmail(row?.email || row?.studentEmail || row?.student)) {
-      return true;
+    const mail = row?.email || row?.studentEmail || row?.student;
+    if (typeof isTestAccessEmail === "function" && isTestAccessEmail(mail)) return true;
+    if (typeof AdminCore !== "undefined" && typeof AdminCore.isPurgeableDemoEmail === "function") {
+      return AdminCore.isPurgeableDemoEmail(mail);
     }
-    if (typeof AdminCore !== "undefined" && AdminCore.isDemoCommerceRecord) {
-      return AdminCore.isDemoCommerceRecord(row);
+    if (!row || typeof row !== "object") return false;
+    if (row.demo === true || row.sample === true) return true;
+    const id = String(row.id || row.orderId || "");
+    const tx = String(row.tx || row.transactionId || "");
+    if (/^ord-demo/i.test(id) || /^pay-ord-demo/i.test(id) || /^out-/i.test(id)) return true;
+    if (/^TXNDEMO/i.test(tx) || /^rf-demo/i.test(id) || /^crm-st-/i.test(id) || /^ld-demo/i.test(id)) return true;
+    return false;
+  };
+  const isExcludedEmail = (mail) => {
+    if (typeof isTestAccessEmail === "function" && isTestAccessEmail(mail)) return true;
+    if (typeof AdminCore !== "undefined" && typeof AdminCore.isPurgeableDemoEmail === "function") {
+      return AdminCore.isPurgeableDemoEmail(mail);
     }
     return false;
   };
-  const isExcludedEmail = (mail) => (typeof isTestAccessEmail === "function" && isTestAccessEmail(mail))
-    || (typeof AdminCore !== "undefined" && AdminCore.isDemoLearnerEmail && AdminCore.isDemoLearnerEmail(mail));
   const orders = dedupeLocalOrdersFallback(readList("tradeshalaOrders").filter((o) => !demo(o)));
   const rawPays = readList("tradeshalaPayments").filter((p) => !demo(p));
   const payments = (typeof AdminCore !== "undefined" && typeof AdminCore.dedupePayments === "function")
@@ -13640,3 +13670,4 @@ else setTimeout(startPublicBootThenReveal, 0);
 /* cache-bust desk295: CDN re-bust after desk294 immutable poison on /js/* ?v=desk294 */
 
 /* cache-bust desk297: Help Center — no fake success when desk email fails; clear error + KV-saved notice */
+/* cache-bust desk300: hide team test emails (rajul/bizgarh) from Control/CRM counts & lists */

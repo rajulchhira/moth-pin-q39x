@@ -186,29 +186,29 @@ test("reconciles exact 11-vs-8 production mismatch identically across backend, C
   assert.equal(norm.orders.length, 10, "all 10 distinct orders preserved");
   assert.equal(norm.commissions.length, 8, "11 commissions reconciled to 8 unique orders");
 
-  // 2) Backend summarizeSales for Rehan
+  // 2) Backend summarizeSales for Rehan (bizgarh@gmail.com team test email hidden from counts)
   const beRehan = summarizeSales(norm, { creatorEmail: "rrehann3377@gmail.com", courseIds: ["slingshot"] });
-  assert.equal(beRehan.salesCount, 8);
-  assert.equal(beRehan.uniqueBuyers, 8);
-  assert.equal(beRehan.revenue, 8 * 449);
-  assert.equal(beRehan.commissionCount, 8);
-  assert.equal(beRehan.commissionTotal, 1125);
-  assert.equal(beRehan.pendingCommission, 1125);
+  assert.equal(beRehan.salesCount, 7);
+  assert.equal(beRehan.uniqueBuyers, 7);
+  assert.equal(beRehan.revenue, 7 * 449);
+  assert.equal(beRehan.commissionCount, 7);
+  assert.equal(beRehan.commissionTotal, 1035);
+  assert.equal(beRehan.pendingCommission, 1035);
 
-  // 3) Backend summarizeSales platform-wide (excludes ₹0 grant order O5, keeps all 9 paid orders)
+  // 3) Backend summarizeSales platform-wide (excludes ₹0 grant O5, team-test bizgarh paid rows, keeps 7 real paid)
   const beAll = summarizeSales(norm);
-  assert.equal(beAll.salesCount, 9);
-  assert.equal(beAll.revenue, 8 * 449 + 799);
+  assert.equal(beAll.salesCount, 7);
+  assert.equal(beAll.revenue, 7 * 449);
 
   // 4) Frontend Control as Owner (default 30d window) vs Rehan CRM
   const ownerCtx = loadFrontendAdminCore(fixture, { email: "admin@bizgarh.in", role: "owner" });
   const kpiOwner30 = ownerCtx.AdminCore.kpis("30d");
   const kpiOwnerAll = ownerCtx.AdminCore.kpis("all");
-  assert.equal(kpiOwner30.orders, 8, "Control Owner 30d orders = 8 paid Slingshot sales (excludes ₹0 grant O5 & 78d-old O8)");
-  assert.equal(kpiOwner30.revenue, 8 * 449);
-  assert.equal(kpiOwner30.paidAll, 9, "Control Owner all-time paid = 9 (8 Slingshot + 1 breakout)");
-  assert.equal(kpiOwnerAll.orders, 9);
-  assert.equal(kpiOwner30.pendingCommission, 1125, "Control Owner pending commission deduped to ₹1,125 (not ₹1,395)");
+  assert.equal(kpiOwner30.orders, 7, "Control Owner 30d orders hide bizgarh@gmail.com + exclude ₹0 grant O5 & 78d-old O8");
+  assert.equal(kpiOwner30.revenue, 7 * 449);
+  assert.equal(kpiOwner30.paidAll, 7, "Control Owner all-time paid hides team-test bizgarh rows");
+  assert.equal(kpiOwnerAll.orders, 7);
+  assert.equal(kpiOwner30.pendingCommission, 1035, "Control Owner pending commission excludes bizgarh team-test commission");
 
   // 5) Frontend Control as Rehan sub-admin vs Creator CRM salesSummary (using rehan@bizgarh.in alias too!)
   const rehanCtx = loadFrontendAdminCore(fixture, { email: "rrehann3377@gmail.com", role: "subadmin", creatorEnabled: true });
@@ -217,11 +217,11 @@ test("reconciles exact 11-vs-8 production mismatch identically across backend, C
   const crmRehanAll = rehanCtx.AdminCore.salesSummary({ creatorEmail: "rrehann3377@gmail.com", courseIds: ["slingshot"], range: "all" });
 
   assert.equal(kpiRehan30.orders, crmRehan30.salesCount, "Control Rehan 30d === CRM Rehan 30d");
-  assert.equal(kpiRehan30.orders, 8);
+  assert.equal(kpiRehan30.orders, 7);
   assert.equal(crmRehanAll.salesCount, beRehan.salesCount, "CRM all-time === Backend");
   assert.equal(crmRehanAll.revenue, beRehan.revenue, "CRM revenue === Backend");
-  assert.equal(crmRehanAll.commissionCount, beRehan.commissionCount, "CRM commission rows === Backend (8, not 11)");
-  assert.equal(crmRehanAll.commissionTotal, beRehan.commissionTotal, "CRM commission total === ₹1,125 (not ₹1,395)");
+  assert.equal(crmRehanAll.commissionCount, beRehan.commissionCount, "CRM commission rows === Backend (7, not 11)");
+  assert.equal(crmRehanAll.commissionTotal, beRehan.commissionTotal, "CRM commission total === ₹1,035");
   assert.equal(kpiRehan30.pendingCommission, crmRehanAll.pendingCommission, "Control pending commission === CRM pending commission");
 });
 
@@ -255,6 +255,8 @@ test("isPaidOrder excludes demo, refunded, grant, and ₹0 non-coupon rows but k
   assert.equal(isPaidOrder({ id: "ord-2", email: "real@example.com", amount: 449, discount: 449, net: 0, coupon: "FREE100", status: "PAID" }), true);
   assert.equal(isPaidOrder({ id: "ord-3", email: "bizgarh@gmail.com", amount: 0, net: 0, coupon: "", status: "PAID" }), false);
   assert.equal(isPaidOrder({ id: "ord-4", email: "bizgarh@gmail.com", amount: 449, net: 449, source: "grant", status: "PAID" }), false);
+  assert.equal(isPaidOrder({ id: "ord-4b", email: "bizgarh@gmail.com", amount: 449, net: 449, status: "PAID" }), false, "team hide-count email never counts as paid sale");
+  assert.equal(isPaidOrder({ id: "ord-4c", email: "RajulChhira1@gmail.com", amount: 999, net: 999, status: "PAID" }), false, "rajul team email case-insensitive hide");
   assert.equal(isPaidOrder({ id: "ord-5", email: "real@example.com", amount: 449, net: 449, status: "REFUNDED" }), false);
   assert.equal(isPaidOrder({ id: "ord-6", email: "riya@gmail.com", amount: 449, net: 449, status: "PAID" }), false);
 });
@@ -274,25 +276,30 @@ test("backfillAttribution and syncOrdersFromEnrolls are idempotent and skip gran
   ctx.AdminCore.backfillAttribution();
 
   const summary = ctx.AdminCore.salesSummary({ creatorEmail: "rrehann3377@gmail.com", courseIds: ["slingshot"], range: "all" });
-  assert.equal(summary.salesCount, 8, "grant enroll did not fabricate a 9th sale");
-  assert.equal(summary.commissionCount, 8, "repeated backfillAttribution produced zero duplicate commissions");
+  assert.equal(summary.salesCount, 7, "grant enroll did not fabricate an extra sale; bizgarh team-test stays hidden");
+  assert.equal(summary.commissionCount, 7, "repeated backfillAttribution produced zero duplicate commissions");
   assert.equal(ctx.AdminCore.orders().some((o) => o.email === "grant-test@bizgarh.in"), false);
   assert.equal(ctx.AdminCore.orders().some((o) => o.email === "free-test@example.com"), false);
-  assert.equal(AdminCore.commissions().length, 8);
+  assert.equal(AdminCore.commissions().length, 7);
 });
 
-test("AdminCore.scope.students filters demo learners and deduplicates emails identically to Control KPIs", () => {
+test("AdminCore.scope.students filters demo learners, team hide-count emails, and deduplicates emails identically to Control KPIs", () => {
   const fixture = makeProductionMismatchFixture();
   const extraUsers = [
     ...fixture.users,
     { email: "sneha@gmail.com", name: "Sneha Demo", created: new Date().toISOString() },
     { email: "aditya@gmail.com", name: "Aditya Demo", created: new Date().toISOString() },
-    { email: "VRJPRODUCTIONSOFFICIAL@GMAIL.COM", name: "VRJ Dup Case", created: new Date().toISOString() }
+    { email: "VRJPRODUCTIONSOFFICIAL@GMAIL.COM", name: "VRJ Dup Case", created: new Date().toISOString() },
+    { email: "rajulchhira1@gmail.com", name: "Rajul Team", created: new Date().toISOString() }
   ];
   const { AdminCore } = loadFrontendAdminCore({ ...fixture, users: extraUsers }, { email: "admin@bizgarh.in", role: "owner" });
   const scoped = AdminCore.scope.students(extraUsers);
   const k = AdminCore.kpis("all");
-  assert.equal(scoped.length, 8, "scope.students drops demo emails and case-duplicate emails");
+  assert.equal(scoped.length, 7, "scope.students drops demos, bizgarh/rajul team-test emails, and case-duplicate emails");
   assert.equal(k.students, scoped.length, "Control KPI students matches Students table row count");
+  assert.equal(AdminCore.isHiddenCountEmail("Bizgarh@Gmail.com"), true);
+  assert.equal(AdminCore.isHiddenCountEmail("rajulchhira1@gmail.com"), true);
+  assert.equal(AdminCore.isTestAccessEmail("bizgarh@gmail.com"), false, "team hide-count is not unlock-all test-access");
+  assert.equal(AdminCore.isPurgeableDemoEmail("bizgarh@gmail.com"), false, "team hide-count must not be purged from localStorage");
 });
 
