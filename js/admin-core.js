@@ -1459,6 +1459,37 @@ AdminCore.lessonsOpened = (email, courseId) => {
 };
 
 /**
+ * desk294: ONE shared progress helper for Control Students + Creator CRM.
+ * Same formula as My Learning (`courseCompletion` in lms.js): completed watchable
+ * lessons / total watchable published lessons — never marketing `course.lessons`.
+ */
+AdminCore.learnerCourseProgress = (email, courseId) => {
+  const mail = String(email || "").trim().toLowerCase();
+  const empty = { done: 0, total: 0, pct: 0, cert: false, passed: 0, quizCount: 0 };
+  if (!mail || !courseId) return empty;
+  if (typeof courseCompletion !== "function") return empty;
+  const s = courseCompletion(mail, courseId) || {};
+  return {
+    done: Number(s.done) || 0,
+    total: Number(s.total) || 0,
+    pct: Math.max(0, Math.min(100, Math.round(Number(s.pct) || 0))),
+    cert: !!s.cert,
+    passed: Number(s.passed) || 0,
+    quizCount: Number(s.quizCount) || 0
+  };
+};
+
+/** Average of AdminCore.learnerCourseProgress across this student's scoped enrolls. */
+AdminCore.learnerOverallProgress = (email, scopedEnrolls) => {
+  const mail = String(email || "").trim().toLowerCase();
+  const mine = (scopedEnrolls || []).filter((e) => String(e.email || "").trim().toLowerCase() === mail);
+  if (!mine.length) return { pct: 0, n: 0 };
+  const pcts = mine.map((e) => AdminCore.learnerCourseProgress(mail, e.courseId).pct);
+  const pct = Math.round(pcts.reduce((s, n) => s + n, 0) / pcts.length);
+  return { pct: Math.max(0, Math.min(100, pct)), n: mine.length };
+};
+
+/**
  * Pull every learner's mobile number from auth_user KV (/api/auth/directory, staff only)
  * into local tradeshalaUsers.profile.phone so the Students table can show it.
  */

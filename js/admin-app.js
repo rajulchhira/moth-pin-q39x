@@ -361,8 +361,11 @@ function studentPhone(u) {
   return String(u?.profile?.phone || u?.phone || "").trim();
 }
 
-/** Average lesson-completion % across this student's scoped enrollments. */
+/** Average lesson-completion % across this student's scoped enrollments (AdminCore shared helper). */
 function studentOverallProgress(email, scopedEnrolls) {
+  if (typeof AdminCore !== "undefined" && typeof AdminCore.learnerOverallProgress === "function") {
+    return AdminCore.learnerOverallProgress(email, scopedEnrolls);
+  }
   const mail = String(email || "").trim().toLowerCase();
   const mine = (scopedEnrolls || []).filter((e) => String(e.email || "").trim().toLowerCase() === mail);
   if (!mine.length) return { pct: 0, n: 0 };
@@ -1717,7 +1720,9 @@ function studentDrawer(email) {
     <p>Attribution: ${adEsc(u.referredBy||"direct")} ${u.referredAt ? "· "+new Date(u.referredAt).toLocaleDateString("en-IN") : ""}</p>
     <p>Overall progress: ${adProgHTML(overall.pct)}</p>
     <h4>Enrollments & progress</h4>${ens.map((e)=>{
-      const p = typeof courseCompletion === "function" ? courseCompletion(email, e.courseId) : { pct: 0, done: 0, total: 0 };
+      const p = typeof AdminCore.learnerCourseProgress === "function"
+        ? AdminCore.learnerCourseProgress(email, e.courseId)
+        : (typeof courseCompletion === "function" ? courseCompletion(email, e.courseId) : { pct: 0, done: 0, total: 0 });
       const opened = typeof AdminCore.lessonsOpened === "function" ? AdminCore.lessonsOpened(email, e.courseId) : 0;
       return `<div class="ad-stu-course-prog">
         <div class="ad-stu-course-prog-head"><strong>${adEsc(adTitle(e.courseId))}</strong><span>${p.done || 0}/${p.total || 0} lessons${opened ? ` · ${opened} opened` : ""}</span></div>
