@@ -158,7 +158,7 @@ test("public checkout UI + CSS ship required Name/Mobile helpers (desk291)", () 
   assert.match(css, /\.field-error/);
   assert.match(css, /\.phone-prompt-banner/);
   const course = fs.readFileSync(path.join(root, "course.html"), "utf8");
-  assert.match(course, /app\.js\?v=desk291/);
+  assert.match(course, /app\.js\?v=desk297/);
   assert.match(course, /style\.css\?v=desk291/);
 });
 
