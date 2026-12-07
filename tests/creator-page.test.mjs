@@ -91,7 +91,7 @@ test("creator page course cards show Explore and the learn link, no price or enr
   assert.doesNotMatch(html, /clStickyPrice/);
   assert.match(html, /tabindex="-1">Explore<\/a>/);
   assert.match(html, /\/css\/creator-links\.css\?v=desk298/);
-  assert.match(html, /\/js\/creator-links\.js\?v=desk297/);
+  assert.match(html, /\/js\/creator-links\.js\?v=desk299/);
 });
 
 test("creator page has an Open for collab card that mails the Bizgarh desk (desk298)", () => {
@@ -99,7 +99,13 @@ test("creator page has an Open for collab card that mails the Bizgarh desk (desk
   const css = fs.readFileSync(path.join(ROOT, "css/creator-links.css"), "utf8");
   assert.match(html, /<span class="cl-collab-dot"><\/span>Open for collab<\/span>/);
   assert.match(html, /<h2 class="cl-collab-title" id="clCollabH">/);
-  assert.match(html, /href="mailto:desk@bizgarh\.com\?subject=Collab%20with%20Bizgarh" data-link-id="collab-email"/);
+  assert.match(html, /href="mailto:desk@bizgarh\.com\?subject=Collab%20with%20Rehan%20Khan%20at%20Bizgarh" data-link-id="collab-email"/);
   assert.match(html, /<\/svg>desk@bizgarh\.com<\/span>/);
   assert.match(css, /\.cl-collab \{/);
+});
+
+test("collab mail subject names each creator: Collab with <name> at Bizgarh (desk299)", () => {
+  const js = fs.readFileSync(path.join(ROOT, "js/creator-links.js"), "utf8");
+  assert.match(js, /"Collab with " \+ who \+ " at Bizgarh"/);
+  assert.match(js, /"mailto:desk@bizgarh\.com\?subject=" \+ encodeURIComponent\(subject\)/);
 });

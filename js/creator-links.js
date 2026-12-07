@@ -141,6 +141,14 @@
     }
     var section = $("clConnect");
     if (section) section.hidden = !links.telegram && !nets.length;
+
+    // desk299: the collab mail subject names this page's creator.
+    var collab = document.querySelector(".cl-collab");
+    if (collab) {
+      var who = String(p.name || "").trim();
+      var subject = who ? "Collab with " + who + " at Bizgarh" : "Collab with Bizgarh";
+      collab.setAttribute("href", "mailto:desk@bizgarh.com?subject=" + encodeURIComponent(subject));
+    }
   }
 
   var stickyObserver = null;
