@@ -79,3 +79,16 @@ test("/c/<slug> rewrites to the creator page and it no longer loads the full cat
   assert.doesNotMatch(js, /\/api\/catalog\/courses/);
   assert.doesNotMatch(js, /web\.telegram\.org/);
 });
+
+test("creator page course cards show only an Explore button, no price or enroll (desk297)", () => {
+  const js = fs.readFileSync(path.join(ROOT, "js/creator-links.js"), "utf8");
+  const html = fs.readFileSync(path.join(ROOT, "rehan.html"), "utf8");
+  assert.match(js, /data-link-id="explore-' \+ esc\(c\.id\) \+ '">Explore<\/a>/);
+  assert.match(js, /<span class="cl-explore">Explore<\/span>/);
+  assert.match(js, /buy\.textContent = "Explore";/);
+  assert.doesNotMatch(js, /priceBlock|buyLabel|cl-off-tag|Enroll for|See what you will learn/);
+  assert.doesNotMatch(html, /clStickyPrice/);
+  assert.match(html, /tabindex="-1">Explore<\/a>/);
+  assert.match(html, /\/css\/creator-links\.css\?v=desk297/);
+  assert.match(html, /\/js\/creator-links\.js\?v=desk297/);
+});

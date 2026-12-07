@@ -25,9 +25,6 @@
   function esc(s) {
     return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
-  function rupees(n) {
-    try { return "₹" + Number(n).toLocaleString("en-IN"); } catch (e) { return "₹" + n; }
-  }
 
   function track(id, url) {
     try {
@@ -87,26 +84,12 @@
     box.hidden = !facts.length;
   }
 
-  function priceBlock(c) {
-    if (c.price == null) return "";
-    if (Number(c.price) === 0) return '<div class="cl-price"><span class="cl-price-now">Free</span></div>';
-    var off = c.old ? Math.round((1 - c.price / c.old) * 100) : 0;
-    return '<div class="cl-price"><span class="cl-price-now">' + rupees(c.price) + "</span>" +
-      (c.old ? '<span class="cl-price-was">' + rupees(c.old) + "</span>" : "") +
-      (off >= 5 ? '<span class="cl-price-off">' + off + "% off</span>" : "") + "</div>";
-  }
-
   function metaLine(c) {
     var bits = [];
     if (c.lessons) bits.push(c.lessons + " lesson" + (c.lessons === 1 ? "" : "s"));
     var h = parseFloat(c.hours);
     if (h > 0) bits.push((h % 1 ? h : Math.round(h)) + " hour" + (h === 1 ? "" : "s") + " of video");
     return bits.join(", ");
-  }
-
-  function buyLabel(c) {
-    if (c.price == null) return "View course";
-    return Number(c.price) === 0 ? "Start for free" : "Enroll for " + rupees(c.price);
   }
 
   function renderCourses(p) {
@@ -118,23 +101,21 @@
       return;
     }
     box.innerHTML = list.map(function (c, i) {
-      var off = c.old && c.price ? Math.round((1 - c.price / c.old) * 100) : 0;
-      var tag = off >= 5 ? '<span class="cl-off-tag">' + off + "% off</span>" : "";
+      // desk297: the creator page only invites people in; price and checkout live on the course page.
       var media = c.banner
-        ? '<div class="cl-course-media"><img src="' + esc(c.banner) + '" alt="" width="480" height="270" ' + (i ? 'loading="lazy" ' : "") + 'decoding="async">' + tag + "</div>"
-        : '<div class="cl-course-media">' + tag + "</div>";
+        ? '<div class="cl-course-media"><img src="' + esc(c.banner) + '" alt="" width="480" height="270" ' + (i ? 'loading="lazy" ' : "") + 'decoding="async"></div>'
+        : '<div class="cl-course-media"></div>';
       var meta = metaLine(c);
       if (i === 0) {
         return '<article class="cl-course" id="clFeatured">' + media +
           '<div class="cl-course-body"><h3 class="cl-course-title">' + esc(c.title) + "</h3>" +
           (meta ? '<p class="cl-course-meta">' + esc(meta) + "</p>" : "") +
-          priceBlock(c) +
-          '<a class="cl-buy" href="' + esc(c.url) + '" data-link-id="buy-' + esc(c.id) + '">' + esc(buyLabel(c)) + "</a>" +
-          '<a class="cl-details" href="' + esc(c.url) + '" data-link-id="details-' + esc(c.id) + '">See what you will learn</a>' +
+          '<a class="cl-buy" href="' + esc(c.url) + '" data-link-id="explore-' + esc(c.id) + '">Explore</a>' +
           "</div></article>";
       }
       return '<a class="cl-course is-compact" href="' + esc(c.url) + '" data-link-id="course-' + esc(c.id) + '">' + media +
-        '<div class="cl-course-body"><h3 class="cl-course-title">' + esc(c.title) + "</h3>" + priceBlock(c) + "</div></a>";
+        '<div class="cl-course-body"><h3 class="cl-course-title">' + esc(c.title) + "</h3>" +
+        '<span class="cl-explore">Explore</span></div></a>';
     }).join("");
   }
 
@@ -169,11 +150,10 @@
     var featured = $("clFeatured");
     if (!bar || !first || !featured || !("IntersectionObserver" in window)) return;
     $("clStickyTitle").textContent = first.title;
-    $("clStickyPrice").textContent = first.price == null ? "" : (Number(first.price) === 0 ? "Free" : rupees(first.price));
     var buy = $("clStickyBuy");
     buy.href = first.url;
-    buy.textContent = Number(first.price) === 0 ? "Start" : "Enroll";
-    buy.setAttribute("data-link-id", "sticky-buy-" + first.id);
+    buy.textContent = "Explore";
+    buy.setAttribute("data-link-id", "sticky-explore-" + first.id);
     var io = stickyObserver = new IntersectionObserver(function (entries) {
       var e = entries[0];
       var past = !e.isIntersecting && e.boundingClientRect.top < 0;
