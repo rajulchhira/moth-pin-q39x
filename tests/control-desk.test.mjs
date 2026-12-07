@@ -101,9 +101,20 @@ test("phone fixes: lesson names stay on one line block and the closed menu casts
 
 test("back from Google, the desk opens even when the login lands before the desk scripts", () => {
   const app = read("js/admin-app.js");
-  assert.match(html, /if \(q\.get\("oauth_ticket"\)\) \{ window\.__bgOAuthPending = true; loadDesk\(true\); \}/);
-  assert.match(html, /"\/js\/admin-app\.js\?v=desk295"/);
+  assert.match(html, /window\.__bgOAuthPending = true;\s+loadDesk\(true\);/);
+  assert.match(html, /"\/js\/admin-app\.js\?v=desk296"/);
   assert.match(app, /try \{ if \(AdminCore\.adoptPublicUser\(\)\) s = AdminCore\.session\(\); \}/);
+});
+
+test("a Google login still on its way is never asked about staff access too early", () => {
+  const app = read("js/admin-app.js");
+  // paint() waits for the new login to land before it adopts the public user.
+  const paint = app.slice(app.indexOf("function paint() {"));
+  assert.ok(paint.indexOf("if (!s && window.__bgOAuthPending)") < paint.indexOf("AdminCore.adoptPublicUser()"));
+  assert.match(app, /function whenOAuthLanded\(\)/);
+  assert.match(app, /\.then\(\(\) => whenOAuthLanded\(\)\)\s+\.then\(\(\) => \(AdminCore\.ensureServerSession/);
+  // A fresh Google sign-in clears an earlier "not staff" answer for this tab.
+  assert.equal(html.split('sessionStorage.removeItem("bgStaffDenied")').length - 1, 2);
   assert.match(app, /Finishing Google sign-in…/);
   assert.match(app, /does not have Control access\./);
 });

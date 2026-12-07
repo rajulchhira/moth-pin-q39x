@@ -672,6 +672,34 @@ function go(route, extra) {
   paint();
 }
 
+/**
+ * Resolves once a Google login that brought us back to /control has landed: the server sees
+ * the learner cookie and the page has the same user. Gives up after 25 seconds.
+ */
+function whenOAuthLanded() {
+  if (!window.__bgOAuthPending) return Promise.resolve();
+  if (whenOAuthLanded.p) return whenOAuthLanded.p;
+  whenOAuthLanded.p = new Promise((done) => {
+    const started = Date.now();
+    const finish = () => { window.__bgOAuthPending = false; whenOAuthLanded.p = null; done(); };
+    const check = () => {
+      if (!window.__bgOAuthPending) { finish(); return; }
+      fetch("/api/auth/session", { credentials: "same-origin", cache: "no-store" })
+        .then((r) => r.json()).catch(() => null)
+        .then((r) => {
+          let u = null;
+          try { u = typeof getUser === "function" ? getUser() : null; } catch (_) { u = null; }
+          const mail = (x) => String((x && x.email) || "").trim().toLowerCase();
+          const landed = !!(r && r.learner && u && mail(u) && mail(u) === mail(r.learner));
+          if (landed || Date.now() - started > 25000) { finish(); return; }
+          setTimeout(check, 400);
+        });
+    };
+    check();
+  });
+  return whenOAuthLanded.p;
+}
+
 function paint() {
   applyControlTheme(getControlTheme());
   let s = null;
@@ -679,8 +707,18 @@ function paint() {
   if (!s) {
     try { s = JSON.parse(localStorage.getItem("tradeshalaStaffSession") || "null"); } catch (_) { s = null; }
   }
-  // Back from Google: the public login may land before or after the desk scripts load,
-  // so turn a signed-in staff email into a desk session here too.
+  // Back from Google: wait until the new login has landed on the server (its cookie is set
+  // and the page knows the user) before turning it into a desk session. Asking earlier makes
+  // the server answer "not staff" for a login that is still on its way.
+  if (!s && window.__bgOAuthPending) {
+    const view = document.getElementById("adminView");
+    if (view) view.innerHTML = `<div class="ad-card"><h3>Finishing Google sign-in…</h3><p class="muted">One moment.</p></div>`;
+    if (!paint.waiting) {
+      paint.waiting = true;
+      whenOAuthLanded().then(() => { paint.waiting = false; paint(); });
+    }
+    return;
+  }
   if (!s) {
     try { if (AdminCore.adoptPublicUser()) s = AdminCore.session(); } catch (_) { s = null; }
   }
@@ -688,14 +726,6 @@ function paint() {
     const view = document.getElementById("adminView");
     let u = null;
     try { u = typeof getUser === "function" ? getUser() : null; } catch (_) { u = null; }
-    clearTimeout(paint.wait);
-    // Wait only while the Google login has not landed yet; once it has, the answer is known.
-    if (window.__bgOAuthPending && !(u && u.email) && (paint.tries = (paint.tries || 0) + 1) <= 25) {
-      if (view) view.innerHTML = `<div class="ad-card"><h3>Finishing Google sign-in…</h3><p class="muted">One moment.</p></div>`;
-      paint.wait = setTimeout(paint, 400);
-      return;
-    }
-    window.__bgOAuthPending = false;
     const login = document.getElementById("staffLogin");
     const app = document.getElementById("adminApp");
     if (login && app) {
@@ -3071,6 +3101,7 @@ function bootAdminUi() {
         if (!fresh) AdminCore.recordSession(existing, true);
       } catch (_) {}
       readyControlPlane
+        .then(() => whenOAuthLanded())
         .then(() => (AdminCore.ensureServerSession ? AdminCore.ensureServerSession() : true))
         .then((ok) => {
           if (ok) { showAdmin(); return; }

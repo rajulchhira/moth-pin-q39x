@@ -73,11 +73,11 @@ test("control.html loads creator-crm + desk295 cache-bust for owner CRM", () => 
   assert.match(html, /\/css\/control-desk\.css\?v=desk289/);
   assert.match(html, /\/js\/admin-core\.js\?v=desk295/);
   assert.match(html, /\/js\/creator-crm\.js\?v=desk295/);
-  assert.match(html, /\/js\/admin-app\.js\?v=desk295/);
+  assert.match(html, /\/js\/admin-app\.js\?v=desk296/);
   assert.match(html, /\/js\/control-desk\.js\?v=desk289/);
   const coreIdx = html.indexOf('"/js/admin-core.js?v=desk295"');
   const crmIdx = html.indexOf('"/js/creator-crm.js?v=desk295"');
-  const appIdx = html.indexOf('"/js/admin-app.js?v=desk295"');
+  const appIdx = html.indexOf('"/js/admin-app.js?v=desk296"');
   assert.ok(coreIdx > 0 && crmIdx > coreIdx && appIdx > crmIdx);
 });
 

@@ -282,7 +282,7 @@
           "/js/admin-mentor.js?v=desk282",
           "/js/admin-webinar.js?v=desk282",
           "/js/creator-crm.js?v=desk295",
-          "/js/admin-app.js?v=desk295",
+          "/js/admin-app.js?v=desk296",
           "/js/control-desk.js?v=desk289"
         ];
         var i = 0;
@@ -350,6 +350,7 @@
         });
       }
       if (googleBtn) googleBtn.onclick = function () {
+        try { sessionStorage.removeItem("bgStaffDenied"); } catch (x) {}
         location.href = "/auth/google?next=control";
       };
       if (passBtn) passBtn.onclick = tryLogin;
@@ -363,7 +364,12 @@
         });
       }
       var q = new URLSearchParams(location.search);
-      if (q.get("oauth_ticket")) { window.__bgOAuthPending = true; loadDesk(true); }
+      if (q.get("oauth_ticket")) {
+        // A fresh Google sign-in gets a fresh staff check, whatever this tab was told before.
+        try { sessionStorage.removeItem("bgStaffDenied"); } catch (x) {}
+        window.__bgOAuthPending = true;
+        loadDesk(true);
+      }
       else {
         try {
           var sess = JSON.parse(localStorage.getItem("tradeshalaStaffSession") || "null");
