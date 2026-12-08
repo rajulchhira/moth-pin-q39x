@@ -4523,3 +4523,4 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
 })();
+/* cache-bust desk302: CRM login surfaces password_reset_required when retired Rehan8055 is the only KV secret */

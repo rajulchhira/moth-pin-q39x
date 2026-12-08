@@ -85,7 +85,9 @@ test("staff login: OWNER_PASSWORD works, admin123 never does (even from a roster
 test("staff login: leaked Rehan8055 rejected; roster password works and is never echoed", async () => {
   const env = makeEnv();
   const leaked = await staffLogin(ctx(env, "POST", "/api/auth/staff-login", { email: "rehan@bizgarh.in", password: "Rehan8055" }));
-  assert.equal(leaked.status, 401);
+  // Fixture still has plaintext Rehan8055 — account needs a Control password reset (desk302).
+  assert.equal(leaked.status, 403);
+  assert.equal((await leaked.json()).code, "password_reset_required");
   const ok = await staffLogin(ctx(env, "POST", "/api/auth/staff-login", { email: "sub@example.com", password: "sub-pass-123" }));
   assert.equal(ok.status, 200);
   const text = await ok.text();
@@ -122,7 +124,9 @@ test("staff roster PUT hashes new passwords and ignores leaked defaults", async 
   const login = await staffLogin(ctx(env, "POST", "/api/auth/staff-login", { email: "sub@example.com", password: "brand-new-pass-9" }));
   assert.equal(login.status, 200);
   const rehan = await staffLogin(ctx(env, "POST", "/api/auth/staff-login", { email: "rehan@bizgarh.in", password: "Rehan8055" }));
-  assert.equal(rehan.status, 401);
+  // Leaked default ignored on write and cleared from legacy plaintext → reset required.
+  assert.ok(rehan.status === 401 || rehan.status === 403, "Rehan8055 must not sign in, got " + rehan.status);
+  assert.notEqual((await rehan.json()).ok, true);
 });
 
 test("staff can change their own password on the server", async () => {
