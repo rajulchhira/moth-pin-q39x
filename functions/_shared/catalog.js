@@ -436,13 +436,17 @@ export function staffPublicRoster(staff) {
     if (!row || typeof row !== "object") return null;
     const email = String(row.email || "").trim().toLowerCase();
     if (!email) return null;
+    const role = String(row.role || "subadmin");
+    // Editors never appear on the public experts strip — ignore any stale flag.
+    const showAsExpert = role === "editor" ? false : !!row.showAsExpert;
     return {
       email,
       name: String(row.name || ""),
-      role: String(row.role || "subadmin"),
+      role,
       status: String(row.status || "active"),
       googleAuth: !!row.googleAuth,
       creatorEnabled: !!row.creatorEnabled,
+      showAsExpert,
       photo: typeof row.photo === "string" && !row.photo.startsWith("data:") ? row.photo : "",
       referralCode: String(row.referralCode || ""),
       creatorId: String(row.creatorId || "")

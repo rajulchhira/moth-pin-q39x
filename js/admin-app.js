@@ -269,7 +269,8 @@ function instructorFaceFieldsHTML(pack, mode) {
       `).join("")}
     </div>` : ""}
     <label class="staff-create-check"><input type="checkbox" name="topRated" value="1" ${p.topRated ? "checked" : ""}> Top rated mentor badge</label>
-    <label class="staff-create-check"><input type="checkbox" name="showPublic" value="1" ${p.hidden ? "" : "checked"}> Show on the public Instructors page</label>`;
+    <label class="staff-create-check"><input type="checkbox" name="showAsExpert" value="1" ${p.showAsExpert ? "checked" : ""}> Show on public site as expert</label>
+    <p class="muted staff-create-wide">Off by default. Only turn this on when they should appear under “Learn from Stock Market Experts”. Staff who already teach a published course stay listed automatically.</p>`;
 }
 function staffFaceFromForm(f) {
   const langs = splitFaceList(f.languages && f.languages.value);
@@ -278,6 +279,8 @@ function staffFaceFromForm(f) {
     t: String((f["pillar" + i + "t"] && f["pillar" + i + "t"].value) || "").trim(),
     d: String((f["pillar" + i + "d"] && f["pillar" + i + "d"].value) || "").trim()
   })).filter((row) => row.t || row.d);
+  const showBox = f.showAsExpert || f.showPublic;
+  const showAsExpert = !!(showBox && (showBox.type === "checkbox" ? showBox.checked : showBox.value === "1"));
   return {
     title: String((f.title && f.title.value) || "").trim(),
     tag: String((f.tag && f.tag.value) || "").trim(),
@@ -287,7 +290,9 @@ function staffFaceFromForm(f) {
     tags,
     quote: String((f.quote && f.quote.value) || "").trim(),
     topRated: !!(f.topRated && (f.topRated.type === "checkbox" ? f.topRated.checked : f.topRated.value === "1")),
-    hidden: !(f.showPublic && (f.showPublic.type === "checkbox" ? f.showPublic.checked : f.showPublic.value === "1")),
+    showAsExpert,
+    // Keep instructor edit `hidden` in sync with the opt-in expert flag.
+    hidden: !showAsExpert,
     pillars
   };
 }
@@ -1042,7 +1047,7 @@ const VIEWS = {
     const create = AdminCore.can("staff", "create") ? `<form class="staff-create" id="addStaffForm">
       <header>
         <b>New sub-admin</b>
-        <p>This login is the meeting host. The same name, photo, bio, and stats fill their public instructor page — change those fields here.</p>
+        <p>This login is the meeting host. Name, photo, and bio can fill a public instructor page — but they only appear under “Learn from Stock Market Experts” when you enable that toggle (or when they teach a published course).</p>
       </header>
       <label>Full name
         <input name="name" required placeholder="e.g. Neha Kapoor" autocomplete="name">
@@ -1060,7 +1065,7 @@ const VIEWS = {
       <label class="staff-create-wide">Public bio
         <textarea name="bio" rows="3" placeholder="This is the paragraph under their name on the instructor page."></textarea>
       </label>
-      ${instructorFaceFieldsHTML({ languages: ["Hindi", "English"], topRated: false, hidden: false }, "short")}
+      ${instructorFaceFieldsHTML({ languages: ["Hindi", "English"], topRated: false, showAsExpert: false, hidden: true }, "short")}
       <label class="staff-create-check"><input type="checkbox" name="creatorEnabled" value="1" checked> Also let them sell as a creator</label>
       <button class="btn btn-primary" type="submit">Create sub-admin</button>
     </form>` : "";
@@ -1616,7 +1621,7 @@ function staffDrawer(email) {
       <input type="hidden" name="email" value="${adEsc(s.email)}">
       <input type="hidden" name="role" value="${adEsc(s.role)}">
       <h4>${isEditor ? "Editor profile" : "Public instructor page"}</h4>
-      <p class="muted">${isEditor ? "Editors use password login on /editor only. They do not appear on the public Instructors page." : "These fields are what students see on /instructor. Save here and that page updates."}</p>
+      <p class="muted">${isEditor ? "Editors use password login on /editor only. They never appear on the public experts / Instructors list." : "These fields are what students see on /instructor when this person is listed. The experts strip is opt-in — use the toggle below."}</p>
       <label>Display name</label><input name="name" value="${adEsc(s.name)}" required>
       ${(() => {
         const rawPhoto = String(s.photo || pack.photo || "").trim();
@@ -1630,12 +1635,12 @@ function staffDrawer(email) {
       ${preview}`;
       })()}
       <label>Bio</label><textarea name="bio" rows="4">${adEsc(s.bio || pack.bio || "")}</textarea>
-      ${instructorFaceFieldsHTML({ ...pack, tag: pack.tag, hidden: pack.hidden }, "full")}
+      ${isEditor ? "" : instructorFaceFieldsHTML({ ...pack, tag: pack.tag, showAsExpert: !!s.showAsExpert, hidden: !s.showAsExpert }, "full")}
       <h4>Account</h4>
       <label>Status</label><select name="status"><option ${s.status==="active"?"selected":""}>active</option><option ${s.status==="inactive"?"selected":""}>inactive</option><option ${s.status==="suspended"?"selected":""}>suspended</option></select>
       <label>Phone</label><input name="phone" value="${adEsc(s.phone)}">
       <label>Password reset</label><input name="password" placeholder="Leave blank to keep">
-      <label>Creator functionality</label><select name="creatorEnabled"><option value="1" ${s.creatorEnabled?"selected":""}>Enabled</option><option value="0" ${!s.creatorEnabled?"selected":""}>Disabled</option></select>
+      ${isEditor ? "" : `<label>Creator functionality</label><select name="creatorEnabled"><option value="1" ${s.creatorEnabled?"selected":""}>Enabled</option><option value="0" ${!s.creatorEnabled?"selected":""}>Disabled</option></select>`}
       ${s.creatorEnabled ? (() => {
         const prod = AdminCore.normalizeContentProduction(s.contentProduction);
         return `<h4>Content Production (Creator CRM)</h4>
@@ -2272,6 +2277,7 @@ function bindApp() {
         role: "editor",
         status: "active",
         creatorEnabled: false,
+        showAsExpert: false,
         permissions: {},
         created: AdminCore.now(),
         photoInlineDropped: false
@@ -2307,6 +2313,7 @@ function bindApp() {
         const row = AdminCore.normalizeStaff({
           name, email, password: f.password.value, role: "subadmin", status: "active",
           photo, bio, faceKey: instructorSlug(name),
+          showAsExpert: !!face.showAsExpert,
           creatorEnabled, referralCode: creatorEnabled ? code : "", creatorId: creatorEnabled ? "CR-"+code : "",
           permissions: { ...CREATOR_DEFAULT_PERMS }, created: AdminCore.now(),
           photoInlineDropped: false
@@ -2328,7 +2335,9 @@ function bindApp() {
         if (staffPush && !staffPush.ok && !staffPush.skipped) {
           toast("Saved locally — CRM sync failed, click Save again");
         } else {
-          toast("Sub-admin created · live in CRM & public page");
+          toast(face.showAsExpert
+            ? "Sub-admin created · listed as public expert"
+            : "Sub-admin created · not listed as public expert (opt-in off)");
         }
         try { window.dispatchEvent(new CustomEvent("bizgarh:staff", { detail: { email } })); } catch { /* ignore */ }
         paint();
@@ -2360,12 +2369,14 @@ function bindApp() {
       Object.keys(ADMIN_MODULES).forEach((m) => {
         perms[m] = ADMIN_MODULES[m].filter((a) => f["p_"+m+"_"+a]?.checked);
       });
-      const creatorEnabled = f.creatorEnabled.value === "1";
+      const keepRole = String(f.role?.value || row.role || "subadmin");
+      const creatorEnabled = keepRole === "editor" ? false : (f.creatorEnabled?.value === "1");
       const saveRow = async (photo) => {
         const name = String((f.name && f.name.value) || row.name || "").trim() || row.name;
         const bio = (f.bio?.value || "").trim();
-        const face = staffFaceFromForm(f);
-        const keepRole = String(f.role?.value || row.role || "subadmin");
+        const face = keepRole === "editor"
+          ? { showAsExpert: false, hidden: true }
+          : staffFaceFromForm(f);
         const next = AdminCore.normalizeStaff({
           ...row,
           name,
@@ -2376,6 +2387,7 @@ function bindApp() {
           bio,
           faceKey: row.faceKey || instructorSlug(row.name || name),
           password: f.password.value || row.password,
+          showAsExpert: keepRole === "editor" ? false : !!face.showAsExpert,
           creatorEnabled: keepRole === "editor" ? false : creatorEnabled,
           studentScope: f.studentScope?.value || row.studentScope || "own",
           totp: f.totp?.value === "1",
@@ -2392,7 +2404,7 @@ function bindApp() {
           } : (row.contentProduction || {})
         });
         AdminCore.saveStaff(next);
-        syncStaffInstructor(next, face);
+        if (keepRole !== "editor") syncStaffInstructor(next, face);
         if (creatorEnabled) {
           const aff = affiliates();
           if (!aff.some((a)=>a.email===email)) {
@@ -3248,3 +3260,5 @@ window.showAdmin = showAdmin;
 
 /* cache-bust desk303: hide anandbasu.official@gmail.com from Control/CRM counts & lists */
 /* cache-bust desk304: Editor CRM role + New editor form on Control > Admins */
+
+/* cache-bust desk305: Control Admins — Show on public site as expert toggle (default off); editors never listed */

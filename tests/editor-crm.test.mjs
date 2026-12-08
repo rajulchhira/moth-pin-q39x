@@ -202,14 +202,14 @@ test("editor cannot PUT staff roster; owner still can", async () => {
   assert.match(env.SALES.store.get(STAFF_KV_KEY), /"role":"editor"/);
 });
 
-test("desk304 cache-bust loads editor + shared auth assets", () => {
+test("desk305 cache-bust loads editor + shared auth assets", () => {
   const control = read("control.html");
   const creator = read("creator.html");
   const editor = read("editor.html");
-  assert.match(control, /\/js\/admin-core\.js\?v=desk304/);
-  assert.match(control, /\/js\/admin-app\.js\?v=desk304/);
-  assert.match(control, /\/js\/app\.js\?v=desk304/);
-  assert.match(creator, /\/js\/admin-core\.js\?v=desk304/);
-  assert.match(creator, /\/js\/app\.js\?v=desk304/);
+  assert.match(control, /\/js\/admin-core\.js\?v=desk305/);
+  assert.match(control, /\/js\/admin-app\.js\?v=desk305/);
+  assert.match(control, /\/js\/app\.js\?v=desk305/);
+  assert.match(creator, /\/js\/admin-core\.js\?v=desk305/);
+  assert.match(creator, /\/js\/app\.js\?v=desk305/);
   assert.match(editor, /\/js\/editor-crm\.js\?v=desk304/);
 });

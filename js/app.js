@@ -1916,6 +1916,7 @@ function applyPublicStaffRoster(roster, granted) {
         status: row.status || "active",
         googleAuth: !!row.googleAuth,
         creatorEnabled: !!row.creatorEnabled,
+        showAsExpert: !!row.showAsExpert,
         photo: row.photo || "",
         referralCode: row.referralCode || "",
         creatorId: row.creatorId || ""
@@ -1929,7 +1930,8 @@ function applyPublicStaffRoster(roster, granted) {
       role: row.role || prev.role,
       status: row.status || prev.status,
       googleAuth: row.googleAuth != null ? !!row.googleAuth : prev.googleAuth,
-      creatorEnabled: row.creatorEnabled != null ? !!row.creatorEnabled : prev.creatorEnabled
+      creatorEnabled: row.creatorEnabled != null ? !!row.creatorEnabled : prev.creatorEnabled,
+      showAsExpert: row.showAsExpert != null ? !!row.showAsExpert : !!prev.showAsExpert
     };
     if (row.photo && !String(row.photo).startsWith("data:")) next.photo = row.photo;
     if (row.referralCode) next.referralCode = row.referralCode;
@@ -3512,7 +3514,51 @@ function isDemoMentorEmail(email) {
 }
 
 /**
- * Homepage /instructors mentor list: one card per live Control sub-admin.
+ * True when this staff name is the instructor on at least one publicly listed course.
+ * Grandfathers existing experts (e.g. Rehan / Slingshot) without requiring the opt-in toggle.
+ */
+function staffHasPublishedInstructorCourses(raw) {
+  const names = new Set();
+  const display = String(raw?.name || "").trim();
+  if (display) names.add(display);
+  try {
+    const edit = typeof instructorEditFor === "function"
+      ? instructorEditFor(raw.name, raw.email)
+      : null;
+    const editName = String(edit?.name || "").trim();
+    if (editName) names.add(editName);
+  } catch { /* ignore */ }
+  if (!names.size) return false;
+  const courses = typeof allCourses === "function" ? allCourses() : [];
+  return courses.some((c) => {
+    if (!c) return false;
+    if (typeof isCoursePubliclyListed === "function" && !isCoursePubliclyListed(c)) return false;
+    if (c.unpublished || c.status === "unlisted" || c.deleted) return false;
+    return names.has(String(c.instructor || "").trim());
+  });
+}
+
+/**
+ * Public experts strip is opt-in (`showAsExpert`) — never auto-list new sub-admins/editors.
+ * Staff with published courses as instructor still show (keeps Rehan / Slingshot).
+ * Editors never show.
+ */
+function staffShowsOnPublicExperts(raw) {
+  if (!raw || !raw.name) return false;
+  const role = String(raw.role || "");
+  if (role === "owner" || role === "superadmin" || role === "editor") return false;
+  if (!(role === "subadmin" || role === "admin" || role === "creator" || raw.creatorEnabled)) return false;
+  if (raw.status === "suspended" || raw.status === "inactive") return false;
+  const mail = typeof normalizeMentorEmail === "function"
+    ? normalizeMentorEmail(raw.email)
+    : String(raw.email || "").trim().toLowerCase();
+  if (typeof isDemoMentorEmail === "function" && isDemoMentorEmail(mail || raw.email)) return false;
+  if (raw.showAsExpert) return true;
+  return staffHasPublishedInstructorCourses(raw);
+}
+
+/**
+ * Homepage /instructors mentor list: opt-in experts + published-course instructors.
  * Dedupes by canonical email, faceKey, and display-name slug so alias rows
  * (e.g. Rehan CRM login + Control email) never render twice.
  * Does not seed from MENTORS[] — purged demo mentors stay gone.
@@ -3528,15 +3574,9 @@ function allMentors() {
     return true;
   };
   staffRosterForMentors().forEach((raw) => {
-    if (!raw || !raw.name) return;
-    const role = String(raw.role || "");
-    if (role === "owner" || role === "superadmin") return;
-    if (!(role === "subadmin" || role === "admin" || role === "creator" || raw.creatorEnabled)) return;
-    if (raw.status === "suspended" || raw.status === "inactive") return;
+    if (!staffShowsOnPublicExperts(raw)) return;
     const mail = normalizeMentorEmail(raw.email);
-    if (isDemoMentorEmail(mail || raw.email)) return;
     const e = instructorEditFor(raw.name, mail || raw.email);
-    if (e.hidden) return;
     const displayName = e.name || raw.name;
     const nameSlug = instructorSlug(displayName);
     const slug = String(raw.faceKey || nameSlug || "").trim();
@@ -13675,3 +13715,5 @@ else setTimeout(startPublicBootThenReveal, 0);
 /* cache-bust desk297: Help Center — no fake success when desk email fails; clear error + KV-saved notice */
 /* cache-bust desk300: hide team test emails (rajul/bizgarh) from Control/CRM counts & lists */
 /* cache-bust desk303: hide anandbasu.official@gmail.com from Control/CRM counts & lists */
+
+/* cache-bust desk305: public experts opt-in (showAsExpert); hide new sub-admins/editors from homepage strip */
