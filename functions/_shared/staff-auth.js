@@ -80,20 +80,53 @@ export async function prepareStaffRosterForWrite(env, body) {
       row.passwordSalt = salt;
       row.passwordHash = await hashPassword(plain, salt, PBKDF2_ITERATIONS);
       row.passwordIterations = PBKDF2_ITERATIONS;
-    } else if (old.passwordHash) {
+    } else if (old.passwordHash && old.passwordSalt && !(await storedSecretIsLeaked(old))) {
       row.passwordSalt = old.passwordSalt;
       row.passwordHash = old.passwordHash;
       row.passwordIterations = old.passwordIterations;
-    } else if (old.password) {
-      // Legacy plaintext row from before this change → hash it now.
+    } else if (old.password && !isLeakedPassword(old.password)) {
+      // Legacy plaintext (non-leaked) → hash it now.
       const salt = generatePasswordSalt();
       row.passwordSalt = salt;
       row.passwordHash = await hashPassword(String(old.password), salt, PBKDF2_ITERATIONS);
       row.passwordIterations = PBKDF2_ITERATIONS;
+    } else {
+      // No usable secret: drop leaked plaintext / hashes of retired defaults so the
+      // next Control password reset can write a fresh hash (desk268 left CRM locked).
+      delete row.passwordSalt;
+      delete row.passwordHash;
+      delete row.passwordIterations;
     }
     staff.push(row);
   }
   return { ...(body || {}), staff };
+}
+
+const PASSWORD_RESET_REQUIRED = {
+  ok: false,
+  status: 403,
+  code: "password_reset_required",
+  error: "This password was retired for security. Ask the owner to set a new password in Control → Admins (edit the creator, Password reset), then sign in again."
+};
+
+/** True when the only stored secret is a retired default (plaintext or its PBKDF2 hash). */
+async function storedSecretIsLeaked(row) {
+  if (!row) return false;
+  if (row.password && isLeakedPassword(row.password)) return true;
+  if (row.passwordHash && row.passwordSalt) {
+    for (const leaked of LEAKED_PASSWORDS) {
+      if (await verifyPassword(leaked, {
+        passwordHash: row.passwordHash,
+        passwordSalt: row.passwordSalt,
+        iterations: row.passwordIterations || PBKDF2_ITERATIONS
+      })) return true;
+    }
+  }
+  return false;
+}
+
+function hasAnyPasswordMaterial(row) {
+  return !!(row && (row.passwordHash || row.password));
 }
 
 async function rowPasswordOk(row, password) {
@@ -105,7 +138,10 @@ async function rowPasswordOk(row, password) {
       iterations: row.passwordIterations || PBKDF2_ITERATIONS
     });
   }
-  if (row.password) return safeEqual(row.password, password); // legacy plaintext, hashed on next save
+  if (row.password) {
+    if (isLeakedPassword(row.password)) return false;
+    return safeEqual(row.password, password); // legacy plaintext, hashed on next save
+  }
   return false;
 }
 
@@ -155,11 +191,20 @@ export async function loginStaff(env, rawEmail, password) {
   const rows = Array.isArray(res && res.doc && res.doc.staff) ? res.doc.staff : [];
   // The owner signs in with OWNER_PASSWORD only — never a roster row.
   const row = email === ownerEmail ? null : (rows.find((r) => r && normEmail(r.email) === email) || null);
-  if (!row || !(await rowPasswordOk(row, pass))) {
+  if (!row) {
     await noteFail(env, email);
     if (email === ownerEmail && !ownerPass) {
       return { ok: false, status: 503, code: "owner_password_missing", error: "Owner password is not set yet. Add OWNER_PASSWORD in Cloudflare Pages settings, then redeploy." };
     }
+    return { ok: false, status: 401, code: "bad_credentials", error: "Wrong email or password" };
+  }
+  // desk268 retired admin123 / Rehan8055. If that is still the only secret in KV,
+  // every login fails — tell the user to reset instead of a generic wrong-password.
+  if (!hasAnyPasswordMaterial(row) || (await storedSecretIsLeaked(row))) {
+    return { ...PASSWORD_RESET_REQUIRED };
+  }
+  if (!(await rowPasswordOk(row, pass))) {
+    await noteFail(env, email);
     return { ok: false, status: 401, code: "bad_credentials", error: "Wrong email or password" };
   }
   const status = String(row.status || "active").toLowerCase();
