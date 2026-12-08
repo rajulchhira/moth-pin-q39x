@@ -975,6 +975,8 @@ AdminCore.normalizeStaff = (s) => {
   const permissions = role === "owner" || role === "superadmin"
     ? {}
     : (role === "editor" ? {} : (s.permissions || { ...CREATOR_DEFAULT_PERMS }));
+  // Opt-in only for the public "Learn from Stock Market Experts" strip (default off).
+  const showAsExpert = role === "editor" ? false : !!s.showAsExpert;
   return {
     ...s,
     email,
@@ -984,6 +986,7 @@ AdminCore.normalizeStaff = (s) => {
     photo: s.photo || "",
     bio: s.bio || "",
     faceKey: s.faceKey || "",
+    showAsExpert,
     creatorEnabled,
     creatorId: s.creatorId || (creatorEnabled ? "CR-" + s.email.slice(0, 4).toUpperCase() : ""),
     referralCode: s.referralCode || "",
@@ -2225,3 +2228,11 @@ window.CREATOR_DEFAULT_PERMS = CREATOR_DEFAULT_PERMS;
 window.commerceOnEnroll = commerceOnEnroll;
 
 /* cache-bust desk303: hide anandbasu.official@gmail.com from Control/CRM counts & lists */
+
+/* cache-bust desk305: normalizeStaff showAsExpert (editors forced false) */
+
+/* cache-bust desk306: shared Control desk bump with admin-app create-form photo removal */
+
+/* cache-bust desk307: shared Control desk bump with Admins create-form simplify */
+
+/* cache-bust desk308: shared Control desk bump with admin-app create-form restore */

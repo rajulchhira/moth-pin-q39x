@@ -3248,3 +3248,5 @@ window.showAdmin = showAdmin;
 
 /* cache-bust desk303: hide anandbasu.official@gmail.com from Control/CRM counts & lists */
 /* cache-bust desk304: Editor CRM role + New editor form on Control > Admins */
+
+/* cache-bust desk308: restore New sub-admin create form identical to main (revert desk306/307 UI) */

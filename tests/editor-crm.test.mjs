@@ -86,6 +86,9 @@ test("Control Admins can create editors (owner-only form)", () => {
   assert.match(app, /role:\s*"editor"/);
   assert.match(app, /Editors use the Editor CRM at \/editor/);
   assert.match(app, /Editors sign in at \/editor/);
+  assert.match(app, /New sub-admin/);
+  assert.match(app, /New editor/);
+
   const core = read("js/admin-core.js");
   assert.match(core, /role === "editor"/);
   assert.match(core, /AdminCore\.isEditorStaff/);
@@ -202,14 +205,14 @@ test("editor cannot PUT staff roster; owner still can", async () => {
   assert.match(env.SALES.store.get(STAFF_KV_KEY), /"role":"editor"/);
 });
 
-test("desk304 cache-bust loads editor + shared auth assets", () => {
+test("desk308 cache-bust loads editor + shared auth assets", () => {
   const control = read("control.html");
   const creator = read("creator.html");
   const editor = read("editor.html");
-  assert.match(control, /\/js\/admin-core\.js\?v=desk304/);
-  assert.match(control, /\/js\/admin-app\.js\?v=desk304/);
-  assert.match(control, /\/js\/app\.js\?v=desk304/);
-  assert.match(creator, /\/js\/admin-core\.js\?v=desk304/);
-  assert.match(creator, /\/js\/app\.js\?v=desk304/);
+  assert.match(control, /\/js\/admin-core\.js\?v=desk308/);
+  assert.match(control, /\/js\/admin-app\.js\?v=desk308/);
+  assert.match(control, /\/js\/app\.js\?v=desk308/);
+  assert.match(creator, /\/js\/admin-core\.js\?v=desk308/);
+  assert.match(creator, /\/js\/app\.js\?v=desk308/);
   assert.match(editor, /\/js\/editor-crm\.js\?v=desk304/);
 });
