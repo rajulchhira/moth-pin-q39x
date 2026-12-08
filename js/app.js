@@ -3539,7 +3539,8 @@ function staffHasPublishedInstructorCourses(raw) {
 }
 
 /**
- * Public experts strip is opt-in (`showAsExpert`) — never auto-list new sub-admins/editors.
+ * Public experts strip follows Control's existing "Show on the public Instructors page"
+ * checkbox (`showPublic` → instructor edit `hidden`, mirrored to staff `showAsExpert`).
  * Staff with published courses as instructor still show (keeps Rehan / Slingshot).
  * Editors never show.
  */
@@ -3553,8 +3554,16 @@ function staffShowsOnPublicExperts(raw) {
     ? normalizeMentorEmail(raw.email)
     : String(raw.email || "").trim().toLowerCase();
   if (typeof isDemoMentorEmail === "function" && isDemoMentorEmail(mail || raw.email)) return false;
+  if (staffHasPublishedInstructorCourses(raw)) return true;
   if (raw.showAsExpert) return true;
-  return staffHasPublishedInstructorCourses(raw);
+  try {
+    const edit = typeof instructorEditFor === "function"
+      ? instructorEditFor(raw.name, mail || raw.email)
+      : null;
+    // showPublic checkbox writes boolean `hidden` on the instructor face pack.
+    if (edit && typeof edit.hidden === "boolean") return !edit.hidden;
+  } catch { /* ignore */ }
+  return false;
 }
 
 /**
@@ -13722,4 +13731,6 @@ else setTimeout(startPublicBootThenReveal, 0);
 
 /* cache-bust desk307: shared desk bump with Admins create-form simplify */
 
-/* cache-bust desk308: restore Admins create form to main; keep experts opt-in filter */
+/* cache-bust desk309: restore Admins create form to main; keep experts opt-in filter */
+
+/* cache-bust desk309: experts strip honors Show on the public Instructors page (showPublic→hidden/showAsExpert) */
