@@ -13731,6 +13731,8 @@ else setTimeout(startPublicBootThenReveal, 0);
 
 /* cache-bust desk307: shared desk bump with Admins create-form simplify */
 
-/* cache-bust desk309: restore Admins create form to main; keep experts opt-in filter */
+/* cache-bust desk310: restore Admins create form to main; keep experts opt-in filter */
 
-/* cache-bust desk309: experts strip honors Show on the public Instructors page (showPublic→hidden/showAsExpert) */
+/* cache-bust desk310: experts strip honors Show on the public Instructors page (showPublic→hidden/showAsExpert) */
+
+/* cache-bust desk310: remove editor create form from Control > Admins */
