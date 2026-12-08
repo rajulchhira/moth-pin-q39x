@@ -121,12 +121,12 @@ test("owner Control password reset unlocks CRM login with the new password", asy
   assert.equal(body.staff.creatorEnabled, true);
 });
 
-test("desk306 cache-bust loads Creator CRM auth assets", () => {
+test("desk307 cache-bust loads Creator CRM auth assets", () => {
   const control = fs.readFileSync(path.join(ROOT, "control.html"), "utf8");
   const creator = fs.readFileSync(path.join(ROOT, "creator.html"), "utf8");
-  assert.match(control, /\/js\/admin-core\.js\?v=desk306/);
+  assert.match(control, /\/js\/admin-core\.js\?v=desk307/);
   assert.match(control, /\/js\/creator-crm\.js\?v=desk303/);
-  assert.match(control, /\/js\/admin-app\.js\?v=desk306/);
-  assert.match(creator, /\/js\/admin-core\.js\?v=desk306/);
+  assert.match(control, /\/js\/admin-app\.js\?v=desk307/);
+  assert.match(creator, /\/js\/admin-core\.js\?v=desk307/);
   assert.match(creator, /\/js\/creator-crm\.js\?v=desk303/);
 });

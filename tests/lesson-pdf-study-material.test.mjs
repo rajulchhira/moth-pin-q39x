@@ -394,6 +394,6 @@ test("drm.js fullscreen exit + portal hiding, CSS light-theme modal, and desk265
 
   // Cache-bust bumped to desk265
   assert.match(courseHtml, /\/css\/style\.css\?v=desk291/);
-  assert.match(courseHtml, /\/js\/app\.js\?v=desk306/);
+  assert.match(courseHtml, /\/js\/app\.js\?v=desk307/);
   assert.match(courseHtml, /\/js\/drm\.js\?v=desk267/);
 });

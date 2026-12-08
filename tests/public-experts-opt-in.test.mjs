@@ -19,12 +19,13 @@ test("Control Admins drawer has Show on public site as expert toggle default off
   const app = read("js/admin-app.js");
   assert.match(app, /Show on public site as expert/);
   assert.match(app, /name="showAsExpert"/);
-  assert.match(app, /showAsExpert:\s*false,\s*hidden:\s*true/);
-  assert.match(app, /showAsExpert:\s*!!face\.showAsExpert/);
+  assert.match(app, /showAsExpert:\s*keepRole === "editor" \? false : !!face\.showAsExpert/);
   assert.match(app, /showAsExpert:\s*false/);
   assert.doesNotMatch(app, /Show on the public Instructors page/);
-  // Editors never get the face/expert fields in the drawer.
+  // Expert toggle lives on Edit drawer, not on New creator create form.
   assert.match(app, /isEditor \? "" : instructorFaceFieldsHTML/);
+  assert.match(app, /New creator/);
+  assert.doesNotMatch(app.slice(app.indexOf('id="addStaffForm"'), app.indexOf('id="addEditorForm"')), /showAsExpert/);
 });
 
 test("normalizeStaff forces showAsExpert false for editors and defaults off", () => {
@@ -128,33 +129,47 @@ test("allMentors / staffShowsOnPublicExperts: opt-in, courses grandfather, edito
   );
 });
 
-test("desk306 cache-bust on public app.js and Control admin bundle", () => {
-  assert.match(read("index.html"), /\/js\/app\.js\?v=desk306/);
-  assert.match(read("control.html"), /\/js\/admin-app\.js\?v=desk306/);
-  assert.match(read("control.html"), /\/js\/admin-core\.js\?v=desk306/);
-  assert.match(read("control.html"), /\/js\/app\.js\?v=desk306/);
+test("desk307 cache-bust on public app.js and Control admin bundle", () => {
+  assert.match(read("index.html"), /\/js\/app\.js\?v=desk307/);
+  assert.match(read("control.html"), /\/js\/admin-app\.js\?v=desk307/);
+  assert.match(read("control.html"), /\/js\/admin-core\.js\?v=desk307/);
+  assert.match(read("control.html"), /\/js\/app\.js\?v=desk307/);
 });
 
-test("New sub-admin create form has no Host photo fields; edit drawer keeps photo upload", () => {
+test("Admins create UI is separate New creator / New editor with minimal fields", () => {
   const app = read("js/admin-app.js");
   const createStart = app.indexOf('id="addStaffForm"');
   const createEnd = app.indexOf('id="addEditorForm"');
   assert.ok(createStart > 0 && createEnd > createStart);
   const create = app.slice(createStart, createEnd);
-  assert.doesNotMatch(create, /Host photo/);
-  assert.doesNotMatch(create, /name="photo"/);
-  assert.doesNotMatch(create, /name="photoFile"/);
-  assert.match(create, /Public bio/);
-  assert.match(create, /showAsExpert/);
-  assert.match(create, /creatorEnabled/);
-  // Create path uses photoFor default avatar (no file upload).
-  assert.match(app, /Create form has no photo upload/);
-  assert.match(app, /photoFor\(name\)/);
-  // Edit drawer still has photo URL + file chooser (not shared create markup).
+  assert.match(create, /New creator/);
+  assert.match(create, /Create creator/);
+  assert.doesNotMatch(create, /New sub-admin|Host photo|Public bio|showAsExpert|creatorEnabled|Also let them sell/);
+  assert.doesNotMatch(create, /name="photo"|name="photoFile"|instructorFaceFieldsHTML/);
+  assert.match(create, /name="name"/);
+  assert.match(create, /name="email"/);
+  assert.match(create, /name="password"/);
+
+  const editorBlock = app.slice(createEnd, createEnd + 1200);
+  assert.match(editorBlock, /New editor/);
+  assert.match(editorBlock, /Create editor/);
+  assert.match(editorBlock, /name="name"/);
+  assert.match(editorBlock, /name="email"/);
+  assert.match(editorBlock, /name="password"/);
+  assert.doesNotMatch(editorBlock, /showAsExpert|Host photo|Public bio/);
+
+  // Create path forces creator + showAsExpert false; referral code auto.
+  assert.match(app, /New creator form is minimal/);
+  assert.match(app, /showAsExpert:\s*false/);
+  assert.match(app, /creatorEnabled = true/);
+  assert.match(app, /referralCode:\s*code/);
+
+  // Edit drawer still has photo + expert toggle (unchanged).
   const editStart = app.indexOf('id="editStaffForm"');
   assert.ok(editStart > 0);
-  const edit = app.slice(editStart, editStart + 2500);
+  const edit = app.slice(editStart, editStart + 4500);
   assert.match(edit, /Photo URL/);
   assert.match(edit, /Upload photo/);
-  assert.match(edit, /name="photoFile"/);
+  assert.match(edit, /instructorFaceFieldsHTML\(\{[\s\S]*showAsExpert:\s*!!s\.showAsExpert/);
+  assert.match(app, /Show on public site as expert/);
 });
