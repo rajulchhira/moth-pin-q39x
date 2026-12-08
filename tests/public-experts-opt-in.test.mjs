@@ -1,7 +1,8 @@
 /**
- * desk305+/desk308: public "Learn from Stock Market Experts" is opt-in /
- * published-course only. Control > Admins New sub-admin create form stays
- * identical to main (Host photo, Show on the public Instructors page, etc.).
+ * desk309: public "Learn from Stock Market Experts" follows the existing
+ * Control "Show on the public Instructors page" checkbox (showPublic →
+ * instructor edit.hidden + staff showAsExpert). Published-course instructors
+ * still grandfather. Editors never show. Create form UI stays as on main.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -29,13 +30,18 @@ test("New sub-admin create form matches main (Host photo + Instructors checkbox)
   assert.match(create, /Also let them sell as a creator/);
   assert.match(create, /Create sub-admin/);
   assert.doesNotMatch(create, /New creator|Create creator/);
-  // Shared face fields still use main label (create + edit).
   assert.match(app, /Show on the public Instructors page/);
   assert.match(app, /name="showPublic"/);
   assert.doesNotMatch(app, /Show on public site as expert/);
-  // New editor form still present as on main.
   assert.match(app, /id="addEditorForm"/);
   assert.match(app, /New editor/);
+});
+
+test("create + edit save mirror showPublic checkbox into showAsExpert", () => {
+  const app = read("js/admin-app.js");
+  assert.match(app, /showAsExpert:\s*!face\.hidden/);
+  assert.match(app, /showAsExpert:\s*keepRole === "editor" \? false : !face\.hidden/);
+  assert.match(app, /hidden:\s*!\(f\.showPublic/);
 });
 
 test("normalizeStaff forces showAsExpert false for editors and defaults off", () => {
@@ -56,24 +62,34 @@ test("staffPublicRoster projects showAsExpert and zeros it for editors", () => {
   assert.equal(by["rehan@x.com"].password, undefined);
 });
 
-test("allMentors / staffShowsOnPublicExperts: opt-in, courses grandfather, editors never", () => {
+test("allMentors / staffShowsOnPublicExperts: Instructors checkbox, courses, editors", () => {
   const appSrc = read("js/app.js");
   assert.match(appSrc, /function staffShowsOnPublicExperts/);
   assert.match(appSrc, /function staffHasPublishedInstructorCourses/);
   assert.match(appSrc, /if \(!staffShowsOnPublicExperts\(raw\)\) return;/);
   assert.match(appSrc, /role === "editor"/);
+  assert.match(appSrc, /typeof edit\.hidden === "boolean"/);
 
   const start = appSrc.indexOf("function staffHasPublishedInstructorCourses");
   const end = appSrc.indexOf("function allMentors()");
   assert.ok(start > 0 && end > start);
   const snippet = appSrc.slice(start, end);
+
+  const edits = {
+    "anandbasu.official@gmail.com": { hidden: false, name: "Anand Basu" },
+    "hidden@x.com": { hidden: true, name: "Hidden Host" }
+  };
   const sandbox = {
     allCourses: () => [
       { id: "slingshot", title: "Slingshot", instructor: "Rehan Khan", status: "published" },
       { id: "draft", title: "Draft", instructor: "Ghost", status: "unlisted", unpublished: true }
     ],
     isCoursePubliclyListed: (c) => !!(c && !c.unpublished && c.status !== "unlisted" && !c.deleted),
-    instructorEditFor: () => ({}),
+    instructorEditFor: (name, email) => {
+      const mail = String(email || "").trim().toLowerCase();
+      if (edits[mail]) return edits[mail];
+      return {};
+    },
     normalizeMentorEmail: (e) => String(e || "").trim().toLowerCase(),
     isDemoMentorEmail: () => false
   };
@@ -100,19 +116,30 @@ test("allMentors / staffShowsOnPublicExperts: opt-in, courses grandfather, edito
       creatorEnabled: true,
       showAsExpert: false
     }),
-    false,
-    "Anand (no published courses, no opt-in) must not show"
+    true,
+    "Anand shows when Instructors checkbox left him with hidden:false"
   );
   assert.equal(
     sandbox.staffShowsOnPublicExperts({
-      name: "Anand Basu",
-      email: "anandbasu.official@gmail.com",
+      name: "Hidden Host",
+      email: "hidden@x.com",
+      role: "subadmin",
+      status: "active",
+      showAsExpert: false
+    }),
+    false,
+    "unchecked Instructors checkbox (hidden:true) keeps them off experts"
+  );
+  assert.equal(
+    sandbox.staffShowsOnPublicExperts({
+      name: "Flag Only",
+      email: "flag@x.com",
       role: "subadmin",
       status: "active",
       showAsExpert: true
     }),
     true,
-    "Anand shows only when showAsExpert is set"
+    "staff.showAsExpert alone still works"
   );
   assert.equal(
     sandbox.staffShowsOnPublicExperts({
@@ -127,9 +154,9 @@ test("allMentors / staffShowsOnPublicExperts: opt-in, courses grandfather, edito
   );
 });
 
-test("desk308 cache-bust on public app.js and Control admin bundle", () => {
-  assert.match(read("index.html"), /\/js\/app\.js\?v=desk308/);
-  assert.match(read("control.html"), /\/js\/admin-app\.js\?v=desk308/);
-  assert.match(read("control.html"), /\/js\/admin-core\.js\?v=desk308/);
-  assert.match(read("control.html"), /\/js\/app\.js\?v=desk308/);
+test("desk309 cache-bust on public app.js and Control admin bundle", () => {
+  assert.match(read("index.html"), /\/js\/app\.js\?v=desk309/);
+  assert.match(read("control.html"), /\/js\/admin-app\.js\?v=desk309/);
+  assert.match(read("control.html"), /\/js\/admin-core\.js\?v=desk309/);
+  assert.match(read("control.html"), /\/js\/app\.js\?v=desk309/);
 });

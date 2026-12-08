@@ -2307,6 +2307,8 @@ function bindApp() {
         const row = AdminCore.normalizeStaff({
           name, email, password: f.password.value, role: "subadmin", status: "active",
           photo, bio, faceKey: instructorSlug(name),
+          // Mirror "Show on the public Instructors page" into experts strip flag.
+          showAsExpert: !face.hidden,
           creatorEnabled, referralCode: creatorEnabled ? code : "", creatorId: creatorEnabled ? "CR-"+code : "",
           permissions: { ...CREATOR_DEFAULT_PERMS }, created: AdminCore.now(),
           photoInlineDropped: false
@@ -2377,6 +2379,8 @@ function bindApp() {
           faceKey: row.faceKey || instructorSlug(row.name || name),
           password: f.password.value || row.password,
           creatorEnabled: keepRole === "editor" ? false : creatorEnabled,
+          // Same checkbox as create: showPublic → !hidden → experts strip.
+          showAsExpert: keepRole === "editor" ? false : !face.hidden,
           studentScope: f.studentScope?.value || row.studentScope || "own",
           totp: f.totp?.value === "1",
           permissions: keepRole === "editor" ? {} : perms,
@@ -3249,4 +3253,6 @@ window.showAdmin = showAdmin;
 /* cache-bust desk303: hide anandbasu.official@gmail.com from Control/CRM counts & lists */
 /* cache-bust desk304: Editor CRM role + New editor form on Control > Admins */
 
-/* cache-bust desk308: restore New sub-admin create form identical to main (revert desk306/307 UI) */
+/* cache-bust desk309: restore New sub-admin create form identical to main (revert desk306/307 UI) */
+
+/* cache-bust desk309: showPublic checkbox mirrors to showAsExpert for experts strip */
