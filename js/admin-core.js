@@ -150,7 +150,7 @@ AdminCore.setCrmViewAs = (staffOrEmail) => {
 AdminCore.staffHasCrm = (staff) => {
   if (!staff) return false;
   const n = AdminCore.normalizeStaff(staff);
-  if (n.role === "owner" || n.role === "superadmin") return false;
+  if (n.role === "owner" || n.role === "superadmin" || n.role === "editor") return false;
   return !!(n.creatorEnabled || n.role === "creator");
 };
 
@@ -850,6 +850,8 @@ AdminCore.can = (mod, action, staff) => {
   const s = staff || AdminCore.session();
   if (!s) return false;
   if (s.status === "suspended" || s.status === "inactive") return false;
+  // Editors never get Control module access — even if a stale permissions blob exists.
+  if (s.role === "editor" || (typeof AdminCore.isEditorStaff === "function" && AdminCore.isEditorStaff(s))) return false;
   if (s.role === "owner" || s.role === "superadmin" || (typeof isSuperAdminEmail === "function" && isSuperAdminEmail(s.email))) return true;
   const perms = s.permissions || CREATOR_DEFAULT_PERMS;
   const list = perms[mod] || [];
@@ -959,13 +961,20 @@ AdminCore.deleteStaff = (email) => {
 
 AdminCore.normalizeStaff = (s) => {
   if (!s) return s;
-  const creatorEnabled = s.creatorEnabled != null ? s.creatorEnabled : s.role === "creator";
   const email = AdminCore.brandEmail(s.email);
   let role = s.role;
   if (typeof isSuperAdminEmail === "function" && isSuperAdminEmail(email)) role = "superadmin";
   else if (role === "owner") role = "owner";
   else if (role === "superadmin") role = "superadmin";
+  else if (role === "editor") role = "editor";
   else role = "subadmin";
+  // Editors are desk-only: no Control modules, no creator selling, no public instructor page.
+  const creatorEnabled = role === "editor"
+    ? false
+    : (s.creatorEnabled != null ? s.creatorEnabled : s.role === "creator");
+  const permissions = role === "owner" || role === "superadmin"
+    ? {}
+    : (role === "editor" ? {} : (s.permissions || { ...CREATOR_DEFAULT_PERMS }));
   return {
     ...s,
     email,
@@ -982,13 +991,22 @@ AdminCore.normalizeStaff = (s) => {
     commission: s.commission || { type: "percent", newSale: 20, renewal: 10, start: "", end: "" },
     payout: s.payout || { method: "upi", upi: "", account: "" },
     contentProduction: AdminCore.normalizeContentProduction(s.contentProduction),
-    permissions: s.permissions || (role === "owner" || role === "superadmin" ? {} : { ...CREATOR_DEFAULT_PERMS }),
+    permissions,
     lastLogin: s.lastLogin || "",
     created: s.created || "2026-08-01T10:00:00.000Z",
     totp: !!s.totp,
     googleAuth: !!s.googleAuth || !s.password
   };
 };
+
+/** Video-editor staff row — Editor CRM only, never Control. */
+AdminCore.isEditorStaff = (staff) => {
+  if (!staff) return false;
+  const n = AdminCore.normalizeStaff(staff);
+  return n.role === "editor";
+};
+
+AdminCore.staffHasEditorCrm = (staff) => AdminCore.isEditorStaff(staff);
 
 AdminCore.normalizeContentProduction = (raw) => {
   const r = raw && typeof raw === "object" ? raw : {};

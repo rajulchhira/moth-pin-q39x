@@ -47,6 +47,7 @@ function roleOf(row, email) {
   const r = String((row && row.role) || "").toLowerCase();
   if (r === "owner" || r === "superadmin") return r;
   if (OWNER_EMAILS.has(email)) return "superadmin";
+  if (r === "editor") return "editor";
   return r || "subadmin";
 }
 

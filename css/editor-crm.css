@@ -1,0 +1,191 @@
+/* Editor CRM — light theme only (desk304). Reuses Creator CRM shell tokens. */
+html.editor-html,
+html.editor-html body.editor-body {
+  color-scheme: light;
+  background: #eef8ff;
+}
+
+html.editor-html {
+  --crm-bg: #ffffff;
+  --crm-bg-2: #f3f6fb;
+  --crm-panel: rgba(255, 255, 255, 0.72);
+  --crm-panel-2: rgba(255, 255, 255, 0.8);
+  --crm-line: rgba(15, 23, 42, 0.1);
+  --crm-ink: #1c2433;
+  --crm-muted: #64748b;
+  --crm-soft: #94a3b8;
+  --crm-side-bg: rgba(255, 255, 255, 0.5);
+  --crm-head-ink: #1c2433;
+  --crm-sub-ink: #64748b;
+  --crm-nav-on-bg: linear-gradient(135deg, rgba(94, 180, 255, 0.22), rgba(160, 140, 255, 0.18));
+  --crm-nav-on-ink: #1e293b;
+  --crm-login-card-bg: linear-gradient(165deg, rgba(255, 255, 255, 0.88), rgba(248, 250, 252, 0.92));
+  --crm-input-bg: rgba(255, 255, 255, 0.96);
+  --crm-panel-shadow: 0 12px 36px rgba(15, 23, 42, 0.08);
+  --crm-mesh-base: #eef8ff;
+  --ed-blue: #d9ecff;
+  --ed-peach: #ffe4d4;
+  --ed-green: #d8f5e4;
+  --ed-lavender: #e8e0ff;
+}
+
+.editor-workspace-label {
+  display: inline-block;
+  margin: 0 0 14px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--crm-muted);
+}
+
+.ed-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 0 0 28px;
+}
+
+@media (max-width: 640px) {
+  .ed-stat-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ed-stat-card {
+  border-radius: 18px;
+  padding: 22px 20px;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.04);
+  min-height: 120px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+}
+
+.ed-stat-card b {
+  font-size: clamp(2rem, 4vw, 2.6rem);
+  line-height: 1;
+  font-weight: 800;
+  color: #1c2433;
+  letter-spacing: -0.02em;
+}
+
+.ed-stat-card span {
+  font-size: 0.92rem;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.ed-stat-card.blue { background: var(--ed-blue); }
+.ed-stat-card.peach { background: var(--ed-peach); }
+.ed-stat-card.green { background: var(--ed-green); }
+.ed-stat-card.lavender { background: var(--ed-lavender); }
+
+.ed-panel {
+  background: var(--crm-panel);
+  border: 1px solid var(--crm-line);
+  border-radius: 16px;
+  padding: 18px;
+  box-shadow: var(--crm-panel-shadow);
+  margin-bottom: 18px;
+}
+
+.ed-panel h3 {
+  margin: 0 0 6px;
+  font-size: 1.05rem;
+}
+
+.ed-panel p.ed-lead {
+  margin: 0 0 16px;
+  color: var(--crm-muted);
+  font-size: 0.92rem;
+}
+
+.ed-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+}
+
+.ed-table th,
+.ed-table td {
+  text-align: left;
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--crm-line);
+  vertical-align: top;
+}
+
+.ed-table th {
+  color: var(--crm-muted);
+  font-weight: 700;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.ed-status {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: #eef2f7;
+  color: #475569;
+}
+
+.ed-status.pending_editing,
+.ed-status.changes_requested { background: #ffe4d4; color: #9a3412; }
+.ed-status.under_review { background: #e8e0ff; color: #5b21b6; }
+.ed-status.completed { background: #d8f5e4; color: #166534; }
+
+.ed-form-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: 1fr 1fr;
+}
+
+@media (max-width: 720px) {
+  .ed-form-grid { grid-template-columns: 1fr; }
+}
+
+.ed-form-grid label {
+  display: grid;
+  gap: 6px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--crm-muted);
+}
+
+.ed-form-grid label.wide { grid-column: 1 / -1; }
+
+.ed-form-grid input,
+.ed-form-grid select,
+.ed-form-grid textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--crm-line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--crm-input-bg);
+  color: var(--crm-ink);
+  font: inherit;
+}
+
+.ed-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.ed-empty {
+  padding: 24px 8px;
+  color: var(--crm-muted);
+  text-align: center;
+}
+
+.ed-nav-flat .crm-nav-item {
+  display: block;
+}

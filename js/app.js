@@ -651,6 +651,8 @@ function staffAccessRole(email) {
   if (row && row.status !== "suspended" && row.status !== "inactive" && row.status !== "blocked") {
     if (row.role === "owner") return "owner";
     if (row.role === "superadmin") return "superadmin";
+    // Editors use /editor only — never grant Control / public Admin panel.
+    if (row.role === "editor") return "";
     if (row.role === "subadmin" || row.role === "admin" || row.role === "creator") return "admin";
   }
   if (grantedAdminEmails().includes(e)) return "admin";

@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en" class="crm-html editor-html" data-crm-theme="light" style="background:#eef8ff;color-scheme:light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Editor CRM | Bizgarh</title>
+  <meta name="description" content="Bizgarh editor CRM — final video uploads, creator pipeline, and approval review.">
+  <script src="/js/seo.js?v=seo8" defer></script>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="/css/fonts.css?v=desk274">
+  <link rel="stylesheet" href="/css/creator-crm.css?v=desk304">
+  <link rel="stylesheet" href="/css/editor-crm.css?v=desk304">
+</head>
+<body class="crm-body editor-body">
+  <div class="crm-mesh" id="crmMesh" aria-hidden="true">
+    <div class="crm-mesh-layer crm-mesh-layer-a"></div>
+    <div class="crm-mesh-layer crm-mesh-layer-b"></div>
+    <div class="crm-mesh-waves" aria-hidden="true"></div>
+  </div>
+  <div id="edLogin" class="crm-login">
+    <form class="crm-login-card" id="edLoginForm" action="#" method="post" onsubmit="return false">
+      <div class="crm-brand">
+        <img src="/img/bizgarh-mark.svg" alt="" width="40" height="40">
+        <strong>Bizgarh</strong>
+      </div>
+      <h1>Editor CRM</h1>
+      <p class="crm-lead">Sign in with the editor login created in Control → Admins.</p>
+      <div class="crm-field">
+        <label for="edEmail">Bizgarh ID / Email</label>
+        <input id="edEmail" name="ed-bizgarh-id" type="text" value="" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="editor@bizgarh.in" required>
+      </div>
+      <div class="crm-field">
+        <label for="edPassword">Password</label>
+        <input id="edPassword" name="ed-bizgarh-pass" type="password" value="" autocomplete="new-password" required>
+      </div>
+      <p id="edLoginErr" class="crm-err" role="alert"></p>
+      <button type="button" class="crm-btn crm-btn-primary" id="edPassBtn">Open editor desk</button>
+    </form>
+  </div>
+
+  <div id="edApp" class="crm-app crm-hidden">
+    <div class="crm-scrim" id="edScrim" aria-hidden="true"></div>
+    <aside class="crm-side" aria-label="Editor menu">
+      <div class="crm-side-brand">
+        <img src="/img/bizgarh-mark.svg" alt="">
+        <span>Bizgarh</span>
+      </div>
+      <nav class="crm-nav" id="edSideNav"></nav>
+      <div class="crm-side-foot">
+        <div class="crm-side-foot-box">
+          <div class="crm-side-foot-label">Public Site</div>
+          <a class="crm-side-foot-link" href="/">Open public site</a>
+        </div>
+      </div>
+    </aside>
+
+    <div class="crm-main">
+      <header class="crm-top">
+        <div style="display:flex;align-items:flex-start;gap:10px">
+          <button type="button" class="crm-menu-btn" id="edMenuBtn" aria-label="Open menu"></button>
+          <div>
+            <h1 id="edPageTitle">Dashboard</h1>
+            <p class="crm-sub" id="edPageSub">Editor workspace for final video delivery</p>
+          </div>
+        </div>
+        <div class="crm-top-right">
+          <div class="crm-who" id="edWho"></div>
+        </div>
+      </header>
+      <div id="edView"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var files = [
+        "/js/app.js?v=desk304",
+        "/js/lms.js?v=desk295",
+        "/js/admin-core.js?v=desk304",
+        "/js/admin.js?v=desk267",
+        "/js/editor-crm.js?v=desk304"
+      ];
+      var i = 0;
+      function add(src, done) {
+        var s = document.createElement("script");
+        s.src = src;
+        s.onload = done;
+        s.onerror = done;
+        document.body.appendChild(s);
+      }
+      function next() {
+        if (i >= files.length) {
+          var btn = document.getElementById("edMenuBtn");
+          if (btn) btn.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
+          return;
+        }
+        add(files[i++], next);
+      }
+      next();
+    })();
+  </script>
+</body>
+</html>

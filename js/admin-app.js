@@ -739,6 +739,19 @@ function paint() {
     if (view) view.innerHTML = `<div class="ad-card"><h3>Sign in again</h3><p class="muted">The desk could not restore this session.</p></div>`;
     return;
   }
+  // Editors belong on /editor — never open Control for an editor session.
+  if (s.role === "editor" || (typeof AdminCore.isEditorStaff === "function" && AdminCore.isEditorStaff(s))) {
+    try { AdminCore.logout(); } catch (_) {}
+    const login = document.getElementById("staffLogin");
+    const app = document.getElementById("adminApp");
+    if (login && app) {
+      login.className = "ad-login";
+      app.className = "ad-app hidden";
+      const msg = document.getElementById("staffErr");
+      if (msg) msg.textContent = "Editors use the Editor CRM at /editor — not Control.";
+    }
+    return;
+  }
   window.__bgOAuthPending = false;
   document.getElementById("adminPill").textContent = AdminCore.isSuperAdmin() ? "Super Admin" : (AdminCore.isOwner() ? "Owner" : "Admin");
   const titles = {
@@ -1051,12 +1064,29 @@ const VIEWS = {
       <label class="staff-create-check"><input type="checkbox" name="creatorEnabled" value="1" checked> Also let them sell as a creator</label>
       <button class="btn btn-primary" type="submit">Create sub-admin</button>
     </form>` : "";
+    const createEditor = AdminCore.can("staff", "create") && AdminCore.isOwner() ? `<form class="staff-create" id="addEditorForm">
+      <header>
+        <b>New editor</b>
+        <p>Password login for the Editor CRM at <code>/editor</code>. Editors cannot open Control.</p>
+      </header>
+      <label>Full name
+        <input name="name" required placeholder="e.g. Priya Editor" autocomplete="name">
+      </label>
+      <label>Work email
+        <input name="email" type="email" required placeholder="editor@bizgarh.in" autocomplete="email">
+      </label>
+      <label>Password
+        <input name="password" type="password" required minlength="4" placeholder="They use this on /editor" autocomplete="new-password">
+      </label>
+      <button class="btn btn-primary" type="submit">Create editor</button>
+    </form>` : "";
     const cards = rows.map((n, i) => {
       const locked = n.role === "superadmin" || n.role === "owner";
-      const roleLabel = n.role === "superadmin" ? "Super admin" : (n.role === "owner" ? "Owner" : "Sub-admin");
+      const isEditor = n.role === "editor";
+      const roleLabel = n.role === "superadmin" ? "Super admin" : (n.role === "owner" ? "Owner" : (isEditor ? "Editor" : "Sub-admin"));
       const host = typeof deskHostOf === "function" ? deskHostOf(n.email, n.name) : n;
-      const pack = !locked && typeof instructorPack === "function" ? instructorPack(n.name) : null;
-      const pageHref = typeof instructorHref === "function" ? instructorHref(n.name) : "";
+      const pack = !locked && !isEditor && typeof instructorPack === "function" ? instructorPack(n.name) : null;
+      const pageHref = !isEditor && typeof instructorHref === "function" ? instructorHref(n.name) : "";
       return `<article class="staff-card" style="--i:${i}">
         ${typeof deskFaceHTML === "function" ? deskFaceHTML(host.name, host.photo) : ""}
         <div>
@@ -1064,7 +1094,7 @@ const VIEWS = {
           <span>${adEsc(n.email)}</span>
           <ul class="desk-meta">
             <li>${adEsc(roleLabel)}</li>
-            <li>${n.creatorEnabled ? "Creator" : "Host only"}</li>
+            <li>${isEditor ? "Editor CRM" : (n.creatorEnabled ? "Creator" : "Host only")}</li>
             ${pack ? `<li>${adEsc(pack.years || "—")} years</li>` : ""}
             ${pack ? `<li>${adEsc(pack.learners || "—")} learners</li>` : ""}
             <li>${n.lastLogin ? "Last in " + new Date(n.lastLogin).toLocaleDateString("en-IN") : "No login yet"}</li>
@@ -1081,7 +1111,7 @@ const VIEWS = {
       </article>`;
     }).join("");
     return `<section class="staff-desk">
-      <div class="staff-aside">${create}${grant}</div>
+      <div class="staff-aside">${create}${createEditor}${grant}</div>
       <div class="staff-list">${cards || `<div class="cb-empty-box"><p>No sub-admins yet.</p></div>`}</div>
     </section>`;
   },
@@ -1563,6 +1593,7 @@ function nPrice(id) { return Number(adCourse(id)?.price || 0); }
 function staffDrawer(email) {
   const s = AdminCore.normalizeStaff(AdminCore.staffRow(email));
   if (!s) return "";
+  const isEditor = s.role === "editor";
   const mods = Object.keys(ADMIN_MODULES);
   const logs = AdminCore.sessions().filter((x) => x.email === s.email).slice(0, 8);
   const summary = AdminCore.salesSummary({
@@ -1571,20 +1602,21 @@ function staffDrawer(email) {
     range: "all"
   });
   const pack = typeof instructorPack === "function" ? instructorPack(s.name) : {};
-  const pageHref = typeof instructorHref === "function" ? instructorHref(s.name) : "";
+  const pageHref = isEditor ? "" : (typeof instructorHref === "function" ? instructorHref(s.name) : "");
   return `<div class="ad-drawer" id="adDrawer"><div class="ad-drawer-card staff-drawer">
     <button class="btn btn-ghost" data-close-drawer>Close</button>
     <h3>${adEsc(s.name)}</h3>
     <p class="muted">${adEsc(s.email)} · ${adEsc(s.phone || "no phone")}</p>
     <p class="muted">Created ${new Date(s.created).toLocaleDateString("en-IN")} · Last login ${s.lastLogin ? new Date(s.lastLogin).toLocaleString("en-IN") : "—"}</p>
-    <p>Creator ${s.creatorEnabled ? "on" : "off"} · ID ${adEsc(s.creatorId || "—")} · Code <strong>${adEsc(s.referralCode || "—")}</strong></p>
-    <p>Sales ${summary.salesCount} · ${AdminCore.inr(summary.revenue)}</p>
+    <p>${isEditor ? "Role Editor · signs in at /editor" : `Creator ${s.creatorEnabled ? "on" : "off"} · ID ${adEsc(s.creatorId || "—")} · Code <strong>${adEsc(s.referralCode || "—")}</strong>`}</p>
+    ${isEditor ? "" : `<p>Sales ${summary.salesCount} · ${AdminCore.inr(summary.revenue)}</p>`}
     ${pageHref ? `<p><a class="btn btn-ghost" href="${adEsc(pageHref)}" target="_blank" rel="noopener">Open public instructor page</a></p>` : ""}
     <button class="btn btn-ghost" data-flog="${adEsc(s.email)}">Force logout</button>
     <form class="ad-form staff-face-form" id="editStaffForm">
       <input type="hidden" name="email" value="${adEsc(s.email)}">
-      <h4>Public instructor page</h4>
-      <p class="muted">These fields are what students see on /instructor. Save here and that page updates.</p>
+      <input type="hidden" name="role" value="${adEsc(s.role)}">
+      <h4>${isEditor ? "Editor profile" : "Public instructor page"}</h4>
+      <p class="muted">${isEditor ? "Editors use password login on /editor only. They do not appear on the public Instructors page." : "These fields are what students see on /instructor. Save here and that page updates."}</p>
       <label>Display name</label><input name="name" value="${adEsc(s.name)}" required>
       ${(() => {
         const rawPhoto = String(s.photo || pack.photo || "").trim();
@@ -2226,6 +2258,41 @@ function bindApp() {
       paint();
       return;
     }
+    if (f.id === "addEditorForm") {
+      e.preventDefault();
+      if (!AdminCore.isOwner()) { toast("Only the owner can create editors"); return; }
+      AdminCore.assert("staff", "create");
+      const email = f.email.value.trim().toLowerCase();
+      if (staffList().some((s) => String(s.email || "").toLowerCase() === email)) { toast("Email in use"); return; }
+      const name = f.name.value.trim();
+      const row = AdminCore.normalizeStaff({
+        name,
+        email,
+        password: f.password.value,
+        role: "editor",
+        status: "active",
+        creatorEnabled: false,
+        permissions: {},
+        created: AdminCore.now(),
+        photoInlineDropped: false
+      });
+      AdminCore.saveStaff(row);
+      AdminCore.audit("staff_create", email, "", "editor");
+      Promise.resolve(
+        typeof pushStaffRemote === "function"
+          ? pushStaffRemote({ silent: true }).catch(() => ({ ok: false }))
+          : { ok: true }
+      ).then((staffPush) => {
+        if (staffPush && !staffPush.ok && !staffPush.skipped) {
+          toast("Saved locally — sync failed, click Create again");
+        } else {
+          toast("Editor created · they sign in at /editor");
+        }
+        try { window.dispatchEvent(new CustomEvent("bizgarh:staff", { detail: { email } })); } catch { /* ignore */ }
+        paint();
+      });
+      return;
+    }
     if (f.id === "addStaffForm") {
       e.preventDefault();
       AdminCore.assert("staff","create");
@@ -2298,24 +2365,26 @@ function bindApp() {
         const name = String((f.name && f.name.value) || row.name || "").trim() || row.name;
         const bio = (f.bio?.value || "").trim();
         const face = staffFaceFromForm(f);
+        const keepRole = String(f.role?.value || row.role || "subadmin");
         const next = AdminCore.normalizeStaff({
           ...row,
           name,
+          role: keepRole,
           status: f.status.value,
           phone: f.phone.value,
           photo,
           bio,
           faceKey: row.faceKey || instructorSlug(row.name || name),
           password: f.password.value || row.password,
-          creatorEnabled,
-          studentScope: f.studentScope.value,
-          totp: f.totp.value === "1",
-          permissions: perms,
-          commission: { type: f.ctype.value, newSale: Number(f.newSale.value), renewal: Number(f.renewal.value), start: row.commission?.start || "", end: row.commission?.end || "" },
+          creatorEnabled: keepRole === "editor" ? false : creatorEnabled,
+          studentScope: f.studentScope?.value || row.studentScope || "own",
+          totp: f.totp?.value === "1",
+          permissions: keepRole === "editor" ? {} : perms,
+          commission: { type: f.ctype?.value || "percent", newSale: Number(f.newSale?.value || 20), renewal: Number(f.renewal?.value || 10), start: row.commission?.start || "", end: row.commission?.end || "" },
           referralCode: row.referralCode || (creatorEnabled ? makeCode(name.slice(0,5).toUpperCase()) : row.referralCode),
           creatorId: row.creatorId || (creatorEnabled ? "CR-" + (row.referralCode || "") : row.creatorId),
           photoInlineDropped: false,
-          contentProduction: creatorEnabled ? {
+          contentProduction: creatorEnabled && keepRole !== "editor" ? {
             scriptsPending: f.prodScriptsPending?.value,
             inEditing: f.prodInEditing?.value,
             awaitingApproval: f.prodAwaitingApproval?.value,
@@ -3118,6 +3187,11 @@ function bootAdminUi() {
       return Promise.resolve(AdminCore.login(e.target.email.value.trim().toLowerCase(), e.target.password.value, e.target.totp.value)).then((r) => {
         if (r.needTotp) { document.getElementById("totpWrap").classList.remove("hidden"); note(r.error); return; }
         if (!r.ok) { note(r.error); return; }
+        if (r.staff && (r.staff.role === "editor" || (typeof AdminCore.isEditorStaff === "function" && AdminCore.isEditorStaff(r.staff)))) {
+          try { AdminCore.logout(); } catch (_) {}
+          note("Editors sign in at /editor — not Control.");
+          return;
+        }
         note("Welcome");
         showAdmin();
       });
@@ -3173,3 +3247,4 @@ window.bootAdminUi = bootAdminUi;
 window.showAdmin = showAdmin;
 
 /* cache-bust desk303: hide anandbasu.official@gmail.com from Control/CRM counts & lists */
+/* cache-bust desk304: Editor CRM role + New editor form on Control > Admins */
