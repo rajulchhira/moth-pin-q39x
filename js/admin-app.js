@@ -269,8 +269,7 @@ function instructorFaceFieldsHTML(pack, mode) {
       `).join("")}
     </div>` : ""}
     <label class="staff-create-check"><input type="checkbox" name="topRated" value="1" ${p.topRated ? "checked" : ""}> Top rated mentor badge</label>
-    <label class="staff-create-check"><input type="checkbox" name="showAsExpert" value="1" ${p.showAsExpert ? "checked" : ""}> Show on public site as expert</label>
-    <p class="muted staff-create-wide">Off by default. Only turn this on when they should appear under “Learn from Stock Market Experts”. Staff who already teach a published course stay listed automatically.</p>`;
+    <label class="staff-create-check"><input type="checkbox" name="showPublic" value="1" ${p.hidden ? "" : "checked"}> Show on the public Instructors page</label>`;
 }
 function staffFaceFromForm(f) {
   const langs = splitFaceList(f.languages && f.languages.value);
@@ -279,8 +278,6 @@ function staffFaceFromForm(f) {
     t: String((f["pillar" + i + "t"] && f["pillar" + i + "t"].value) || "").trim(),
     d: String((f["pillar" + i + "d"] && f["pillar" + i + "d"].value) || "").trim()
   })).filter((row) => row.t || row.d);
-  const showBox = f.showAsExpert || f.showPublic;
-  const showAsExpert = !!(showBox && (showBox.type === "checkbox" ? showBox.checked : showBox.value === "1"));
   return {
     title: String((f.title && f.title.value) || "").trim(),
     tag: String((f.tag && f.tag.value) || "").trim(),
@@ -290,9 +287,7 @@ function staffFaceFromForm(f) {
     tags,
     quote: String((f.quote && f.quote.value) || "").trim(),
     topRated: !!(f.topRated && (f.topRated.type === "checkbox" ? f.topRated.checked : f.topRated.value === "1")),
-    showAsExpert,
-    // Keep instructor edit `hidden` in sync with the opt-in expert flag.
-    hidden: !showAsExpert,
+    hidden: !(f.showPublic && (f.showPublic.type === "checkbox" ? f.showPublic.checked : f.showPublic.value === "1")),
     pillars
   };
 }
@@ -1046,8 +1041,8 @@ const VIEWS = {
     </form>` : "";
     const create = AdminCore.can("staff", "create") ? `<form class="staff-create" id="addStaffForm">
       <header>
-        <b>New creator</b>
-        <p>Creates a Control + Creator CRM login. Referral code is generated automatically. Public expert listing stays off until you enable it in Edit.</p>
+        <b>New sub-admin</b>
+        <p>This login is the meeting host. The same name, photo, bio, and stats fill their public instructor page — change those fields here.</p>
       </header>
       <label>Full name
         <input name="name" required placeholder="e.g. Neha Kapoor" autocomplete="name">
@@ -1056,14 +1051,23 @@ const VIEWS = {
         <input name="email" type="email" required placeholder="neha@bizgarh.in" autocomplete="email">
       </label>
       <label>Password
-        <input name="password" type="password" required minlength="4" placeholder="They use this on /control or /creator" autocomplete="new-password">
+        <input name="password" type="password" required minlength="4" placeholder="They use this on /control" autocomplete="new-password">
       </label>
-      <button class="btn btn-primary" type="submit">Create creator</button>
+      <label>Host photo
+        <input name="photo" type="url" placeholder="https://…  square photo, or leave empty">
+        <input name="photoFile" type="file" accept="image/jpeg,image/png,image/webp,image/*">
+      </label>
+      <label class="staff-create-wide">Public bio
+        <textarea name="bio" rows="3" placeholder="This is the paragraph under their name on the instructor page."></textarea>
+      </label>
+      ${instructorFaceFieldsHTML({ languages: ["Hindi", "English"], topRated: false, hidden: false }, "short")}
+      <label class="staff-create-check"><input type="checkbox" name="creatorEnabled" value="1" checked> Also let them sell as a creator</label>
+      <button class="btn btn-primary" type="submit">Create sub-admin</button>
     </form>` : "";
     const createEditor = AdminCore.can("staff", "create") && AdminCore.isOwner() ? `<form class="staff-create" id="addEditorForm">
       <header>
         <b>New editor</b>
-        <p>Password login for the Editor CRM at <code>/editor</code> only. Editors cannot open Control and never appear as public experts.</p>
+        <p>Password login for the Editor CRM at <code>/editor</code>. Editors cannot open Control.</p>
       </header>
       <label>Full name
         <input name="name" required placeholder="e.g. Priya Editor" autocomplete="name">
@@ -1612,7 +1616,7 @@ function staffDrawer(email) {
       <input type="hidden" name="email" value="${adEsc(s.email)}">
       <input type="hidden" name="role" value="${adEsc(s.role)}">
       <h4>${isEditor ? "Editor profile" : "Public instructor page"}</h4>
-      <p class="muted">${isEditor ? "Editors use password login on /editor only. They never appear on the public experts / Instructors list." : "These fields are what students see on /instructor when this person is listed. The experts strip is opt-in — use the toggle below."}</p>
+      <p class="muted">${isEditor ? "Editors use password login on /editor only. They do not appear on the public Instructors page." : "These fields are what students see on /instructor. Save here and that page updates."}</p>
       <label>Display name</label><input name="name" value="${adEsc(s.name)}" required>
       ${(() => {
         const rawPhoto = String(s.photo || pack.photo || "").trim();
@@ -1626,12 +1630,12 @@ function staffDrawer(email) {
       ${preview}`;
       })()}
       <label>Bio</label><textarea name="bio" rows="4">${adEsc(s.bio || pack.bio || "")}</textarea>
-      ${isEditor ? "" : instructorFaceFieldsHTML({ ...pack, tag: pack.tag, showAsExpert: !!s.showAsExpert, hidden: !s.showAsExpert }, "full")}
+      ${instructorFaceFieldsHTML({ ...pack, tag: pack.tag, hidden: pack.hidden }, "full")}
       <h4>Account</h4>
       <label>Status</label><select name="status"><option ${s.status==="active"?"selected":""}>active</option><option ${s.status==="inactive"?"selected":""}>inactive</option><option ${s.status==="suspended"?"selected":""}>suspended</option></select>
       <label>Phone</label><input name="phone" value="${adEsc(s.phone)}">
       <label>Password reset</label><input name="password" placeholder="Leave blank to keep">
-      ${isEditor ? "" : `<label>Creator functionality</label><select name="creatorEnabled"><option value="1" ${s.creatorEnabled?"selected":""}>Enabled</option><option value="0" ${!s.creatorEnabled?"selected":""}>Disabled</option></select>`}
+      <label>Creator functionality</label><select name="creatorEnabled"><option value="1" ${s.creatorEnabled?"selected":""}>Enabled</option><option value="0" ${!s.creatorEnabled?"selected":""}>Disabled</option></select>
       ${s.creatorEnabled ? (() => {
         const prod = AdminCore.normalizeContentProduction(s.contentProduction);
         return `<h4>Content Production (Creator CRM)</h4>
@@ -2094,12 +2098,13 @@ function bindApp() {
     if (e.target.closest("[data-new-staff]")) {
       document.getElementById("adminView").insertAdjacentHTML("beforeend", `<div class="ad-drawer" id="adDrawer"><div class="ad-drawer-card">
         <button class="btn btn-ghost" data-close-drawer>Close</button>
-        <h3>New creator</h3>
+        <h3>Add sub-admin</h3>
         <form class="ad-form" id="addStaffForm">
           <input name="name" placeholder="Name" required>
           <input name="email" type="email" required>
           <input name="password" required minlength="4">
-          <button class="btn btn-primary">Create creator</button>
+          <select name="creatorEnabled"><option value="1">Creator on</option><option value="0">Creator off</option></select>
+          <button class="btn btn-primary">Create</button>
         </form></div></div>`);
       return;
     }
@@ -2267,7 +2272,6 @@ function bindApp() {
         role: "editor",
         status: "active",
         creatorEnabled: false,
-        showAsExpert: false,
         permissions: {},
         created: AdminCore.now(),
         photoInlineDropped: false
@@ -2294,28 +2298,27 @@ function bindApp() {
       AdminCore.assert("staff","create");
       const email = f.email.value.trim().toLowerCase();
       if (staffList().some((s)=>s.email===email)) { toast("Email in use"); return; }
-      // New creator form is minimal: name / email / password only. Creator + referral on;
-      // public expert listing stays off until Edit.
-      const creatorEnabled = true;
+      const creatorEnabled = f.creatorEnabled?.type === "checkbox" ? f.creatorEnabled.checked : f.creatorEnabled?.value === "1";
       const code = makeCode(f.name.value.trim().slice(0,5).toUpperCase());
-      const name = f.name.value.trim();
-      const photo = typeof photoFor === "function" ? photoFor(name) : "";
-      const face = { showAsExpert: false, hidden: true };
-      (async () => {
+      const finish = async (photo) => {
+        const name = f.name.value.trim();
+        const bio = (f.bio?.value || "").trim();
+        const face = staffFaceFromForm(f);
         const row = AdminCore.normalizeStaff({
           name, email, password: f.password.value, role: "subadmin", status: "active",
-          photo, bio: "", faceKey: instructorSlug(name),
-          showAsExpert: false,
-          creatorEnabled, referralCode: code, creatorId: "CR-" + code,
+          photo, bio, faceKey: instructorSlug(name),
+          creatorEnabled, referralCode: creatorEnabled ? code : "", creatorId: creatorEnabled ? "CR-"+code : "",
           permissions: { ...CREATOR_DEFAULT_PERMS }, created: AdminCore.now(),
           photoInlineDropped: false
         });
         AdminCore.saveStaff(row);
         syncStaffInstructor(row, face);
-        const aff = affiliates();
-        if (!aff.some((a)=>a.email===email)) {
-          aff.push({ email, name, code, rate: 20, status: "active", created: AdminCore.now() });
-          writeList(AFFILIATE_KEY, aff);
+        if (creatorEnabled) {
+          const aff = affiliates();
+          if (!aff.some((a)=>a.email===email)) {
+            aff.push({ email, name, code, rate: 20, status: "active", created: AdminCore.now() });
+            writeList(AFFILIATE_KEY, aff);
+          }
         }
         AdminCore.audit("staff_create", email, "", "subadmin");
         const [staffPush] = await Promise.all([
@@ -2325,11 +2328,24 @@ function bindApp() {
         if (staffPush && !staffPush.ok && !staffPush.skipped) {
           toast("Saved locally — CRM sync failed, click Save again");
         } else {
-          toast("Creator created · not listed as public expert (opt-in off)");
+          toast("Sub-admin created · live in CRM & public page");
         }
         try { window.dispatchEvent(new CustomEvent("bizgarh:staff", { detail: { email } })); } catch { /* ignore */ }
         paint();
-      })();
+      };
+      const fallbackPhoto = () => (f.photo?.value || "").trim() || (typeof photoFor === "function" ? photoFor(f.name.value.trim()) : "");
+      const file = f.photoFile?.files?.[0];
+      if (file) {
+        const compress = typeof readImageAsStaffPhoto === "function"
+          ? readImageAsStaffPhoto(file)
+          : Promise.reject(new Error("no compress"));
+        compress.then((dataUrl) => finish(dataUrl)).catch(() => {
+          toast("Could not compress photo — try a smaller image or paste a URL");
+          finish(fallbackPhoto());
+        });
+        return;
+      }
+      finish(fallbackPhoto());
     }
     if (f.id === "editStaffForm") {
       e.preventDefault();
@@ -2344,14 +2360,12 @@ function bindApp() {
       Object.keys(ADMIN_MODULES).forEach((m) => {
         perms[m] = ADMIN_MODULES[m].filter((a) => f["p_"+m+"_"+a]?.checked);
       });
-      const keepRole = String(f.role?.value || row.role || "subadmin");
-      const creatorEnabled = keepRole === "editor" ? false : (f.creatorEnabled?.value === "1");
+      const creatorEnabled = f.creatorEnabled.value === "1";
       const saveRow = async (photo) => {
         const name = String((f.name && f.name.value) || row.name || "").trim() || row.name;
         const bio = (f.bio?.value || "").trim();
-        const face = keepRole === "editor"
-          ? { showAsExpert: false, hidden: true }
-          : staffFaceFromForm(f);
+        const face = staffFaceFromForm(f);
+        const keepRole = String(f.role?.value || row.role || "subadmin");
         const next = AdminCore.normalizeStaff({
           ...row,
           name,
@@ -2362,7 +2376,6 @@ function bindApp() {
           bio,
           faceKey: row.faceKey || instructorSlug(row.name || name),
           password: f.password.value || row.password,
-          showAsExpert: keepRole === "editor" ? false : !!face.showAsExpert,
           creatorEnabled: keepRole === "editor" ? false : creatorEnabled,
           studentScope: f.studentScope?.value || row.studentScope || "own",
           totp: f.totp?.value === "1",
@@ -2379,7 +2392,7 @@ function bindApp() {
           } : (row.contentProduction || {})
         });
         AdminCore.saveStaff(next);
-        if (keepRole !== "editor") syncStaffInstructor(next, face);
+        syncStaffInstructor(next, face);
         if (creatorEnabled) {
           const aff = affiliates();
           if (!aff.some((a)=>a.email===email)) {
@@ -3236,8 +3249,4 @@ window.showAdmin = showAdmin;
 /* cache-bust desk303: hide anandbasu.official@gmail.com from Control/CRM counts & lists */
 /* cache-bust desk304: Editor CRM role + New editor form on Control > Admins */
 
-/* cache-bust desk305: Control Admins — Show on public site as expert toggle (default off); editors never listed */
-
-/* cache-bust desk306: New sub-admin create form — remove Host photo URL/file fields; default avatar on create */
-
-/* cache-bust desk307: Control Admins — separate New creator / New editor minimal create forms */
+/* cache-bust desk308: restore New sub-admin create form identical to main (revert desk306/307 UI) */

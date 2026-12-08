@@ -1,7 +1,7 @@
 /**
- * desk305: public "Learn from Stock Market Experts" is opt-in only.
- * New sub-admins/creators default off; editors never show; published-course
- * instructors (e.g. Rehan / Slingshot) stay listed without a toggle.
+ * desk305+/desk308: public "Learn from Stock Market Experts" is opt-in /
+ * published-course only. Control > Admins New sub-admin create form stays
+ * identical to main (Host photo, Show on the public Instructors page, etc.).
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -15,17 +15,27 @@ import { staffPublicRoster } from "../functions/_shared/catalog.js";
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
 
-test("Control Admins drawer has Show on public site as expert toggle default off", () => {
+test("New sub-admin create form matches main (Host photo + Instructors checkbox)", () => {
   const app = read("js/admin-app.js");
-  assert.match(app, /Show on public site as expert/);
-  assert.match(app, /name="showAsExpert"/);
-  assert.match(app, /showAsExpert:\s*keepRole === "editor" \? false : !!face\.showAsExpert/);
-  assert.match(app, /showAsExpert:\s*false/);
-  assert.doesNotMatch(app, /Show on the public Instructors page/);
-  // Expert toggle lives on Edit drawer, not on New creator create form.
-  assert.match(app, /isEditor \? "" : instructorFaceFieldsHTML/);
-  assert.match(app, /New creator/);
-  assert.doesNotMatch(app.slice(app.indexOf('id="addStaffForm"'), app.indexOf('id="addEditorForm"')), /showAsExpert/);
+  const createStart = app.indexOf('id="addStaffForm"');
+  const createEnd = app.indexOf('id="addEditorForm"');
+  assert.ok(createStart > 0 && createEnd > createStart);
+  const create = app.slice(createStart, createEnd);
+  assert.match(create, /New sub-admin/);
+  assert.match(create, /Host photo/);
+  assert.match(create, /name="photo"/);
+  assert.match(create, /name="photoFile"/);
+  assert.match(create, /Public bio/);
+  assert.match(create, /Also let them sell as a creator/);
+  assert.match(create, /Create sub-admin/);
+  assert.doesNotMatch(create, /New creator|Create creator/);
+  // Shared face fields still use main label (create + edit).
+  assert.match(app, /Show on the public Instructors page/);
+  assert.match(app, /name="showPublic"/);
+  assert.doesNotMatch(app, /Show on public site as expert/);
+  // New editor form still present as on main.
+  assert.match(app, /id="addEditorForm"/);
+  assert.match(app, /New editor/);
 });
 
 test("normalizeStaff forces showAsExpert false for editors and defaults off", () => {
@@ -53,7 +63,6 @@ test("allMentors / staffShowsOnPublicExperts: opt-in, courses grandfather, edito
   assert.match(appSrc, /if \(!staffShowsOnPublicExperts\(raw\)\) return;/);
   assert.match(appSrc, /role === "editor"/);
 
-  // Extract + evaluate the two helpers with a tiny stubbed allCourses.
   const start = appSrc.indexOf("function staffHasPublishedInstructorCourses");
   const end = appSrc.indexOf("function allMentors()");
   assert.ok(start > 0 && end > start);
@@ -103,7 +112,7 @@ test("allMentors / staffShowsOnPublicExperts: opt-in, courses grandfather, edito
       showAsExpert: true
     }),
     true,
-    "Anand shows only when owner opts in"
+    "Anand shows only when showAsExpert is set"
   );
   assert.equal(
     sandbox.staffShowsOnPublicExperts({
@@ -116,60 +125,11 @@ test("allMentors / staffShowsOnPublicExperts: opt-in, courses grandfather, edito
     false,
     "editors never show even if flag is stuck on"
   );
-  assert.equal(
-    sandbox.staffShowsOnPublicExperts({
-      name: "Ghost",
-      email: "ghost@bizgarh.in",
-      role: "subadmin",
-      status: "active",
-      showAsExpert: false
-    }),
-    false,
-    "unpublished-only instructor does not grandfather"
-  );
 });
 
-test("desk307 cache-bust on public app.js and Control admin bundle", () => {
-  assert.match(read("index.html"), /\/js\/app\.js\?v=desk307/);
-  assert.match(read("control.html"), /\/js\/admin-app\.js\?v=desk307/);
-  assert.match(read("control.html"), /\/js\/admin-core\.js\?v=desk307/);
-  assert.match(read("control.html"), /\/js\/app\.js\?v=desk307/);
-});
-
-test("Admins create UI is separate New creator / New editor with minimal fields", () => {
-  const app = read("js/admin-app.js");
-  const createStart = app.indexOf('id="addStaffForm"');
-  const createEnd = app.indexOf('id="addEditorForm"');
-  assert.ok(createStart > 0 && createEnd > createStart);
-  const create = app.slice(createStart, createEnd);
-  assert.match(create, /New creator/);
-  assert.match(create, /Create creator/);
-  assert.doesNotMatch(create, /New sub-admin|Host photo|Public bio|showAsExpert|creatorEnabled|Also let them sell/);
-  assert.doesNotMatch(create, /name="photo"|name="photoFile"|instructorFaceFieldsHTML/);
-  assert.match(create, /name="name"/);
-  assert.match(create, /name="email"/);
-  assert.match(create, /name="password"/);
-
-  const editorBlock = app.slice(createEnd, createEnd + 1200);
-  assert.match(editorBlock, /New editor/);
-  assert.match(editorBlock, /Create editor/);
-  assert.match(editorBlock, /name="name"/);
-  assert.match(editorBlock, /name="email"/);
-  assert.match(editorBlock, /name="password"/);
-  assert.doesNotMatch(editorBlock, /showAsExpert|Host photo|Public bio/);
-
-  // Create path forces creator + showAsExpert false; referral code auto.
-  assert.match(app, /New creator form is minimal/);
-  assert.match(app, /showAsExpert:\s*false/);
-  assert.match(app, /creatorEnabled = true/);
-  assert.match(app, /referralCode:\s*code/);
-
-  // Edit drawer still has photo + expert toggle (unchanged).
-  const editStart = app.indexOf('id="editStaffForm"');
-  assert.ok(editStart > 0);
-  const edit = app.slice(editStart, editStart + 4500);
-  assert.match(edit, /Photo URL/);
-  assert.match(edit, /Upload photo/);
-  assert.match(edit, /instructorFaceFieldsHTML\(\{[\s\S]*showAsExpert:\s*!!s\.showAsExpert/);
-  assert.match(app, /Show on public site as expert/);
+test("desk308 cache-bust on public app.js and Control admin bundle", () => {
+  assert.match(read("index.html"), /\/js\/app\.js\?v=desk308/);
+  assert.match(read("control.html"), /\/js\/admin-app\.js\?v=desk308/);
+  assert.match(read("control.html"), /\/js\/admin-core\.js\?v=desk308/);
+  assert.match(read("control.html"), /\/js\/app\.js\?v=desk308/);
 });

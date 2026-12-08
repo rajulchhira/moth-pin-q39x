@@ -2234,3 +2234,5 @@ window.commerceOnEnroll = commerceOnEnroll;
 /* cache-bust desk306: shared Control desk bump with admin-app create-form photo removal */
 
 /* cache-bust desk307: shared Control desk bump with Admins create-form simplify */
+
+/* cache-bust desk308: shared Control desk bump with admin-app create-form restore */
