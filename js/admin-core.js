@@ -2235,6 +2235,8 @@ window.commerceOnEnroll = commerceOnEnroll;
 
 /* cache-bust desk307: shared Control desk bump with Admins create-form simplify */
 
-/* cache-bust desk309: shared Control desk bump with admin-app create-form restore */
+/* cache-bust desk310: shared Control desk bump with admin-app create-form restore */
 
-/* cache-bust desk309: shared Control desk bump — Instructors checkbox drives experts strip */
+/* cache-bust desk310: shared Control desk bump — Instructors checkbox drives experts strip */
+
+/* cache-bust desk310: remove editor create form from Control > Admins */

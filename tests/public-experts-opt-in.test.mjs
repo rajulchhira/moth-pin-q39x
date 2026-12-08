@@ -1,5 +1,5 @@
 /**
- * desk309: public "Learn from Stock Market Experts" follows the existing
+ * desk310: public "Learn from Stock Market Experts" follows the existing
  * Control "Show on the public Instructors page" checkbox (showPublic →
  * instructor edit.hidden + staff showAsExpert). Published-course instructors
  * still grandfather. Editors never show. Create form UI stays as on main.
@@ -19,7 +19,7 @@ const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
 test("New sub-admin create form matches main (Host photo + Instructors checkbox)", () => {
   const app = read("js/admin-app.js");
   const createStart = app.indexOf('id="addStaffForm"');
-  const createEnd = app.indexOf('id="addEditorForm"');
+  const createEnd = app.indexOf("const cards = rows.map");
   assert.ok(createStart > 0 && createEnd > createStart);
   const create = app.slice(createStart, createEnd);
   assert.match(create, /New sub-admin/);
@@ -29,12 +29,11 @@ test("New sub-admin create form matches main (Host photo + Instructors checkbox)
   assert.match(create, /Public bio/);
   assert.match(create, /Also let them sell as a creator/);
   assert.match(create, /Create sub-admin/);
-  assert.doesNotMatch(create, /New creator|Create creator/);
+  assert.doesNotMatch(create, /New creator|Create creator|New editor|Create editor|addEditorForm/);
   assert.match(app, /Show on the public Instructors page/);
   assert.match(app, /name="showPublic"/);
   assert.doesNotMatch(app, /Show on public site as expert/);
-  assert.match(app, /id="addEditorForm"/);
-  assert.match(app, /New editor/);
+  assert.doesNotMatch(app, /id="addEditorForm"|New editor|Create editor/);
 });
 
 test("create + edit save mirror showPublic checkbox into showAsExpert", () => {
@@ -154,9 +153,9 @@ test("allMentors / staffShowsOnPublicExperts: Instructors checkbox, courses, edi
   );
 });
 
-test("desk309 cache-bust on public app.js and Control admin bundle", () => {
-  assert.match(read("index.html"), /\/js\/app\.js\?v=desk309/);
-  assert.match(read("control.html"), /\/js\/admin-app\.js\?v=desk309/);
-  assert.match(read("control.html"), /\/js\/admin-core\.js\?v=desk309/);
-  assert.match(read("control.html"), /\/js\/app\.js\?v=desk309/);
+test("desk310 cache-bust on public app.js and Control admin bundle", () => {
+  assert.match(read("index.html"), /\/js\/app\.js\?v=desk310/);
+  assert.match(read("control.html"), /\/js\/admin-app\.js\?v=desk310/);
+  assert.match(read("control.html"), /\/js\/admin-core\.js\?v=desk310/);
+  assert.match(read("control.html"), /\/js\/app\.js\?v=desk310/);
 });

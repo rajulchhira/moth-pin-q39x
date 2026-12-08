@@ -1064,22 +1064,6 @@ const VIEWS = {
       <label class="staff-create-check"><input type="checkbox" name="creatorEnabled" value="1" checked> Also let them sell as a creator</label>
       <button class="btn btn-primary" type="submit">Create sub-admin</button>
     </form>` : "";
-    const createEditor = AdminCore.can("staff", "create") && AdminCore.isOwner() ? `<form class="staff-create" id="addEditorForm">
-      <header>
-        <b>New editor</b>
-        <p>Password login for the Editor CRM at <code>/editor</code>. Editors cannot open Control.</p>
-      </header>
-      <label>Full name
-        <input name="name" required placeholder="e.g. Priya Editor" autocomplete="name">
-      </label>
-      <label>Work email
-        <input name="email" type="email" required placeholder="editor@bizgarh.in" autocomplete="email">
-      </label>
-      <label>Password
-        <input name="password" type="password" required minlength="4" placeholder="They use this on /editor" autocomplete="new-password">
-      </label>
-      <button class="btn btn-primary" type="submit">Create editor</button>
-    </form>` : "";
     const cards = rows.map((n, i) => {
       const locked = n.role === "superadmin" || n.role === "owner";
       const isEditor = n.role === "editor";
@@ -1111,7 +1095,7 @@ const VIEWS = {
       </article>`;
     }).join("");
     return `<section class="staff-desk">
-      <div class="staff-aside">${create}${createEditor}${grant}</div>
+      <div class="staff-aside">${create}${grant}</div>
       <div class="staff-list">${cards || `<div class="cb-empty-box"><p>No sub-admins yet.</p></div>`}</div>
     </section>`;
   },
@@ -2258,41 +2242,6 @@ function bindApp() {
       paint();
       return;
     }
-    if (f.id === "addEditorForm") {
-      e.preventDefault();
-      if (!AdminCore.isOwner()) { toast("Only the owner can create editors"); return; }
-      AdminCore.assert("staff", "create");
-      const email = f.email.value.trim().toLowerCase();
-      if (staffList().some((s) => String(s.email || "").toLowerCase() === email)) { toast("Email in use"); return; }
-      const name = f.name.value.trim();
-      const row = AdminCore.normalizeStaff({
-        name,
-        email,
-        password: f.password.value,
-        role: "editor",
-        status: "active",
-        creatorEnabled: false,
-        permissions: {},
-        created: AdminCore.now(),
-        photoInlineDropped: false
-      });
-      AdminCore.saveStaff(row);
-      AdminCore.audit("staff_create", email, "", "editor");
-      Promise.resolve(
-        typeof pushStaffRemote === "function"
-          ? pushStaffRemote({ silent: true }).catch(() => ({ ok: false }))
-          : { ok: true }
-      ).then((staffPush) => {
-        if (staffPush && !staffPush.ok && !staffPush.skipped) {
-          toast("Saved locally — sync failed, click Create again");
-        } else {
-          toast("Editor created · they sign in at /editor");
-        }
-        try { window.dispatchEvent(new CustomEvent("bizgarh:staff", { detail: { email } })); } catch { /* ignore */ }
-        paint();
-      });
-      return;
-    }
     if (f.id === "addStaffForm") {
       e.preventDefault();
       AdminCore.assert("staff","create");
@@ -3251,8 +3200,10 @@ window.bootAdminUi = bootAdminUi;
 window.showAdmin = showAdmin;
 
 /* cache-bust desk303: hide anandbasu.official@gmail.com from Control/CRM counts & lists */
-/* cache-bust desk304: Editor CRM role + New editor form on Control > Admins */
+/* cache-bust desk304: Editor CRM role + editor create form on Control > Admins */
 
-/* cache-bust desk309: restore New sub-admin create form identical to main (revert desk306/307 UI) */
+/* cache-bust desk310: remove editor create form from Control > Admins */
 
-/* cache-bust desk309: showPublic checkbox mirrors to showAsExpert for experts strip */
+/* cache-bust desk310: restore New sub-admin create form identical to main (revert desk306/307 UI) */
+
+/* cache-bust desk310: showPublic checkbox mirrors to showAsExpert for experts strip */
