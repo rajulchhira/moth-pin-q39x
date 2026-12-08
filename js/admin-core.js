@@ -2230,3 +2230,5 @@ window.commerceOnEnroll = commerceOnEnroll;
 /* cache-bust desk303: hide anandbasu.official@gmail.com from Control/CRM counts & lists */
 
 /* cache-bust desk305: normalizeStaff showAsExpert (editors forced false) */
+
+/* cache-bust desk306: shared Control desk bump with admin-app create-form photo removal */

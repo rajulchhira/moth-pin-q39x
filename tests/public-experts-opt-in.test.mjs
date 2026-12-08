@@ -128,9 +128,33 @@ test("allMentors / staffShowsOnPublicExperts: opt-in, courses grandfather, edito
   );
 });
 
-test("desk305 cache-bust on public app.js and Control admin bundle", () => {
-  assert.match(read("index.html"), /\/js\/app\.js\?v=desk305/);
-  assert.match(read("control.html"), /\/js\/admin-app\.js\?v=desk305/);
-  assert.match(read("control.html"), /\/js\/admin-core\.js\?v=desk305/);
-  assert.match(read("control.html"), /\/js\/app\.js\?v=desk305/);
+test("desk306 cache-bust on public app.js and Control admin bundle", () => {
+  assert.match(read("index.html"), /\/js\/app\.js\?v=desk306/);
+  assert.match(read("control.html"), /\/js\/admin-app\.js\?v=desk306/);
+  assert.match(read("control.html"), /\/js\/admin-core\.js\?v=desk306/);
+  assert.match(read("control.html"), /\/js\/app\.js\?v=desk306/);
+});
+
+test("New sub-admin create form has no Host photo fields; edit drawer keeps photo upload", () => {
+  const app = read("js/admin-app.js");
+  const createStart = app.indexOf('id="addStaffForm"');
+  const createEnd = app.indexOf('id="addEditorForm"');
+  assert.ok(createStart > 0 && createEnd > createStart);
+  const create = app.slice(createStart, createEnd);
+  assert.doesNotMatch(create, /Host photo/);
+  assert.doesNotMatch(create, /name="photo"/);
+  assert.doesNotMatch(create, /name="photoFile"/);
+  assert.match(create, /Public bio/);
+  assert.match(create, /showAsExpert/);
+  assert.match(create, /creatorEnabled/);
+  // Create path uses photoFor default avatar (no file upload).
+  assert.match(app, /Create form has no photo upload/);
+  assert.match(app, /photoFor\(name\)/);
+  // Edit drawer still has photo URL + file chooser (not shared create markup).
+  const editStart = app.indexOf('id="editStaffForm"');
+  assert.ok(editStart > 0);
+  const edit = app.slice(editStart, editStart + 2500);
+  assert.match(edit, /Photo URL/);
+  assert.match(edit, /Upload photo/);
+  assert.match(edit, /name="photoFile"/);
 });

@@ -1047,7 +1047,7 @@ const VIEWS = {
     const create = AdminCore.can("staff", "create") ? `<form class="staff-create" id="addStaffForm">
       <header>
         <b>New sub-admin</b>
-        <p>This login is the meeting host. Name, photo, and bio can fill a public instructor page — but they only appear under “Learn from Stock Market Experts” when you enable that toggle (or when they teach a published course).</p>
+        <p>This login is the meeting host. Name and bio can fill a public instructor page — but they only appear under “Learn from Stock Market Experts” when you enable that toggle (or when they teach a published course). Add a photo later from Edit.</p>
       </header>
       <label>Full name
         <input name="name" required placeholder="e.g. Neha Kapoor" autocomplete="name">
@@ -1057,10 +1057,6 @@ const VIEWS = {
       </label>
       <label>Password
         <input name="password" type="password" required minlength="4" placeholder="They use this on /control" autocomplete="new-password">
-      </label>
-      <label>Host photo
-        <input name="photo" type="url" placeholder="https://…  square photo, or leave empty">
-        <input name="photoFile" type="file" accept="image/jpeg,image/png,image/webp,image/*">
       </label>
       <label class="staff-create-wide">Public bio
         <textarea name="bio" rows="3" placeholder="This is the paragraph under their name on the instructor page."></textarea>
@@ -2306,10 +2302,12 @@ function bindApp() {
       if (staffList().some((s)=>s.email===email)) { toast("Email in use"); return; }
       const creatorEnabled = f.creatorEnabled?.type === "checkbox" ? f.creatorEnabled.checked : f.creatorEnabled?.value === "1";
       const code = makeCode(f.name.value.trim().slice(0,5).toUpperCase());
-      const finish = async (photo) => {
-        const name = f.name.value.trim();
-        const bio = (f.bio?.value || "").trim();
-        const face = staffFaceFromForm(f);
+      const name = f.name.value.trim();
+      const bio = (f.bio?.value || "").trim();
+      const face = staffFaceFromForm(f);
+      // Create form has no photo upload — default avatar; owners add a DP later via Edit.
+      const photo = typeof photoFor === "function" ? photoFor(name) : "";
+      (async () => {
         const row = AdminCore.normalizeStaff({
           name, email, password: f.password.value, role: "subadmin", status: "active",
           photo, bio, faceKey: instructorSlug(name),
@@ -2341,20 +2339,7 @@ function bindApp() {
         }
         try { window.dispatchEvent(new CustomEvent("bizgarh:staff", { detail: { email } })); } catch { /* ignore */ }
         paint();
-      };
-      const fallbackPhoto = () => (f.photo?.value || "").trim() || (typeof photoFor === "function" ? photoFor(f.name.value.trim()) : "");
-      const file = f.photoFile?.files?.[0];
-      if (file) {
-        const compress = typeof readImageAsStaffPhoto === "function"
-          ? readImageAsStaffPhoto(file)
-          : Promise.reject(new Error("no compress"));
-        compress.then((dataUrl) => finish(dataUrl)).catch(() => {
-          toast("Could not compress photo — try a smaller image or paste a URL");
-          finish(fallbackPhoto());
-        });
-        return;
-      }
-      finish(fallbackPhoto());
+      })();
     }
     if (f.id === "editStaffForm") {
       e.preventDefault();
@@ -3262,3 +3247,5 @@ window.showAdmin = showAdmin;
 /* cache-bust desk304: Editor CRM role + New editor form on Control > Admins */
 
 /* cache-bust desk305: Control Admins — Show on public site as expert toggle (default off); editors never listed */
+
+/* cache-bust desk306: New sub-admin create form — remove Host photo URL/file fields; default avatar on create */
