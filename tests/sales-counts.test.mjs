@@ -257,6 +257,8 @@ test("isPaidOrder excludes demo, refunded, grant, and ₹0 non-coupon rows but k
   assert.equal(isPaidOrder({ id: "ord-4", email: "bizgarh@gmail.com", amount: 449, net: 449, source: "grant", status: "PAID" }), false);
   assert.equal(isPaidOrder({ id: "ord-4b", email: "bizgarh@gmail.com", amount: 449, net: 449, status: "PAID" }), false, "team hide-count email never counts as paid sale");
   assert.equal(isPaidOrder({ id: "ord-4c", email: "RajulChhira1@gmail.com", amount: 999, net: 999, status: "PAID" }), false, "rajul team email case-insensitive hide");
+  assert.equal(isPaidOrder({ id: "ord-4d", email: "AnandBasu.Official@Gmail.com", amount: 449, net: 449, status: "PAID" }), false, "anandbasu hide-count email never counts as paid sale");
+  assert.equal(isPaidOrder({ id: "ord-4e", email: "anandbasu.official@gmail.com", amount: 0, net: 0, source: "grant", status: "PAID" }), false, "anandbasu grant order excluded");
   assert.equal(isPaidOrder({ id: "ord-5", email: "real@example.com", amount: 449, net: 449, status: "REFUNDED" }), false);
   assert.equal(isPaidOrder({ id: "ord-6", email: "riya@gmail.com", amount: 449, net: 449, status: "PAID" }), false);
 });
@@ -299,7 +301,10 @@ test("AdminCore.scope.students filters demo learners, team hide-count emails, an
   assert.equal(k.students, scoped.length, "Control KPI students matches Students table row count");
   assert.equal(AdminCore.isHiddenCountEmail("Bizgarh@Gmail.com"), true);
   assert.equal(AdminCore.isHiddenCountEmail("rajulchhira1@gmail.com"), true);
+  assert.equal(AdminCore.isHiddenCountEmail("AnandBasu.Official@Gmail.com"), true);
   assert.equal(AdminCore.isTestAccessEmail("bizgarh@gmail.com"), false, "team hide-count is not unlock-all test-access");
+  assert.equal(AdminCore.isTestAccessEmail("anandbasu.official@gmail.com"), false, "anandbasu hide-count is not unlock-all test-access");
   assert.equal(AdminCore.isPurgeableDemoEmail("bizgarh@gmail.com"), false, "team hide-count must not be purged from localStorage");
+  assert.equal(AdminCore.isPurgeableDemoEmail("anandbasu.official@gmail.com"), false, "anandbasu must not be purged from localStorage");
 });
 

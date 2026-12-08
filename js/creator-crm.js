@@ -89,7 +89,8 @@
   const CRM_HIDDEN_COUNT_EMAILS = new Set([
     "saurabh.rajak.9@gmail.com",
     "rajulchhira1@gmail.com",
-    "bizgarh@gmail.com"
+    "bizgarh@gmail.com",
+    "anandbasu.official@gmail.com"
   ]);
   const CRM_TEST_ACCESS_EMAILS = new Set([
     "saurabh.rajak.9@gmail.com"
@@ -4524,3 +4525,4 @@
   else boot();
 })();
 /* cache-bust desk302: CRM login surfaces password_reset_required when retired Rehan8055 is the only KV secret */
+/* cache-bust desk303: hide anandbasu.official@gmail.com from Control/CRM counts & lists */

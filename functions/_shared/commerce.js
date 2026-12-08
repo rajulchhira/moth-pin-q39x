@@ -39,7 +39,8 @@ const DEMO_LEARNER_EMAILS = new Set([
 export const HIDDEN_COUNT_EMAILS = new Set([
   "saurabh.rajak.9@gmail.com",
   "rajulchhira1@gmail.com",
-  "bizgarh@gmail.com"
+  "bizgarh@gmail.com",
+  "anandbasu.official@gmail.com"
 ]);
 
 /** Internal QA unlock-all accounts: every course unlocked; never persisted via commerce sanitize/KV sale writes. Subset of HIDDEN_COUNT_EMAILS. */

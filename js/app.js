@@ -430,7 +430,8 @@ const COURSE_ACCESS_GRANT_ALL = [
 const HIDDEN_COUNT_EMAILS = [
   "saurabh.rajak.9@gmail.com",
   "rajulchhira1@gmail.com",
-  "bizgarh@gmail.com"
+  "bizgarh@gmail.com",
+  "anandbasu.official@gmail.com"
 ];
 
 /** Internal QA unlock-all accounts (subset of HIDDEN_COUNT_EMAILS): local+cross-device unlock; never written to ALL_ENROLL_KEY / KV sale ledgers. */
@@ -13671,3 +13672,4 @@ else setTimeout(startPublicBootThenReveal, 0);
 
 /* cache-bust desk297: Help Center — no fake success when desk email fails; clear error + KV-saved notice */
 /* cache-bust desk300: hide team test emails (rajul/bizgarh) from Control/CRM counts & lists */
+/* cache-bust desk303: hide anandbasu.official@gmail.com from Control/CRM counts & lists */
