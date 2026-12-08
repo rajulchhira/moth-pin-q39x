@@ -276,7 +276,8 @@ const DEMO_LEARNER_EMAILS = new Set([
 const ADMIN_HIDDEN_COUNT_EMAILS = new Set([
   "saurabh.rajak.9@gmail.com",
   "rajulchhira1@gmail.com",
-  "bizgarh@gmail.com"
+  "bizgarh@gmail.com",
+  "anandbasu.official@gmail.com"
 ]);
 
 /** Internal QA unlock-all accounts (subset of ADMIN_HIDDEN_COUNT_EMAILS). Stripped from local dedupe like server sanitize. */
@@ -2204,3 +2205,5 @@ window.AdminCore = AdminCore;
 window.ADMIN_MODULES = ADMIN_MODULES;
 window.CREATOR_DEFAULT_PERMS = CREATOR_DEFAULT_PERMS;
 window.commerceOnEnroll = commerceOnEnroll;
+
+/* cache-bust desk303: hide anandbasu.official@gmail.com from Control/CRM counts & lists */

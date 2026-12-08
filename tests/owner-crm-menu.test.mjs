@@ -71,13 +71,13 @@ test("control.html loads creator-crm + desk295 cache-bust for owner CRM", () => 
   const html = read("control.html");
   assert.match(html, /\/css\/creator-crm\.css\?v=desk289/);
   assert.match(html, /\/css\/control-desk\.css\?v=desk289/);
-  assert.match(html, /\/js\/admin-core\.js\?v=desk302/);
-  assert.match(html, /\/js\/creator-crm\.js\?v=desk302/);
-  assert.match(html, /\/js\/admin-app\.js\?v=desk302/);
+  assert.match(html, /\/js\/admin-core\.js\?v=desk303/);
+  assert.match(html, /\/js\/creator-crm\.js\?v=desk303/);
+  assert.match(html, /\/js\/admin-app\.js\?v=desk303/);
   assert.match(html, /\/js\/control-desk\.js\?v=desk289/);
-  const coreIdx = html.indexOf('"/js/admin-core.js?v=desk302"');
-  const crmIdx = html.indexOf('"/js/creator-crm.js?v=desk302"');
-  const appIdx = html.indexOf('"/js/admin-app.js?v=desk302"');
+  const coreIdx = html.indexOf('"/js/admin-core.js?v=desk303"');
+  const crmIdx = html.indexOf('"/js/creator-crm.js?v=desk303"');
+  const appIdx = html.indexOf('"/js/admin-app.js?v=desk303"');
   assert.ok(coreIdx > 0 && crmIdx > coreIdx && appIdx > crmIdx);
 });
 

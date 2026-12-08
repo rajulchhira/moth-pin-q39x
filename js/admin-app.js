@@ -3171,3 +3171,5 @@ if (document.readyState === "loading") document.addEventListener("DOMContentLoad
 else bootAdminUi();
 window.bootAdminUi = bootAdminUi;
 window.showAdmin = showAdmin;
+
+/* cache-bust desk303: hide anandbasu.official@gmail.com from Control/CRM counts & lists */
