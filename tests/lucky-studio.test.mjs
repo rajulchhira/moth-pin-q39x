@@ -1,6 +1,6 @@
 /**
- * Lucky Yadav Creator Studio (desk311): custom /creator desk for Lucky only.
- * Reuses Editor CRM workflow + pastel layout; other CRMs stay on standard shells.
+ * Lucky Yadav Creator Studio (desk312): custom /creator desk for Lucky only.
+ * Compact frosted stats + polished icon sidebar; other CRMs stay on standard shells.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -71,10 +71,11 @@ test("Lucky identity matches lucky@, luck@ typo, and Lucky Yadav name (case-inse
 
 test("creator.html loads Lucky Studio + editor-crm assets; New sub-admin form untouched", () => {
   const html = read("creator.html");
-  assert.match(html, /\/css\/editor-crm\.css\?v=desk311/);
-  assert.match(html, /\/js\/lucky-studio\.js\?v=desk311/);
-  assert.match(html, /\/js\/creator-crm\.js\?v=desk311/);
-  assert.match(html, /\/js\/admin-core\.js\?v=desk311/);
+  assert.match(html, /\/css\/editor-crm\.css\?v=desk312/);
+  assert.match(html, /\/css\/lucky-studio\.css\?v=desk312/);
+  assert.match(html, /\/js\/lucky-studio\.js\?v=desk312/);
+  assert.match(html, /\/js\/creator-crm\.js\?v=desk312/);
+  assert.match(html, /\/js\/admin-core\.js\?v=desk312/);
 
   const lucky = read("js/lucky-studio.js");
   assert.match(lucky, /Bizgarh Creator Studio/);
@@ -84,12 +85,29 @@ test("creator.html loads Lucky Studio + editor-crm assets; New sub-admin form un
   assert.match(lucky, /label:\s*"Final Video Uploads"/);
   assert.match(lucky, /label:\s*"Approval & Review"/);
   assert.match(lucky, /label:\s*"Theme"/);
+  assert.match(lucky, /lucky-nav-btn/);
+  assert.match(lucky, /lucky-nav-ico/);
   assert.match(lucky, /Total Creators/);
   assert.match(lucky, /Pending Editing/);
   assert.match(lucky, /Under Review/);
   assert.match(lucky, /public-site/);
   assert.match(lucky, /setPublicSiteVisible\(false\)/);
   assert.doesNotMatch(lucky, /PROPOSED/);
+
+  const polish = read("css/lucky-studio.css");
+  assert.match(polish, /body\.lucky-studio-body/);
+  assert.match(polish, /backdrop-filter:\s*blur\(16px\)/);
+  assert.match(polish, /\.lucky-studio-view \.ed-stat-card/);
+  assert.match(polish, /clamp\(1\.2rem/);
+  assert.match(polish, /\.lucky-nav-btn\.on/);
+  assert.match(polish, /\.lucky-nav-theme/);
+  assert.match(polish, /data-crm-theme="light".*lucky-studio-body\.crm-body/s);
+  assert.match(polish, /#eef8ff/);
+  // Editor CRM keeps solid opaque pastel cards (Lucky frosted is scoped).
+  const editorCss = read("css/editor-crm.css");
+  assert.match(editorCss, /\.ed-stat-card\.blue \{ background: var\(--ed-blue\); \}/);
+  assert.doesNotMatch(editorCss, /body\.lucky-studio-body \.lucky-studio-view \.ed-stat-card/);
+  assert.doesNotMatch(read("editor.html"), /lucky-studio\.css/);
 
   const creator = read("js/creator-crm.js");
   assert.match(creator, /usesLuckyStudio/);
@@ -203,13 +221,14 @@ test("staff login still works for Lucky typo email and a normal creator", async 
   assert.equal(neha.status, 200);
 });
 
-test("desk311 cache-bust loads Lucky Studio assets on Creator", () => {
+test("desk312 cache-bust loads Lucky Studio assets on Creator", () => {
   const creator = read("creator.html");
   const control = read("control.html");
-  assert.match(creator, /\/js\/app\.js\?v=desk311/);
-  assert.match(creator, /\/js\/admin-core\.js\?v=desk311/);
-  assert.match(creator, /\/js\/lucky-studio\.js\?v=desk311/);
-  assert.match(control, /\/js\/admin-core\.js\?v=desk311/);
-  assert.match(control, /\/js\/admin-app\.js\?v=desk311/);
+  assert.match(creator, /\/js\/app\.js\?v=desk312/);
+  assert.match(creator, /\/js\/admin-core\.js\?v=desk312/);
+  assert.match(creator, /\/js\/lucky-studio\.js\?v=desk312/);
+  assert.match(creator, /\/css\/lucky-studio\.css\?v=desk312/);
+  assert.match(control, /\/js\/admin-core\.js\?v=desk312/);
+  assert.match(control, /\/js\/admin-app\.js\?v=desk312/);
   assert.doesNotMatch(control, /lucky-studio/);
 });
