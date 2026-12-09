@@ -1,14 +1,21 @@
-/* Lucky Yadav Creator Studio — desk312 polish (Lucky-only; never applies to /editor). */
+/* Lucky Yadav Creator Studio — desk313 contrast polish (Lucky-only; never applies to /editor). */
 
 body.lucky-studio-body {
-  --lucky-glass-border: rgba(148, 163, 184, 0.22);
-  --lucky-glass-shadow: 0 8px 22px rgba(15, 23, 42, 0.08);
-  --lucky-nav-hover: rgba(148, 163, 184, 0.12);
-  --lucky-nav-on: linear-gradient(135deg, rgba(94, 180, 255, 0.28), rgba(167, 139, 250, 0.22));
-  --lucky-blue: rgba(125, 186, 255, 0.2);
-  --lucky-peach: rgba(255, 176, 140, 0.18);
-  --lucky-green: rgba(110, 220, 170, 0.18);
-  --lucky-lavender: rgba(180, 160, 255, 0.2);
+  /* Dark default: pastel frosted cards need dark ink; chrome needs bright muted text. */
+  --lucky-glass-border: rgba(186, 200, 220, 0.28);
+  --lucky-glass-shadow: 0 8px 22px rgba(2, 8, 24, 0.28);
+  --lucky-nav-hover: rgba(148, 163, 184, 0.16);
+  --lucky-nav-on: linear-gradient(135deg, rgba(94, 180, 255, 0.34), rgba(167, 139, 250, 0.28));
+  --lucky-blue: rgba(170, 210, 255, 0.55);
+  --lucky-peach: rgba(255, 190, 160, 0.52);
+  --lucky-green: rgba(150, 230, 190, 0.52);
+  --lucky-lavender: rgba(200, 185, 255, 0.55);
+  --lucky-card-ink: #0b1220;
+  --lucky-card-muted: #1e293b;
+  --lucky-chrome-ink: #f1f5f9;
+  --lucky-chrome-muted: #cbd5e1;
+  --lucky-chrome-soft: #94a3b8;
+  --lucky-panel-bg: rgba(15, 23, 42, 0.42);
   background: transparent;
 }
 
@@ -18,14 +25,20 @@ html:not([data-crm-theme="light"]) body.lucky-studio-body {
 }
 
 html[data-crm-theme="light"] body.lucky-studio-body {
-  --lucky-glass-border: rgba(15, 23, 42, 0.1);
+  --lucky-glass-border: rgba(15, 23, 42, 0.12);
   --lucky-glass-shadow: 0 8px 20px rgba(15, 23, 42, 0.06);
   --lucky-nav-hover: rgba(100, 116, 139, 0.1);
   --lucky-nav-on: linear-gradient(135deg, rgba(94, 180, 255, 0.32), rgba(167, 139, 250, 0.24));
-  --lucky-blue: rgba(125, 186, 255, 0.26);
-  --lucky-peach: rgba(255, 176, 140, 0.24);
-  --lucky-green: rgba(110, 220, 170, 0.24);
-  --lucky-lavender: rgba(180, 160, 255, 0.26);
+  --lucky-blue: rgba(125, 186, 255, 0.34);
+  --lucky-peach: rgba(255, 176, 140, 0.32);
+  --lucky-green: rgba(110, 220, 170, 0.32);
+  --lucky-lavender: rgba(180, 160, 255, 0.34);
+  --lucky-card-ink: #0f172a;
+  --lucky-card-muted: #475569;
+  --lucky-chrome-ink: #1c2433;
+  --lucky-chrome-muted: #475569;
+  --lucky-chrome-soft: #64748b;
+  --lucky-panel-bg: rgba(255, 255, 255, 0.62);
   color-scheme: light;
   background: transparent;
 }
@@ -54,6 +67,7 @@ body.lucky-studio-body .crm-side-brand span {
   font-weight: 800;
   font-size: 0.98rem;
   letter-spacing: -0.01em;
+  color: var(--lucky-chrome-ink);
 }
 
 body.lucky-studio-body .crm-nav {
@@ -88,7 +102,7 @@ body.lucky-studio-body .lucky-studio-nav .lucky-nav-btn {
   border: 1px solid transparent;
   border-radius: 12px;
   background: transparent;
-  color: var(--crm-sub-ink);
+  color: var(--lucky-chrome-muted);
   font: inherit;
   font-size: 0.9rem;
   font-weight: 650;
@@ -104,8 +118,12 @@ body.lucky-studio-body .lucky-studio-nav .lucky-nav-btn .lucky-nav-ico {
   height: 18px;
   display: grid;
   place-items: center;
-  opacity: 0.9;
-  color: var(--crm-blue, #5eb4ff);
+  opacity: 0.95;
+  color: #7dd3fc;
+}
+
+html[data-crm-theme="light"] body.lucky-studio-body .lucky-studio-nav .lucky-nav-btn .lucky-nav-ico {
+  color: #0284c7;
 }
 
 body.lucky-studio-body .lucky-studio-nav .lucky-nav-btn .lucky-nav-ico svg {
@@ -124,7 +142,7 @@ body.lucky-studio-body .lucky-studio-nav .lucky-nav-btn .lucky-nav-label {
 
 body.lucky-studio-body .lucky-studio-nav .lucky-nav-btn:hover {
   background: var(--lucky-nav-hover);
-  color: var(--crm-ink);
+  color: var(--lucky-chrome-ink);
   border-color: var(--lucky-glass-border);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
@@ -132,9 +150,13 @@ body.lucky-studio-body .lucky-studio-nav .lucky-nav-btn:hover {
 
 body.lucky-studio-body .lucky-studio-nav .lucky-nav-btn.on {
   background: var(--lucky-nav-on);
-  color: var(--crm-nav-on-ink, var(--crm-ink));
-  border-color: rgba(167, 139, 250, 0.28);
-  box-shadow: inset 0 0 0 1px rgba(94, 180, 255, 0.12);
+  color: var(--lucky-chrome-ink);
+  border-color: rgba(167, 139, 250, 0.35);
+  box-shadow: inset 0 0 0 1px rgba(94, 180, 255, 0.14);
+}
+
+html[data-crm-theme="light"] body.lucky-studio-body .lucky-studio-nav .lucky-nav-btn.on {
+  color: #0f172a;
 }
 
 body.lucky-studio-body .lucky-studio-nav .lucky-nav-btn.on .lucky-nav-ico {
@@ -146,7 +168,7 @@ body.lucky-studio-body .lucky-studio-nav .lucky-nav-theme {
   padding: 10px 12px 12px;
   border-radius: 12px;
   border: 1px solid var(--lucky-glass-border);
-  background: rgba(148, 163, 184, 0.08);
+  background: rgba(148, 163, 184, 0.12);
   backdrop-filter: blur(10px) saturate(1.05);
   -webkit-backdrop-filter: blur(10px) saturate(1.05);
 }
@@ -156,7 +178,7 @@ body.lucky-studio-body .lucky-studio-nav .lucky-nav-theme-label {
   align-items: center;
   gap: 10px;
   margin: 0 0 8px;
-  color: var(--crm-sub-ink);
+  color: var(--lucky-chrome-muted);
   font-size: 0.9rem;
   font-weight: 650;
 }
@@ -165,7 +187,11 @@ body.lucky-studio-body .lucky-studio-nav .lucky-nav-theme-label .lucky-nav-ico {
   flex: 0 0 18px;
   width: 18px;
   height: 18px;
-  color: var(--crm-blue, #5eb4ff);
+  color: #7dd3fc;
+}
+
+html[data-crm-theme="light"] body.lucky-studio-body .lucky-studio-nav .lucky-nav-theme-label .lucky-nav-ico {
+  color: #0284c7;
 }
 
 body.lucky-studio-body .lucky-studio-nav .lucky-nav-theme-row {
@@ -178,7 +204,11 @@ body.lucky-studio-body .lucky-studio-nav .lucky-nav-theme-row .crm-theme-toggle 
 
 body.lucky-studio-body .lucky-studio-nav .lucky-nav-btn[data-lucky-nav="logout"] {
   margin-top: 4px;
-  color: var(--crm-muted);
+  color: var(--lucky-chrome-soft);
+}
+
+body.lucky-studio-body .lucky-studio-nav .lucky-nav-btn[data-lucky-nav="logout"]:hover {
+  color: var(--lucky-chrome-ink);
 }
 
 /* —— Compact frosted stat cards (override Editor CRM solids for Lucky only) —— */
@@ -187,11 +217,12 @@ body.lucky-studio-body .lucky-studio-view .editor-workspace-label {
   padding: 4px 10px;
   border-radius: 999px;
   border: 1px solid var(--lucky-glass-border);
-  background: rgba(148, 163, 184, 0.1);
+  background: rgba(148, 163, 184, 0.14);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   font-size: 0.68rem;
   letter-spacing: 0.12em;
+  color: var(--lucky-chrome-muted);
 }
 
 body.lucky-studio-body .lucky-studio-view .ed-stat-grid {
@@ -208,19 +239,22 @@ body.lucky-studio-body .lucky-studio-view .ed-stat-card {
   gap: 1px;
   backdrop-filter: blur(16px) saturate(1.2);
   -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  /* Dark ink on pastel frost — WCAG-friendly over navy mesh */
+  color: var(--lucky-card-ink);
 }
 
 body.lucky-studio-body .lucky-studio-view .ed-stat-card b {
   font-size: clamp(1.2rem, 2vw, 1.45rem);
   font-weight: 800;
-  color: var(--crm-ink);
+  color: var(--lucky-card-ink);
   letter-spacing: -0.02em;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 
 body.lucky-studio-body .lucky-studio-view .ed-stat-card span {
   font-size: 0.74rem;
-  font-weight: 650;
-  color: var(--crm-muted);
+  font-weight: 700;
+  color: var(--lucky-card-muted);
 }
 
 body.lucky-studio-body .lucky-studio-view .ed-stat-card.blue {
@@ -247,6 +281,7 @@ body.lucky-studio-body .crm-top h1 {
   margin: 0;
   font-size: clamp(1.2rem, 2.2vw, 1.45rem);
   letter-spacing: -0.02em;
+  color: var(--lucky-chrome-ink);
 }
 
 body.lucky-studio-body .crm-top .crm-sub {
@@ -255,37 +290,61 @@ body.lucky-studio-body .crm-top .crm-sub {
   letter-spacing: 0.04em;
   text-transform: uppercase;
   font-weight: 700;
-  opacity: 0.85;
+  opacity: 1;
+  color: var(--lucky-chrome-muted);
+}
+
+body.lucky-studio-body .crm-who {
+  color: var(--lucky-chrome-ink);
+}
+
+body.lucky-studio-body .crm-who b {
+  color: var(--lucky-chrome-ink);
+}
+
+body.lucky-studio-body .crm-who small {
+  color: var(--lucky-chrome-muted);
+  opacity: 1;
 }
 
 body.lucky-studio-body .lucky-studio-view .ed-panel {
   padding: 16px 18px;
   border-radius: 14px;
   border: 1px solid var(--lucky-glass-border);
-  background: rgba(148, 163, 184, 0.08);
+  background: var(--lucky-panel-bg);
   backdrop-filter: blur(12px) saturate(1.08);
   -webkit-backdrop-filter: blur(12px) saturate(1.08);
   box-shadow: var(--lucky-glass-shadow);
-}
-
-html[data-crm-theme="light"] body.lucky-studio-body .lucky-studio-view .ed-panel {
-  background: rgba(255, 255, 255, 0.55);
+  color: var(--lucky-chrome-ink);
 }
 
 body.lucky-studio-body .lucky-studio-view .ed-panel h3 {
   font-size: 1rem;
   font-weight: 800;
   letter-spacing: -0.01em;
+  color: var(--lucky-chrome-ink);
 }
 
 body.lucky-studio-body .lucky-studio-view .ed-panel p.ed-lead {
   margin: 0 0 10px;
   font-size: 0.88rem;
   line-height: 1.45;
+  color: var(--lucky-chrome-muted);
+}
+
+body.lucky-studio-body .lucky-studio-view .ed-panel .muted,
+body.lucky-studio-body .lucky-studio-view .muted {
+  color: var(--lucky-chrome-muted) !important;
+  opacity: 1;
 }
 
 body.lucky-studio-body .lucky-studio-view .ed-table th {
   font-size: 0.72rem;
+  color: var(--lucky-chrome-soft);
+}
+
+body.lucky-studio-body .lucky-studio-view .ed-table td {
+  color: var(--lucky-chrome-ink);
 }
 
 body.lucky-studio-body .lucky-studio-view .ed-form-grid input,
@@ -294,12 +353,16 @@ body.lucky-studio-body .lucky-studio-view .ed-form-grid textarea {
   background: rgba(255, 255, 255, 0.55);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
+  color: var(--lucky-card-ink);
 }
 
 html[data-crm-theme="dark"] body.lucky-studio-body .lucky-studio-view .ed-form-grid input,
 html[data-crm-theme="dark"] body.lucky-studio-body .lucky-studio-view .ed-form-grid select,
 html[data-crm-theme="dark"] body.lucky-studio-body .lucky-studio-view .ed-form-grid textarea {
-  background: rgba(15, 23, 42, 0.35);
+  background: rgba(15, 23, 42, 0.55);
+  color: var(--lucky-chrome-ink);
+  border-color: rgba(186, 200, 220, 0.28);
 }
 
-/* cache-bust desk312: Lucky Studio compact frosted stats + polished sidebar */
+/* cache-bust desk313: Lucky Studio compact frosted stats + polished sidebar */
+/* cache-bust desk313: dark-theme WCAG-ish contrast on frosted cards + chrome */
