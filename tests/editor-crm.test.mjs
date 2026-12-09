@@ -60,13 +60,13 @@ function cookieHeader(setCookie) {
   return String(setCookie || "").split(";")[0];
 }
 
-test("editor.html is light-only with exact sidebar labels and desk313 assets", () => {
+test("editor.html is light-only with exact sidebar labels and desk314 assets", () => {
   const html = read("editor.html");
   assert.match(html, /data-crm-theme="light"/);
   assert.match(html, /Editor CRM/);
   assert.doesNotMatch(html, /crm-theme-toggle|Theme toggle/);
-  assert.match(html, /\/js\/editor-crm\.js\?v=desk313/);
-  assert.match(html, /\/css\/editor-crm\.css\?v=desk313/);
+  assert.match(html, /\/js\/editor-crm\.js\?v=desk314/);
+  assert.match(html, /\/css\/editor-crm\.css\?v=desk314/);
   const js = read("js/editor-crm.js");
   assert.match(js, /label:\s*"Dashboard"/);
   assert.match(js, /label:\s*"Creators"/);
@@ -204,14 +204,14 @@ test("editor cannot PUT staff roster; owner still can", async () => {
   assert.match(env.SALES.store.get(STAFF_KV_KEY), /"role":"editor"/);
 });
 
-test("desk313 cache-bust loads editor + shared auth assets", () => {
+test("desk314 cache-bust loads editor + shared auth assets", () => {
   const control = read("control.html");
   const creator = read("creator.html");
   const editor = read("editor.html");
-  assert.match(control, /\/js\/admin-core\.js\?v=desk313/);
-  assert.match(control, /\/js\/admin-app\.js\?v=desk313/);
-  assert.match(control, /\/js\/app\.js\?v=desk313/);
-  assert.match(creator, /\/js\/admin-core\.js\?v=desk313/);
-  assert.match(creator, /\/js\/app\.js\?v=desk313/);
-  assert.match(editor, /\/js\/editor-crm\.js\?v=desk313/);
+  assert.match(control, /\/js\/admin-core\.js\?v=desk314/);
+  assert.match(control, /\/js\/admin-app\.js\?v=desk314/);
+  assert.match(control, /\/js\/app\.js\?v=desk314/);
+  assert.match(creator, /\/js\/admin-core\.js\?v=desk314/);
+  assert.match(creator, /\/js\/app\.js\?v=desk314/);
+  assert.match(editor, /\/js\/editor-crm\.js\?v=desk314/);
 });

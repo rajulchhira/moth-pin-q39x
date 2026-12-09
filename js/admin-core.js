@@ -2257,12 +2257,14 @@ window.commerceOnEnroll = commerceOnEnroll;
 
 /* cache-bust desk307: shared Control desk bump with Admins create-form simplify */
 
-/* cache-bust desk313: shared Control desk bump with admin-app create-form restore */
+/* cache-bust desk314: shared Control desk bump with admin-app create-form restore */
 
-/* cache-bust desk313: shared Control desk bump — Instructors checkbox drives experts strip */
+/* cache-bust desk314: shared Control desk bump — Instructors checkbox drives experts strip */
 
-/* cache-bust desk313: remove editor create form from Control > Admins */
+/* cache-bust desk314: remove editor create form from Control > Admins */
 
-/* cache-bust desk313: Lucky Yadav Creator Studio (Lucky-only desk) */
+/* cache-bust desk314: Lucky Yadav Creator Studio (Lucky-only desk) */
 
-/* cache-bust desk313: Lucky Studio dark-theme contrast (shared desk bump) */
+/* cache-bust desk314: Lucky Studio dark-theme contrast (shared desk bump) */
+
+/* cache-bust desk314: Lucky Creators tiles (shared desk bump) */

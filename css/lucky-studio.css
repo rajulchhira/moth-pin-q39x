@@ -1,4 +1,4 @@
-/* Lucky Yadav Creator Studio — desk313 contrast polish (Lucky-only; never applies to /editor). */
+/* Lucky Yadav Creator Studio — desk314 Creators tiles + contrast (Lucky-only; never applies to /editor). */
 
 body.lucky-studio-body {
   /* Dark default: pastel frosted cards need dark ink; chrome needs bright muted text. */
@@ -364,5 +364,104 @@ html[data-crm-theme="dark"] body.lucky-studio-body .lucky-studio-view .ed-form-g
   border-color: rgba(186, 200, 220, 0.28);
 }
 
-/* cache-bust desk313: Lucky Studio compact frosted stats + polished sidebar */
-/* cache-bust desk313: dark-theme WCAG-ish contrast on frosted cards + chrome */
+/* —— Creators tiles (photo + name only; Lucky excluded in JS) —— */
+body.lucky-studio-body .lucky-creators-panel .ed-lead {
+  margin-bottom: 14px;
+}
+
+body.lucky-studio-body .lucky-creator-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 14px;
+}
+
+body.lucky-studio-body .lucky-creator-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 14px 12px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--lucky-glass-border);
+  background: var(--lucky-panel-bg);
+  box-shadow: var(--lucky-glass-shadow);
+  backdrop-filter: blur(12px) saturate(1.08);
+  -webkit-backdrop-filter: blur(12px) saturate(1.08);
+  text-align: center;
+  min-width: 0;
+}
+
+body.lucky-studio-body .lucky-creator-avatar {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  border-radius: 999px;
+  overflow: hidden;
+  flex: 0 0 72px;
+  border: 1px solid var(--lucky-glass-border);
+  background: linear-gradient(145deg, rgba(94, 180, 255, 0.35), rgba(167, 139, 250, 0.28));
+  display: grid;
+  place-items: center;
+}
+
+body.lucky-studio-body .lucky-creator-initials {
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: var(--lucky-chrome-ink);
+  line-height: 1;
+}
+
+html[data-crm-theme="light"] body.lucky-studio-body .lucky-creator-initials {
+  color: #0f172a;
+}
+
+body.lucky-studio-body .lucky-creator-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  background: #0c1834;
+}
+
+html[data-crm-theme="light"] body.lucky-studio-body .lucky-creator-photo {
+  background: #e2e8f0;
+}
+
+body.lucky-studio-body .lucky-creator-name {
+  font-size: 0.88rem;
+  font-weight: 750;
+  line-height: 1.25;
+  color: var(--lucky-chrome-ink);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  word-break: break-word;
+}
+
+body.lucky-studio-body .lucky-creator-empty {
+  margin: 8px 0 0;
+  padding: 18px 8px;
+}
+
+@media (max-width: 520px) {
+  body.lucky-studio-body .lucky-creator-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  body.lucky-studio-body .lucky-creator-avatar {
+    width: 64px;
+    height: 64px;
+    flex-basis: 64px;
+  }
+}
+
+/* cache-bust desk314: Lucky Studio compact frosted stats + polished sidebar */
+/* cache-bust desk314: dark-theme WCAG-ish contrast on frosted cards + chrome */
+/* cache-bust desk314: Creators photo tiles */
