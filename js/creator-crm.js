@@ -871,9 +871,6 @@
     const cached = remoteStudioCached(s.email);
     const rows = studioScripts(s.email);
     const ownerPost = canOwnerPostScripts();
-    const lead = ownerPost
-      ? "Post PDF or Word scripts for this creator. They appear in their CRM and Lucky Studio (read-only for them)."
-      : "Scripts are provided by the Bizgarh team. Download anytime — Control-posted scripts are read-only here.";
     const uploadBlock = ownerPost
       ? `${dropzoneHTML("scripts", SCRIPT_ACCEPT, SCRIPT_HINT, { multiple: true })}
         <div class="crm-studio-script-pending-wrap">${scriptPendingHTML()}</div>`
@@ -883,7 +880,6 @@
         <div class="crm-section-head">
           <div>
             <h3>Scripts</h3>
-            <p>${lead}</p>
           </div>
           <span class="crm-studio-count">${cached.loaded ? rows.length : "…"} file${rows.length === 1 ? "" : "s"}</span>
         </div>
