@@ -1,5 +1,5 @@
 /**
- * Creator Studio durable scripts + recordings (desk318).
+ * Creator Studio durable scripts + recordings (desk319).
  * Auth: creator self-only; Lucky/owner read any; Lucky cannot write; Control posts scripts.
  */
 import test from "node:test";
@@ -19,10 +19,16 @@ const {
   canPostRecording,
   canPostScript,
   canReadStudio,
+  CREATOR_STUDIO_BLOB_KV_PREFIX,
+  CREATOR_STUDIO_KV_BLOB_MAX,
   CREATOR_STUDIO_MEDIA_PREFIX,
   normalizeStudioItem,
-  resolveStudioDownloadType
+  putStudioMedia,
+  readStudioMediaObject,
+  resolveStudioDownloadType,
+  studioBlobKvKey
 } = await import("../functions/_shared/creator-studio.js");
+const { onRequest: mediaApi } = await import("../functions/api/media/[[key]].js");
 const { prepareStaffRosterForWrite } = await import("../functions/_shared/staff-auth.js");
 const { STAFF_KV_KEY, CATALOG_KV_KEY } = await import("../functions/_shared/catalog.js");
 const { staffCookie } = await import("../functions/_shared/session.js");
@@ -32,11 +38,33 @@ process.env.SESSION_SECRET = "test-session-secret-0123456789";
 
 function makeKv(seed = {}) {
   const store = new Map(Object.entries(seed));
+  const meta = new Map();
   return {
     store,
-    async get(k) { return store.has(k) ? store.get(k) : null; },
-    async put(k, v) { store.set(k, String(v)); },
-    async delete(k) { store.delete(k); },
+    meta,
+    async get(k, opts) {
+      if (!store.has(k)) return null;
+      const v = store.get(k);
+      if (opts && opts.type === "arrayBuffer") {
+        if (v instanceof ArrayBuffer) return v;
+        if (Buffer.isBuffer(v)) return v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength);
+        return new TextEncoder().encode(String(v)).buffer;
+      }
+      return typeof v === "string" ? v : String(v);
+    },
+    async getWithMetadata(k, opts) {
+      const value = await this.get(k, opts);
+      return { value, metadata: meta.get(k) || null };
+    },
+    async put(k, v, opts) {
+      if (v instanceof ArrayBuffer || ArrayBuffer.isView(v) || Buffer.isBuffer(v)) {
+        store.set(k, Buffer.isBuffer(v) ? v : Buffer.from(v instanceof ArrayBuffer ? v : v.buffer));
+      } else {
+        store.set(k, String(v));
+      }
+      if (opts && opts.metadata) meta.set(k, opts.metadata);
+    },
+    async delete(k) { store.delete(k); meta.delete(k); },
     async list({ prefix = "" } = {}) {
       return { keys: [...store.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true };
     }
@@ -266,10 +294,94 @@ test("creator can register own recording; appears for Lucky under that creator",
   assert.equal(body.recordings[0].name, "take.mp4");
 });
 
-test("desk318 assets + Scripts dropzone + Control post-script hooks exist", () => {
-  assert.match(read("creator.html"), /\/js\/lucky-studio\.js\?v=desk318/);
-  assert.match(read("creator.html"), /\/js\/creator-crm\.js\?v=desk318/);
-  assert.match(read("control.html"), /\/js\/admin-app\.js\?v=desk318/);
+test("scripts fall back to SALES KV when MEDIA R2 is unbound; recordings stay blocked", async () => {
+  assert.ok(CREATOR_STUDIO_KV_BLOB_MAX < 25 * 1024 * 1024);
+  const env = makeEnv();
+  delete env.MEDIA;
+  await seedStaff(env);
+  const ownerCookie = cookieHeader(staffCookie("bizgarh@gmail.com", "owner", true));
+  const mediaKey = buildStudioMediaKey("script_kv", "Brief.pdf");
+  const blobKey = studioBlobKvKey(mediaKey);
+  assert.ok(blobKey.startsWith(CREATOR_STUDIO_BLOB_KV_PREFIX));
+
+  const saved = await putStudioMedia(env, mediaKey, Buffer.from("%PDF-1.4 kv-fallback"), "application/pdf");
+  assert.equal(saved.backend, "kv");
+  assert.ok(env.SALES.store.has(blobKey));
+
+  const got = await readStudioMediaObject(env, mediaKey, "");
+  assert.equal(got.ok, true);
+  assert.equal(got.backend, "kv");
+  assert.match(String(got.type || ""), /pdf/i);
+
+  // /api/media PUT for creator-studio/* without MEDIA stores in KV
+  const putRes = await mediaApi({
+    env,
+    request: new Request("https://www.bizgarh.com/api/media/" + mediaKey.split("/").map(encodeURIComponent).join("/"), {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/pdf",
+        Cookie: ownerCookie,
+        Origin: "https://www.bizgarh.com"
+      },
+      body: Buffer.from("%PDF-1.4 via-media-api")
+    }),
+    params: { key: mediaKey.split("/") },
+    waitUntil() {}
+  });
+  assert.equal(putRes.status, 200);
+  const putBody = await putRes.json();
+  assert.equal(putBody.ok, true);
+  assert.equal(putBody.backend, "kv");
+
+  // Register + download via studio API still works
+  const posted = await studioApi(ctx(env, "POST", "/api/creator/studio", {
+    kind: "scripts",
+    creatorEmail: "creator-a@bizgarh.in",
+    name: "Brief.pdf",
+    size: 18,
+    mime: "application/pdf",
+    mediaKey,
+    id: "script_kv"
+  }, { Cookie: ownerCookie }));
+  assert.equal(posted.status, 200);
+
+  const aCookie = cookieHeader(staffCookie("creator-a@bizgarh.in", "subadmin", false));
+  const dl = await studioApi(ctx(env, "GET", "/api/creator/studio?action=download&kind=scripts&id=script_kv&creatorEmail=creator-a@bizgarh.in", null, { Cookie: aCookie }));
+  assert.equal(dl.status, 200);
+  assert.match(String(dl.headers.get("Content-Type") || ""), /pdf/i);
+  assert.match(String(dl.headers.get("Content-Disposition") || ""), /Brief\.pdf/);
+
+  // Video/multipart still requires MEDIA
+  const videoPut = await mediaApi({
+    env,
+    request: new Request("https://www.bizgarh.com/api/media/creator-studio/rec_x/take.mp4?action=part&uploadId=x&partNumber=1", {
+      method: "PUT",
+      headers: { "Content-Type": "video/mp4", Cookie: ownerCookie, Origin: "https://www.bizgarh.com" },
+      body: Buffer.from("ftyp")
+    }),
+    params: { key: ["creator-studio", "rec_x", "take.mp4"] },
+    waitUntil() {}
+  });
+  assert.equal(videoPut.status, 503);
+  const videoBody = await videoPut.json();
+  assert.equal(videoBody.code, "media_missing");
+  assert.match(String(videoBody.error || ""), /MEDIA R2|Video\/recording/i);
+
+  // Oversized KV put rejected
+  let threw = false;
+  try {
+    await putStudioMedia(env, buildStudioMediaKey("huge", "big.pdf"), Buffer.alloc(CREATOR_STUDIO_KV_BLOB_MAX + 1), "application/pdf");
+  } catch (err) {
+    threw = true;
+    assert.equal(err.code, "kv_too_large");
+  }
+  assert.equal(threw, true);
+});
+
+test("desk319 assets + Scripts dropzone + Control post-script hooks exist", () => {
+  assert.match(read("creator.html"), /\/js\/lucky-studio\.js\?v=desk319/);
+  assert.match(read("creator.html"), /\/js\/creator-crm\.js\?v=desk319/);
+  assert.match(read("control.html"), /\/js\/admin-app\.js\?v=desk319/);
   const lucky = read("js/lucky-studio.js");
   assert.match(lucky, /\/api\/creator\/studio/);
   assert.match(lucky, /lucky-creator-detail|renderCreatorDetail|data-lucky-open-creator/);
@@ -280,6 +392,7 @@ test("desk318 assets + Scripts dropzone + Control post-script hooks exist", () =
   assert.match(crm, /putMediaRemote|mediaRemoteReady/);
   assert.match(crm, /readOnly|source === "control"|Control/);
   assert.match(crm, /canOwnerPostScripts|SCRIPT_ACCEPT|SCRIPT_MAX_BYTES|SCRIPT_HINT/);
+  assert.match(crm, /SCRIPT_KV_FALLBACK_MAX_BYTES|putStudioScriptRemote|RECORDINGS_MEDIA_MISSING_MSG/);
   assert.match(crm, /isScriptFile|scriptLogicalMime|\.pdf|\.docx/);
   assert.match(crm, /crm-dropzone|Drag &amp; drop files here|Browse files/);
   assert.match(crm, /Accepts PDF, DOC and DOCX files \(up to 25MB\)/);
@@ -290,9 +403,11 @@ test("desk318 assets + Scripts dropzone + Control post-script hooks exist", () =
   assert.match(admin, /data-post-script|Post script|controlScriptFile/);
   assert.match(admin, /data-control-script-drop|crm-dropzone|Browse files/);
   assert.match(admin, /Accepts PDF, DOC and DOCX files \(up to 25MB\)/);
+  assert.match(admin, /CONTROL_SCRIPT_KV_MAX|putMediaRemote/);
   assert.match(admin, /\/api\/creator\/studio/);
   assert.match(admin, /\.pdf|\.doc|\.docx/);
   assert.match(admin, /25 \* 1024 \* 1024|CONTROL_SCRIPT_MAX|max 25 MB/);
   assert.doesNotMatch(admin, /controlScriptFile[^>]*\.txt|\.rtf/);
+  assert.match(read("wrangler.toml"), /Bind the bizgarh-media bucket as MEDIA|Settings → Bindings/);
   assert.doesNotMatch(read("editor.html"), /lucky-studio/);
 });

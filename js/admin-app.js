@@ -18,6 +18,8 @@ const Ad = {
 };
 
 const CONTROL_SCRIPT_MAX = 25 * 1024 * 1024;
+/** When MEDIA R2 is unbound, scripts use SALES KV (safe under Cloudflare's 25 MiB value limit). */
+const CONTROL_SCRIPT_KV_MAX = 20 * 1024 * 1024;
 
 function fmtControlScriptBytes(n) {
   const v = Number(n) || 0;
@@ -26,7 +28,13 @@ function fmtControlScriptBytes(n) {
   return (v / (1024 * 1024)).toFixed(1).replace(/\.0$/, "") + " MB";
 }
 
-function validateControlScriptFile(file) {
+async function controlScriptMaxBytes() {
+  if (typeof mediaRemoteReady !== "function") return CONTROL_SCRIPT_KV_MAX;
+  const ready = await mediaRemoteReady().catch(() => false);
+  return ready ? CONTROL_SCRIPT_MAX : CONTROL_SCRIPT_KV_MAX;
+}
+
+async function validateControlScriptFile(file) {
   if (!file) return { ok: false, error: "Choose a PDF or Word file first." };
   const lower = String(file.name || "").toLowerCase();
   const ftype = String(file.type || "").toLowerCase().split(";")[0];
@@ -36,8 +44,9 @@ function validateControlScriptFile(file) {
   if (!isPdf && !isDocx && !isDoc) {
     return { ok: false, error: "Scripts accept PDF or Word (.pdf, .doc, .docx) only." };
   }
-  if ((Number(file.size) || 0) > CONTROL_SCRIPT_MAX) {
-    return { ok: false, error: "File too large — max 25 MB." };
+  const maxBytes = await controlScriptMaxBytes();
+  if ((Number(file.size) || 0) > maxBytes) {
+    return { ok: false, error: `File too large — max ${Math.round(maxBytes / (1024 * 1024))} MB.` };
   }
   const logicalMime = isPdf
     ? "application/pdf"
@@ -63,13 +72,13 @@ function clearControlScriptPending() {
   if (metaEl) metaEl.textContent = "";
 }
 
-function stageControlScriptFile(file) {
+async function stageControlScriptFile(file) {
   const status = document.getElementById("controlScriptStatus");
   const pending = document.getElementById("controlScriptPending");
   const nameEl = document.getElementById("controlScriptPendingName");
   const metaEl = document.getElementById("controlScriptPendingMeta");
   const input = document.getElementById("controlScriptFile");
-  const checked = validateControlScriptFile(file);
+  const checked = await validateControlScriptFile(file);
   if (!checked.ok) {
     clearControlScriptPending();
     if (status) status.textContent = checked.error;
@@ -2167,28 +2176,23 @@ function bindApp() {
         if (status) status.textContent = "Choose a PDF or Word file first.";
         return;
       }
-      const checked = validateControlScriptFile(file);
-      if (!checked.ok) {
-        toast(checked.error);
-        if (status) status.textContent = checked.error;
-        return;
-      }
-      const logicalMime = checked.logicalMime;
-      const uploadMime = checked.uploadMime;
       const btn = postScript;
       btn.disabled = true;
       if (status) status.textContent = "Uploading…";
       (async () => {
         try {
-          if (typeof mediaRemoteReady !== "function" || typeof putMediaRemote !== "function") {
+          const checked = await validateControlScriptFile(file);
+          if (!checked.ok) throw new Error(checked.error);
+          if (typeof putMediaRemote !== "function") {
             throw new Error("Media upload helpers are not loaded");
           }
-          const ready = await mediaRemoteReady();
-          if (!ready) throw new Error("MEDIA storage is not configured");
+          const logicalMime = checked.logicalMime;
+          const uploadMime = checked.uploadMime;
           const id = "script_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
           const safeName = String(file.name || "script.pdf").replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 80) || "script.pdf";
           const mediaKey = `creator-studio/${id}/${safeName}`;
           const typed = new File([file], safeName, { type: uploadMime });
+          // R2 when MEDIA is bound; otherwise /api/media stores creator-studio/* scripts in SALES KV.
           await putMediaRemote(mediaKey, typed);
           const res = await fetch("/api/creator/studio", {
             method: "POST",
@@ -3386,7 +3390,7 @@ function bootAdminUi() {
       clearControlScriptPending();
       return;
     }
-    stageControlScriptFile(file);
+    stageControlScriptFile(file).catch(() => {});
   });
   document.getElementById("adminView")?.addEventListener("dragenter", (e) => {
     const zone = e.target instanceof Element ? e.target.closest("[data-control-script-drop]") : null;
@@ -3412,7 +3416,7 @@ function bootAdminUi() {
     e.preventDefault();
     zone.classList.remove("dragover");
     const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-    if (file) stageControlScriptFile(file);
+    if (file) stageControlScriptFile(file).catch(() => {});
   });
 }
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bootAdminUi);
@@ -3432,4 +3436,5 @@ window.showAdmin = showAdmin;
 /* cache-bust desk316: Lucky Yadav Creator Studio (Lucky-only desk) */
 /* cache-bust desk317: staff-drawer Post script PDF/Word validation */
 /* cache-bust desk318: staff-drawer Post script uses crm-dropzone */
+/* cache-bust desk319: script uploads fall back to SALES KV when MEDIA unbound */
 /* cache-bust desk316: Control post script to creator (durable studio) */

@@ -62,7 +62,7 @@ test("lessons with an unknown section join the last section; hidden slots stay h
 test("course pages load the reconciling app.js build", () => {
   for (const page of ["course.html", "learning.html", "control.html"]) {
     const html = fs.readFileSync(path.join(REPO_ROOT, page), "utf8");
-    const bust = page === "control.html" ? "desk318" : "desk318";
+    const bust = page === "control.html" ? "desk319" : "desk319";
     assert.ok(html.includes(`/js/app.js?v=${bust}`), page + " missing app.js ?" + bust);
   }
 });

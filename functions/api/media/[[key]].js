@@ -15,6 +15,10 @@ import {
   parseRange,
   sanitizeMediaKey
 } from "../../_shared/media.js";
+import {
+  CREATOR_STUDIO_MEDIA_PREFIX,
+  putStudioMedia
+} from "../../_shared/creator-studio.js";
 
 function originOf(request) {
   return String(request.headers.get("Origin") || "");
@@ -123,11 +127,48 @@ async function handleGet(context, key, headOnly) {
 async function handlePut(context, key) {
   assertMediaWrite(context.request);
   const bucket = mediaBucket(context.env);
-  if (!bucket) {
-    return json(context.request, { ok: false, error: "MEDIA R2 binding missing — create bucket bizgarh-media and bind as MEDIA", code: "media_missing" }, 503);
-  }
   const url = new URL(context.request.url);
   const action = String(url.searchParams.get("action") || "").toLowerCase();
+
+  // Creator Studio scripts: when MEDIA R2 is unbound, store small PDF/Word bytes in SALES KV.
+  if (!bucket && String(key || "").startsWith(CREATOR_STUDIO_MEDIA_PREFIX)) {
+    if (action === "part") {
+      return json(context.request, {
+        ok: false,
+        error: "Video/recording uploads need MEDIA R2 storage. Bind the bizgarh-media bucket as MEDIA in Cloudflare Pages, then redeploy.",
+        code: "media_missing"
+      }, 503);
+    }
+    const rawType = String(context.request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+    const contentType = safeMediaType(rawType, /\.pdf$/i.test(key) ? "application/pdf" : "application/octet-stream")
+      || (rawType === "application/octet-stream" ? "application/octet-stream" : "");
+    if (!contentType) {
+      return json(context.request, { ok: false, error: "Only PDF or Word script files can be stored without MEDIA R2", code: "bad_type" }, 415);
+    }
+    try {
+      const saved = await putStudioMedia(context.env, key, context.request.body, contentType);
+      return json(context.request, {
+        ok: true,
+        key,
+        backend: saved.backend || "kv",
+        src: "/api/media/" + key.split("/").map(encodeURIComponent).join("/")
+      });
+    } catch (err) {
+      return json(context.request, {
+        ok: false,
+        error: err.message || "Upload failed",
+        code: err.code || ""
+      }, err.status || 500);
+    }
+  }
+
+  if (!bucket) {
+    return json(context.request, {
+      ok: false,
+      error: "MEDIA R2 binding missing — create bucket bizgarh-media and bind as MEDIA in Cloudflare Pages → Settings → Bindings, then redeploy.",
+      code: "media_missing"
+    }, 503);
+  }
 
   if (action === "part") {
     const uploadId = String(url.searchParams.get("uploadId") || "").trim();
@@ -147,14 +188,18 @@ async function handlePut(context, key) {
   await bucket.put(key, context.request.body, {
     httpMetadata: { contentType }
   });
-  return json(context.request, { ok: true, key, src: "/api/media/" + encodeURIComponent(key).replace(/%2F/gi, "/") });
+  return json(context.request, { ok: true, key, backend: "r2", src: "/api/media/" + encodeURIComponent(key).replace(/%2F/gi, "/") });
 }
 
 async function handlePost(context, key) {
   assertMediaWrite(context.request);
   const bucket = mediaBucket(context.env);
   if (!bucket) {
-    return json(context.request, { ok: false, error: "MEDIA R2 binding missing — create bucket bizgarh-media and bind as MEDIA", code: "media_missing" }, 503);
+    return json(context.request, {
+      ok: false,
+      error: "Video/recording uploads need MEDIA R2 storage. Bind the bizgarh-media bucket as MEDIA in Cloudflare Pages → Settings → Bindings, then redeploy.",
+      code: "media_missing"
+    }, 503);
   }
   const url = new URL(context.request.url);
   const action = String(url.searchParams.get("action") || "").toLowerCase();
@@ -224,6 +269,8 @@ export async function onRequest(context) {
       ready,
       binding: "MEDIA",
       bucket: "bizgarh-media",
+      // Scripts (PDF/Word under creator-studio/*) can use SALES KV when MEDIA is unbound.
+      scriptKvFallback: true,
       code: ready ? "" : "media_missing"
     }, ready ? 200 : 503);
   }

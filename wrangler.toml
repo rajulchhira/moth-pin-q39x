@@ -7,9 +7,15 @@ pages_build_output_dir = "."
 binding = "SALES"
 id = "4bf3b2ad591f4156b25009f3327810fa"
 
-# Classroom open-play videos use env.MEDIA (R2) via /api/media.
+# Classroom open-play videos + large media use env.MEDIA (R2) via /api/media.
 # Do NOT declare [[r2_buckets]] here until bucket bizgarh-media exists — a missing
-# bucket fails every Pages deploy. Bind in Cloudflare Pages → Settings → Functions:
-#   Binding name: MEDIA
-#   R2 bucket:    bizgarh-media
-# Code already returns 503 { code: "media_missing" } until that binding is present.
+# bucket fails every Pages deploy.
+#
+# Owner steps (Cloudflare dashboard):
+#   1. Workers & Pages → bizgarh → Settings → Bindings
+#   2. Add binding: R2 bucket, variable name MEDIA, bucket bizgarh-media
+#      (create the bucket first under R2 if it does not exist)
+#   3. Save, then redeploy / retry the latest production deployment
+#
+# Until MEDIA is bound: Creator Studio PDF/Word scripts fall back to SALES KV
+# (≤ ~20 MB). Recordings/videos still require MEDIA and return a clear 503.

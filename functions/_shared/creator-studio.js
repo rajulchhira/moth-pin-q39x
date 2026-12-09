@@ -1,6 +1,7 @@
 /**
  * Creator Studio scripts + recording submissions — durable index in SALES KV,
  * file bytes in MEDIA (R2) under creator-studio/* keys.
+ * When MEDIA is unbound, script bytes (PDF/Word, small) fall back to SALES KV.
  */
 
 import { salesKv } from "./catalog.js";
@@ -12,6 +13,37 @@ import { readStaffSessionToken } from "./session.js";
 
 export const CREATOR_STUDIO_KV_PREFIX = "creator-studio:v1:";
 export const CREATOR_STUDIO_MEDIA_PREFIX = "creator-studio/";
+/** SALES KV object keys holding script bytes when R2 MEDIA is unbound. */
+export const CREATOR_STUDIO_BLOB_KV_PREFIX = "creator-studio-blob:v1:";
+/**
+ * Cloudflare KV value limit is 25 MiB. Stay under that with headroom for metadata.
+ * R2 path may still accept the product 25 MB script cap.
+ */
+export const CREATOR_STUDIO_KV_BLOB_MAX = 20 * 1024 * 1024;
+
+export function studioBlobKvKey(mediaKey) {
+  const key = String(mediaKey || "").trim().replace(/^\/+/, "");
+  if (!key || !key.startsWith(CREATOR_STUDIO_MEDIA_PREFIX)) return "";
+  if (key.includes("..") || key.includes("\\")) return "";
+  return CREATOR_STUDIO_BLOB_KV_PREFIX + key;
+}
+
+export function studioMediaBackend(env) {
+  if (mediaBucket(env)) return "r2";
+  if (salesKv(env)) return "kv";
+  return "";
+}
+
+function toArrayBuffer(body) {
+  if (!body) return Promise.resolve(new ArrayBuffer(0));
+  if (body instanceof ArrayBuffer) return Promise.resolve(body);
+  if (ArrayBuffer.isView(body)) {
+    const view = body;
+    return Promise.resolve(view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength));
+  }
+  if (typeof body.arrayBuffer === "function") return body.arrayBuffer();
+  return Promise.resolve(new TextEncoder().encode(String(body)).buffer);
+}
 
 export function emptyStudioDoc() {
   return {
@@ -249,65 +281,198 @@ export function resolveStudioDownloadType(item, r2Type) {
     || "application/octet-stream";
 }
 
-export async function deleteStudioMedia(env, mediaKey) {
-  const bucket = mediaBucket(env);
-  const key = String(mediaKey || "").trim();
-  if (!bucket || !key.startsWith(CREATOR_STUDIO_MEDIA_PREFIX)) return false;
-  try {
-    await bucket.delete(key);
-    return true;
-  } catch {
-    return false;
+/**
+ * Store creator-studio media bytes. Prefers R2 MEDIA; falls back to SALES KV for
+ * small script files only (PDF / Word / octet-stream) when MEDIA is unbound.
+ */
+export async function putStudioMedia(env, mediaKey, body, contentType) {
+  const key = String(mediaKey || "").trim().replace(/^\/+/, "");
+  if (!key.startsWith(CREATOR_STUDIO_MEDIA_PREFIX) || key.includes("..") || key.includes("\\")) {
+    const err = new Error("Invalid media key");
+    err.status = 400;
+    err.code = "bad_key";
+    throw err;
   }
+  const type = String(contentType || "application/octet-stream").split(";")[0].trim() || "application/octet-stream";
+  const bucket = mediaBucket(env);
+  if (bucket) {
+    await bucket.put(key, body, { httpMetadata: { contentType: type } });
+    return { ok: true, backend: "r2", key };
+  }
+
+  const kv = salesKv(env);
+  const blobKey = studioBlobKvKey(key);
+  if (!kv || !blobKey) {
+    const err = new Error("MEDIA R2 binding missing — create bucket bizgarh-media and bind as MEDIA");
+    err.status = 503;
+    err.code = "media_missing";
+    throw err;
+  }
+  const buf = await toArrayBuffer(body);
+  if (buf.byteLength > CREATOR_STUDIO_KV_BLOB_MAX) {
+    const err = new Error(
+      `File too large for temporary script storage (max ${Math.round(CREATOR_STUDIO_KV_BLOB_MAX / (1024 * 1024))} MB). Bind MEDIA R2 for larger files.`
+    );
+    err.status = 413;
+    err.code = "kv_too_large";
+    throw err;
+  }
+  // Scripts only on the KV path — never store videos here.
+  const okType = type === "application/pdf"
+    || type === "application/octet-stream"
+    || type === "application/msword"
+    || type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    || type === "text/plain";
+  if (!okType || /^(video|audio)\//i.test(type)) {
+    const err = new Error(
+      "Video/recording uploads need MEDIA R2 storage. Bind the bizgarh-media bucket as MEDIA in Cloudflare Pages, then redeploy."
+    );
+    err.status = 503;
+    err.code = "media_missing";
+    throw err;
+  }
+  await kv.put(blobKey, buf, {
+    metadata: { contentType: type, size: String(buf.byteLength), mediaKey: key }
+  });
+  return { ok: true, backend: "kv", key };
+}
+
+export async function deleteStudioMedia(env, mediaKey) {
+  const key = String(mediaKey || "").trim();
+  if (!key.startsWith(CREATOR_STUDIO_MEDIA_PREFIX)) return false;
+  let deleted = false;
+  const bucket = mediaBucket(env);
+  if (bucket) {
+    try {
+      await bucket.delete(key);
+      deleted = true;
+    } catch { /* ignore */ }
+  }
+  const kv = salesKv(env);
+  const blobKey = studioBlobKvKey(key);
+  if (kv && blobKey) {
+    try {
+      await kv.delete(blobKey);
+      deleted = true;
+    } catch { /* ignore */ }
+  }
+  return deleted;
+}
+
+async function readStudioMediaFromKv(env, key, rangeHdr) {
+  const kv = salesKv(env);
+  const blobKey = studioBlobKvKey(key);
+  if (!kv || !blobKey) {
+    return { ok: false, status: 503, error: "MEDIA R2 binding missing", code: "media_missing" };
+  }
+  let meta = null;
+  let buf = null;
+  try {
+    if (typeof kv.getWithMetadata === "function") {
+      const row = await kv.getWithMetadata(blobKey, { type: "arrayBuffer" });
+      buf = row && row.value;
+      meta = row && row.metadata;
+    } else {
+      buf = await kv.get(blobKey, { type: "arrayBuffer" });
+    }
+  } catch {
+    return { ok: false, status: 404, error: "Not found", code: "not_found" };
+  }
+  if (!buf) return { ok: false, status: 404, error: "Not found", code: "not_found" };
+  const size = buf.byteLength || 0;
+  const type = String(meta?.contentType || "application/octet-stream");
+  if (!rangeHdr) {
+    return {
+      ok: true,
+      status: 200,
+      body: buf,
+      size,
+      totalSize: size,
+      type,
+      range: null,
+      backend: "kv"
+    };
+  }
+  const m = String(rangeHdr || "").match(/^bytes=(\d*)-(\d*)$/i);
+  if (!m) return { ok: false, status: 416, totalSize: size };
+  let start = m[1] === "" ? NaN : Number(m[1]);
+  let end = m[2] === "" ? NaN : Number(m[2]);
+  if (Number.isNaN(start)) {
+    const suffix = end;
+    if (!suffix || suffix <= 0) return { ok: false, status: 416, totalSize: size };
+    start = Math.max(0, size - suffix);
+    end = size - 1;
+  } else {
+    if (Number.isNaN(end) || end >= size) end = size - 1;
+    if (start > end || start >= size) return { ok: false, status: 416, totalSize: size };
+  }
+  const slice = buf.slice(start, end + 1);
+  return {
+    ok: true,
+    status: 206,
+    body: slice,
+    size: end - start + 1,
+    totalSize: size,
+    type,
+    range: { start, end },
+    backend: "kv"
+  };
 }
 
 export async function readStudioMediaObject(env, mediaKey, rangeHdr) {
   const bucket = mediaBucket(env);
   const key = String(mediaKey || "").trim();
-  if (!bucket) return { ok: false, status: 503, error: "MEDIA R2 binding missing", code: "media_missing" };
   if (!key.startsWith(CREATOR_STUDIO_MEDIA_PREFIX)) {
     return { ok: false, status: 400, error: "Invalid media key", code: "bad_key" };
   }
-  if (rangeHdr) {
-    const head = await bucket.head(key);
-    if (!head) return { ok: false, status: 404, error: "Not found", code: "not_found" };
-    const size = Number(head.size) || 0;
-    const m = String(rangeHdr || "").match(/^bytes=(\d*)-(\d*)$/i);
-    if (!m) return { ok: false, status: 416, totalSize: size };
-    let start = m[1] === "" ? NaN : Number(m[1]);
-    let end = m[2] === "" ? NaN : Number(m[2]);
-    if (Number.isNaN(start)) {
-      const suffix = end;
-      if (!suffix || suffix <= 0) return { ok: false, status: 416, totalSize: size };
-      start = Math.max(0, size - suffix);
-      end = size - 1;
-    } else {
-      if (Number.isNaN(end) || end >= size) end = size - 1;
-      if (start > end || start >= size) return { ok: false, status: 416, totalSize: size };
+  if (bucket) {
+    if (rangeHdr) {
+      const head = await bucket.head(key);
+      if (!head) {
+        // R2 miss → try KV fallback (scripts posted before MEDIA was bound).
+        return readStudioMediaFromKv(env, key, rangeHdr);
+      }
+      const size = Number(head.size) || 0;
+      const m = String(rangeHdr || "").match(/^bytes=(\d*)-(\d*)$/i);
+      if (!m) return { ok: false, status: 416, totalSize: size };
+      let start = m[1] === "" ? NaN : Number(m[1]);
+      let end = m[2] === "" ? NaN : Number(m[2]);
+      if (Number.isNaN(start)) {
+        const suffix = end;
+        if (!suffix || suffix <= 0) return { ok: false, status: 416, totalSize: size };
+        start = Math.max(0, size - suffix);
+        end = size - 1;
+      } else {
+        if (Number.isNaN(end) || end >= size) end = size - 1;
+        if (start > end || start >= size) return { ok: false, status: 416, totalSize: size };
+      }
+      const object = await bucket.get(key, { range: { offset: start, length: end - start + 1 } });
+      if (!object) return { ok: false, status: 404, error: "Not found", code: "not_found" };
+      return {
+        ok: true,
+        status: 206,
+        body: object.body,
+        size: end - start + 1,
+        totalSize: size,
+        type: object.httpMetadata?.contentType || "application/octet-stream",
+        range: { start, end },
+        backend: "r2"
+      };
     }
-    const object = await bucket.get(key, { range: { offset: start, length: end - start + 1 } });
-    if (!object) return { ok: false, status: 404, error: "Not found", code: "not_found" };
+    const object = await bucket.get(key);
+    if (!object) return readStudioMediaFromKv(env, key, rangeHdr);
     return {
       ok: true,
-      status: 206,
+      status: 200,
       body: object.body,
-      size: end - start + 1,
-      totalSize: size,
+      size: object.size,
+      totalSize: object.size,
       type: object.httpMetadata?.contentType || "application/octet-stream",
-      range: { start, end }
+      range: null,
+      backend: "r2"
     };
   }
-  const object = await bucket.get(key);
-  if (!object) return { ok: false, status: 404, error: "Not found", code: "not_found" };
-  return {
-    ok: true,
-    status: 200,
-    body: object.body,
-    size: object.size,
-    totalSize: object.size,
-    type: object.httpMetadata?.contentType || "application/octet-stream",
-    range: null
-  };
+  return readStudioMediaFromKv(env, key, rangeHdr);
 }
 
 export async function assertCreatorExists(env, email) {
