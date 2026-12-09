@@ -1502,27 +1502,28 @@ body.crm-body {
   padding: 5px 10px;
   background: var(--crm-panel-2);
 }
-/* Owner desk — post PDF/Word scripts from Creator Studio > Scripts (desk317) */
-.crm-studio-owner-upload {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 14px;
-  margin: 4px 0 2px;
-  padding: 12px 14px;
-  border: 1px solid var(--crm-line);
-  border-radius: 12px;
-  background: var(--crm-panel-2);
-}
-.crm-studio-owner-upload .crm-muted,
+/* Shared muted text + script pending row under crm-dropzone (desk318) */
 .crm-muted {
   color: var(--crm-muted);
   font-size: 0.85rem;
 }
-.crm-studio-owner-upload #crmStudioScriptStatus {
-  flex: 1 1 100%;
-  margin: 0;
+.crm-studio-script-pending-wrap {
+  margin-top: 10px;
+}
+.crm-studio-script-pending-wrap #crmStudioScriptStatus {
+  margin: 8px 0 0;
   min-height: 1.2em;
+}
+.crm-drop-pending {
+  margin-top: 4px;
+}
+/* Staff drawer (Control) also uses .crm-dropzone for Post script */
+.ad-drawer .crm-dropzone {
+  margin-top: 8px;
+  cursor: pointer;
+}
+.ad-drawer .crm-drop-pending {
+  margin-top: 10px;
 }
 .crm-dropzone {
   margin-top: 4px;
@@ -2295,3 +2296,4 @@ body.crm-body {
 }
 
 /* cache-bust desk317: owner Scripts post/upload UI */
+/* cache-bust desk318: Scripts dropzone + Post/Cancel pending row */
