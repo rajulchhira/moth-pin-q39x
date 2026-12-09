@@ -31,6 +31,10 @@
   const SCRIPT_ACCEPT = ".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
   const SCRIPT_HINT = "Accepts PDF, DOC and DOCX files (up to 25MB)";
   const SCRIPT_MAX_BYTES = 25 * 1024 * 1024;
+  /** When MEDIA R2 is unbound, scripts fall back to SALES KV (safe under 25 MiB KV limit). */
+  const SCRIPT_KV_FALLBACK_MAX_BYTES = 20 * 1024 * 1024;
+  const RECORDINGS_MEDIA_MISSING_MSG =
+    "Video uploads need MEDIA R2 storage. Ask the owner to bind the bizgarh-media bucket as MEDIA in Cloudflare Pages (Settings → Bindings), then redeploy.";
   /** @type {Map<string, { blob: Blob, url: string }>} */
   const studioBlobs = new Map();
   /** Staged owner-desk script files (Post/Cancel) — not uploaded until Post. */
@@ -601,9 +605,9 @@
    */
   async function migrateLocalStudioIfPossible(staff) {
     if (!staff?.email) return;
-    if (typeof mediaRemoteReady !== "function" || typeof putMediaRemote !== "function") return;
-    const ready = await mediaRemoteReady().catch(() => false);
-    if (!ready) return;
+    if (typeof putMediaRemote !== "function") return;
+    // Recordings need MEDIA R2; scripts can use SALES KV fallback via /api/media.
+    const ready = typeof mediaRemoteReady === "function" ? await mediaRemoteReady().catch(() => false) : false;
     const mail = studioEmailKey(staff.email);
     const jobs = [];
     [
@@ -628,6 +632,7 @@
     }
     for (const job of jobs) {
       try {
+        if (job.kind === "recordings" && !ready) continue;
         const id = job.row.id || studioUid(job.kind === "scripts" ? "script" : "rec");
         const mediaKey = studioMediaKey(id, job.row.name || job.blob.name || "file");
         const typed = job.blob.type
@@ -710,6 +715,20 @@
 
   function canOwnerPostScripts() {
     return isOwnerDesk() && ownerHasFullEdit();
+  }
+
+  async function scriptUploadMaxBytes() {
+    if (typeof mediaRemoteReady !== "function") return SCRIPT_KV_FALLBACK_MAX_BYTES;
+    const ready = await mediaRemoteReady().catch(() => false);
+    return ready ? SCRIPT_MAX_BYTES : SCRIPT_KV_FALLBACK_MAX_BYTES;
+  }
+
+  /** Upload script bytes via /api/media — uses R2 when bound, else SALES KV for creator-studio/* keys. */
+  async function putStudioScriptRemote(mediaKey, typed) {
+    if (typeof putMediaRemote !== "function") {
+      throw new Error("Media upload is not available in this build");
+    }
+    return putMediaRemote(mediaKey, typed);
   }
 
   function fmtBytes(n) {
@@ -1014,19 +1033,20 @@
     }
   }
 
-  function stageScriptFiles(fileList) {
+  async function stageScriptFiles(fileList) {
     if (!canOwnerPostScripts()) return;
     const files = Array.from(fileList || []);
     if (!files.length) return;
+    const maxBytes = await scriptUploadMaxBytes();
     const accepted = files.filter(isScriptFile);
-    const tooBig = accepted.filter((f) => (Number(f.size) || 0) > SCRIPT_MAX_BYTES);
-    const ok = accepted.filter((f) => (Number(f.size) || 0) <= SCRIPT_MAX_BYTES);
+    const tooBig = accepted.filter((f) => (Number(f.size) || 0) > maxBytes);
+    const ok = accepted.filter((f) => (Number(f.size) || 0) <= maxBytes);
     const rejectedType = files.length - accepted.length;
     if (!ok.length) {
       pendingScriptFiles = [];
       paintScriptPending(
         tooBig.length
-          ? `File too large — max ${Math.round(SCRIPT_MAX_BYTES / (1024 * 1024))} MB.`
+          ? `File too large — max ${Math.round(maxBytes / (1024 * 1024))} MB.`
           : "Scripts accept PDF or Word (.pdf, .doc, .docx) only."
       );
       return;
@@ -1035,7 +1055,7 @@
     let tip = "";
     if (rejectedType) tip = `${rejectedType} file(s) skipped — PDF/Word only.`;
     if (tooBig.length) {
-      tip = (tip ? tip + " " : "") + `${tooBig.length} file(s) skipped — over ${Math.round(SCRIPT_MAX_BYTES / (1024 * 1024))} MB.`;
+      tip = (tip ? tip + " " : "") + `${tooBig.length} file(s) skipped — over ${Math.round(maxBytes / (1024 * 1024))} MB.`;
     }
     paintScriptPending(tip);
   }
@@ -1054,18 +1074,18 @@
     const postBtn = document.querySelector("[data-studio-script-post]");
     if (postBtn) postBtn.disabled = true;
     try {
-      if (typeof mediaRemoteReady !== "function" || typeof putMediaRemote !== "function") {
-        throw new Error("Media upload is not available in this build");
-      }
-      const ready = await mediaRemoteReady();
-      if (!ready) throw new Error("Media storage is not configured (MEDIA R2)");
+      const maxBytes = await scriptUploadMaxBytes();
       for (const f of ok) {
+        if ((Number(f.size) || 0) > maxBytes) {
+          throw new Error(`File too large — max ${Math.round(maxBytes / (1024 * 1024))} MB.`);
+        }
         const id = studioUid("script");
         const mediaKey = studioMediaKey(id, f.name || "script.pdf");
         const logicalMime = scriptLogicalMime(f);
         const uploadMime = scriptUploadMime(logicalMime);
         const typed = new File([f], f.name || "script.pdf", { type: uploadMime });
-        await putMediaRemote(mediaKey, typed);
+        // /api/media stores in R2 when bound; otherwise SALES KV for creator-studio/* scripts.
+        await putStudioScriptRemote(mediaKey, typed);
         await registerRemoteStudioItem("scripts", staff.email, {
           id,
           name: f.name || "script.pdf",
@@ -1091,7 +1111,7 @@
     if (!files.length || !staff) return;
     // Scripts: owner desk only — stage for Post/Cancel (real creators never see the uploader)
     if (kind === "scripts") {
-      stageScriptFiles(files);
+      await stageScriptFiles(files);
       return;
     }
     if (kind === "recordings") {
@@ -1112,7 +1132,7 @@
           throw new Error("Media upload is not available in this build");
         }
         const ready = await mediaRemoteReady();
-        if (!ready) throw new Error("Media storage is not configured (MEDIA R2)");
+        if (!ready) throw new Error(RECORDINGS_MEDIA_MISSING_MSG);
         for (const f of accepted) {
           const id = studioUid("rec");
           const mediaKey = studioMediaKey(id, f.name || "take.mp4");
@@ -1127,7 +1147,11 @@
           });
         }
       } catch (err) {
-        alert(err.message || "Upload failed");
+        const raw = String(err && err.message || "");
+        const msg = /media_missing|MEDIA R2|Media storage is not configured/i.test(raw)
+          ? RECORDINGS_MEDIA_MISSING_MSG
+          : (raw || "Upload failed");
+        alert(msg);
       }
       renderRecordings($("#crmView"), staff);
       return;
@@ -4982,3 +5006,4 @@
 /* cache-bust desk316: durable Scripts + Recording Submissions (R2 + KV) */
 /* cache-bust desk317: owner Posts PDF/Word scripts from scoped Creator Studio Scripts */
 /* cache-bust desk318: owner Scripts reuse crm-dropzone + Post/Cancel */
+/* cache-bust desk319: script uploads fall back to SALES KV when MEDIA unbound */
