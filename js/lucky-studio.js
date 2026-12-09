@@ -39,8 +39,8 @@
   function withHashRenderLock(fn) {
     hashRenderLock = true;
     try { fn(); } finally {
-      try { queueMicrotask(() => { hashRenderLock = false; }); }
-      catch { setTimeout(() => { hashRenderLock = false; }, 0); }
+      // Release after the hashchange macrotask (queueMicrotask was too early → double paint).
+      setTimeout(() => { hashRenderLock = false; }, 0);
     }
   }
 

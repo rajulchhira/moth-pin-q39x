@@ -280,9 +280,11 @@ test("Creator CRM + Lucky Studio guard against shell flicker", () => {
   assert.match(crm, /__crmHashRenderLock/);
   assert.match(crm, /withHashRenderLock/);
   assert.match(crm, /if \(__crmHashRenderLock\) return/);
+  assert.match(crm, /Release after the hashchange macrotask/);
   assert.match(lucky, /hashRenderLock/);
   assert.match(lucky, /withHashRenderLock/);
   assert.match(lucky, /if \(hashRenderLock\) return/);
+  assert.match(lucky, /Release after the hashchange macrotask/);
   // Commerce live-sync must not wipe Lucky Studio DOM every poll.
   assert.match(crm, /Lucky Studio owns its DOM/);
   assert.match(crm, /usesLuckyStudio\(s\) && window\.LuckyStudio && LuckyStudio\.isActive/);

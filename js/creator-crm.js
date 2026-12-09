@@ -1229,8 +1229,8 @@
   function withHashRenderLock(fn) {
     __crmHashRenderLock = true;
     try { fn(); } finally {
-      try { queueMicrotask(() => { __crmHashRenderLock = false; }); }
-      catch { setTimeout(() => { __crmHashRenderLock = false; }, 0); }
+      // Release after the hashchange macrotask (queueMicrotask was too early → double paint).
+      setTimeout(() => { __crmHashRenderLock = false; }, 0);
     }
   }
 
