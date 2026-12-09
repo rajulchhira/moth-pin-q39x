@@ -1,4 +1,4 @@
-/* Lucky Yadav Creator Studio — desk313. Editor CRM layout gated to Lucky only on /creator. */
+/* Lucky Yadav Creator Studio — desk314. Editor CRM layout gated to Lucky only on /creator. */
 (function () {
   const NAV = [
     { id: "dashboard", label: "Dashboard", icon: "dash" },
@@ -63,6 +63,58 @@
     const email = String(s.email || "").trim().toLowerCase();
     if (email === "lucky@bizgarh.in" || email === "luck@bizgarh.in") return true;
     return /lucky\s*yadav/i.test(String(s.name || "").trim());
+  }
+
+  function isLuckyCreatorRow(c) {
+    if (!c) return false;
+    return isLucky({ email: c.email, name: c.name });
+  }
+
+  function creatorInitials(name) {
+    const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return "?";
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  }
+
+  function pickCreatorPhoto(raw) {
+    const v = String(raw || "").trim();
+    if (!v) return "";
+    if (typeof AdminCore !== "undefined" && AdminCore.pickHostedPhoto) {
+      try { return AdminCore.pickHostedPhoto(v) || ""; } catch { /* fall through */ }
+    }
+    if (v.startsWith("data:") && v.length > 200 * 1024) return "";
+    if (/randomuser\.me/i.test(v)) return "";
+    return v;
+  }
+
+  function resolveCreatorPhoto(creator) {
+    if (!creator) return "";
+    const mail = String(creator.email || "").trim().toLowerCase();
+    let row = null;
+    if (typeof AdminCore !== "undefined" && AdminCore.staffRow) {
+      try { row = AdminCore.staffRow(mail) || AdminCore.staffRow(creator.email); } catch { row = null; }
+    }
+    if (!row && typeof staffList === "function") {
+      try {
+        row = (staffList() || []).find((x) => String(x?.email || "").trim().toLowerCase() === mail) || null;
+      } catch { row = null; }
+    }
+    const fromStaff = pickCreatorPhoto(row?.photo || creator.photo);
+    if (fromStaff) return fromStaff;
+    const name = creator.name || row?.name || "";
+    if (typeof photoFor === "function" && name) {
+      const p = pickCreatorPhoto(photoFor(name));
+      if (p) return p;
+    }
+    const face = row?.faceKey || (typeof instructorSlug === "function" ? instructorSlug(name) : "");
+    if (face === "rehan-khan" || name === "Rehan Khan") return "/img/instructors/rehan-khan.jpg?v=desk218";
+    if (face) return `/img/instructors/${face}.jpg`;
+    return "";
+  }
+
+  function creatorsForTiles() {
+    return (cache.creators || []).filter((c) => !isLuckyCreatorRow(c));
   }
 
   function getTheme() {
@@ -262,24 +314,29 @@
   }
 
   function renderCreators() {
-    const rows = cache.creators || [];
-    const body = rows.length
-      ? rows.map((c) => `<tr>
-          <td><strong>${esc(c.name || "Creator")}</strong><div class="muted" style="color:var(--crm-muted)">${esc(c.email)}</div></td>
-          <td>${esc(pipelineLabel(c))}</td>
-          <td>${esc(c.status || "active")}</td>
-        </tr>`).join("")
-      : `<tr><td colspan="3" class="ed-empty">No creators in the staff roster yet.</td></tr>`;
+    const rows = creatorsForTiles();
+    const tiles = rows.length
+      ? rows.map((c) => {
+          const name = c.name || "Creator";
+          const photo = resolveCreatorPhoto(c);
+          const initials = creatorInitials(name);
+          const face = photo
+            ? `<img class="lucky-creator-photo" src="${esc(photo)}" alt="" loading="lazy" onerror="this.remove()">`
+            : "";
+          return `<article class="lucky-creator-tile" data-creator-email="${esc(c.email || "")}">
+            <div class="lucky-creator-avatar" aria-hidden="true">
+              <span class="lucky-creator-initials">${esc(initials)}</span>
+              ${face}
+            </div>
+            <div class="lucky-creator-name">${esc(name)}</div>
+          </article>`;
+        }).join("")
+      : `<p class="ed-empty lucky-creator-empty">No creators in the staff roster yet.</p>`;
     return `<div class="crm-panel-view lucky-studio-view">
-      <div class="ed-panel">
+      <div class="ed-panel lucky-creators-panel">
         <h3>Creators</h3>
-        <p class="ed-lead">Creators you work with and their content pipeline status (read-only).</p>
-        <div style="overflow:auto">
-          <table class="ed-table">
-            <thead><tr><th>Creator</th><th>Pipeline</th><th>Status</th></tr></thead>
-            <tbody>${body}</tbody>
-          </table>
-        </div>
+        <p class="ed-lead">Creators you work with.</p>
+        <div class="lucky-creator-grid" role="list">${tiles}</div>
       </div>
     </div>`;
   }
@@ -450,7 +507,7 @@
     const view = currentView();
     const titles = {
       dashboard: ["Bizgarh Creator Studio", "EDITOR WORKSPACE · DASHBOARD"],
-      creators: ["Creators", "Creator list and pipeline status"],
+      creators: ["Creators", "Creators you work with"],
       uploads: ["Final Video Uploads", "Link final edited videos"],
       review: ["Approval & Review", "Statuses across the edit → review loop"]
     };
@@ -563,7 +620,7 @@
   };
 })();
 
-/* cache-bust desk313: Lucky Yadav Creator Studio on /creator */
-/* cache-bust desk313: compact frosted stats + polished icon sidebar */
-
-/* cache-bust desk313: Lucky Studio dark-theme contrast */
+/* cache-bust desk314: Lucky Yadav Creator Studio on /creator */
+/* cache-bust desk314: compact frosted stats + polished icon sidebar */
+/* cache-bust desk314: Lucky Studio dark-theme contrast */
+/* cache-bust desk314: Creators page photo tiles (exclude Lucky) */
