@@ -1627,7 +1627,12 @@ function staffDrawer(email) {
       <label>Scripts Pending</label><input name="prodScriptsPending" type="number" min="0" step="1" value="${prod.scriptsPending}">
       <label>In Editing</label><input name="prodInEditing" type="number" min="0" step="1" value="${prod.inEditing}">
       <label>Awaiting Approval</label><input name="prodAwaitingApproval" type="number" min="0" step="1" value="${prod.awaitingApproval}">
-      <label>Videos Delivered</label><input name="prodVideosDelivered" type="number" min="0" step="1" value="${prod.videosDelivered}">`;
+      <label>Videos Delivered</label><input name="prodVideosDelivered" type="number" min="0" step="1" value="${prod.videosDelivered}">
+      <h4>Post script</h4>
+      <p class="muted">Upload a script file for this creator. It appears in their CRM Scripts (read-only) and in Lucky Studio under their name.</p>
+      <label>Script file</label><input type="file" id="controlScriptFile" accept=".pdf,.doc,.docx,.txt,.rtf,application/pdf,text/plain,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
+      <button type="button" class="btn btn-ghost" data-post-script="${adEsc(s.email)}">Upload script to creator</button>
+      <p class="muted" id="controlScriptStatus" aria-live="polite"></p>`;
       })() : ""}
       <label>Student scope</label><select name="studentScope"><option value="own" ${s.studentScope==="own"?"selected":""}>Own referrals/courses</option><option value="all" ${s.studentScope==="all"?"selected":""}>All students</option></select>
       <label>Commission type</label><select name="ctype"><option value="percent" ${s.commission.type==="percent"?"selected":""}>Percent</option><option value="fixed" ${s.commission.type==="fixed"?"selected":""}>Fixed ₹</option></select>
@@ -2033,6 +2038,69 @@ function bindApp() {
       } catch (err) {
         toast(err.message || "Could not delete admin");
       }
+      return;
+    }
+    const postScript = e.target.closest("[data-post-script]");
+    if (postScript) {
+      e.preventDefault();
+      if (!AdminCore.isOwner()) {
+        toast("Only the owner can post scripts");
+        return;
+      }
+      const mail = String(postScript.getAttribute("data-post-script") || "").trim().toLowerCase();
+      const input = document.getElementById("controlScriptFile");
+      const status = document.getElementById("controlScriptStatus");
+      const file = input && input.files && input.files[0];
+      if (!mail || !file) {
+        toast("Choose a script file first");
+        return;
+      }
+      const btn = postScript;
+      btn.disabled = true;
+      if (status) status.textContent = "Uploading…";
+      (async () => {
+        try {
+          if (typeof mediaRemoteReady !== "function" || typeof putMediaRemote !== "function") {
+            throw new Error("Media upload helpers are not loaded");
+          }
+          const ready = await mediaRemoteReady();
+          if (!ready) throw new Error("MEDIA storage is not configured");
+          const id = "script_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
+          const safeName = String(file.name || "script.pdf").replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 80) || "script.pdf";
+          const mediaKey = `creator-studio/${id}/${safeName}`;
+          let mime = file.type || (/\.pdf$/i.test(safeName) ? "application/pdf" : "application/octet-stream");
+          // /api/media only accepts video/audio/pdf/image/octet-stream — coerce office docs.
+          if (!/^(video|audio)\//i.test(mime) && mime !== "application/pdf" && !/^image\/(png|jpe?g|webp|gif|avif)$/i.test(mime) && mime !== "text/plain") {
+            mime = "application/octet-stream";
+          }
+          const typed = new File([file], safeName, { type: mime });
+          await putMediaRemote(mediaKey, typed);
+          const res = await fetch("/api/creator/studio", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({
+              kind: "scripts",
+              creatorEmail: mail,
+              id,
+              name: file.name || safeName,
+              size: file.size || 0,
+              mime: typed.type || mime,
+              mediaKey
+            })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) throw new Error(data.error || "Could not register script");
+          if (input) input.value = "";
+          if (status) status.textContent = `Posted “${file.name || safeName}” — visible in creator CRM + Lucky Studio.`;
+          toast("Script posted to creator");
+        } catch (err) {
+          if (status) status.textContent = err.message || "Upload failed";
+          toast(err.message || "Could not post script");
+        } finally {
+          btn.disabled = false;
+        }
+      })();
       return;
     }
     const staff = e.target.closest("[data-staff]");
@@ -3202,10 +3270,11 @@ window.showAdmin = showAdmin;
 /* cache-bust desk303: hide anandbasu.official@gmail.com from Control/CRM counts & lists */
 /* cache-bust desk304: Editor CRM role + editor create form on Control > Admins */
 
-/* cache-bust desk315: remove editor create form from Control > Admins */
+/* cache-bust desk316: remove editor create form from Control > Admins */
 
-/* cache-bust desk315: restore New sub-admin create form identical to main (revert desk306/307 UI) */
+/* cache-bust desk316: restore New sub-admin create form identical to main (revert desk306/307 UI) */
 
-/* cache-bust desk315: showPublic checkbox mirrors to showAsExpert for experts strip */
+/* cache-bust desk316: showPublic checkbox mirrors to showAsExpert for experts strip */
 
-/* cache-bust desk315: Lucky Yadav Creator Studio (Lucky-only desk) */
+/* cache-bust desk316: Lucky Yadav Creator Studio (Lucky-only desk) */
+/* cache-bust desk316: Control post script to creator (durable studio) */

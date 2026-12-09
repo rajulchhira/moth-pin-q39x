@@ -1,0 +1,250 @@
+/**
+ * Creator Studio scripts + recording submissions (durable).
+ *
+ * GET    /api/creator/studio?creatorEmail= — list scripts + recordings (scoped)
+ * GET    /api/creator/studio?action=download&kind=&id=&creatorEmail= — authz'd stream
+ * POST   /api/creator/studio — register an uploaded mediaKey (after /api/media PUT)
+ * DELETE /api/creator/studio — remove an item (Lucky never; control scripts owner-only)
+ *
+ * Auth: HttpOnly bg_staff cookie. Lucky/owner read any creator; creators only self.
+ * Lucky cannot POST/DELETE.
+ */
+
+import { injectEnv, toEvent, fromResult } from "../../_shared/adapt.js";
+import {
+  assertCreatorExists,
+  canDeleteStudioItem,
+  canPostRecording,
+  canPostScript,
+  canReadStudio,
+  deleteStudioMedia,
+  emptyStudioDoc,
+  normalizeStudioItem,
+  readStudioDoc,
+  readStudioMediaObject,
+  resolveStudioActor,
+  withDownloadPaths,
+  writeStudioDoc
+} from "../../_shared/creator-studio.js";
+import { normEmail } from "../../_shared/staff-auth.js";
+import { parseJsonBody, socialCors, socialJson } from "../../_shared/social-auth.js";
+
+function kindList(doc, kind) {
+  return kind === "scripts" ? (doc.scripts || []) : (doc.recordings || []);
+}
+
+function setKindList(doc, kind, rows) {
+  if (kind === "scripts") doc.scripts = rows;
+  else doc.recordings = rows;
+}
+
+function safeDispositionFilename(name) {
+  return String(name || "download")
+    .replace(/["\\\r\n]+/g, "_")
+    .slice(0, 120);
+}
+
+async function handleDownload(context, event) {
+  const qs = event.queryStringParameters || {};
+  const actor = await resolveStudioActor(event.env, event);
+  const creatorEmail = normEmail(qs.creatorEmail || "");
+  const kind = String(qs.kind || "").trim().toLowerCase() === "scripts" ? "scripts" : "recordings";
+  const id = String(qs.id || "").trim();
+  if (!actor) {
+    return fromResult(socialJson(event, { ok: false, error: "Sign in as staff", code: "unauthorized" }, 401));
+  }
+  if (!canReadStudio(actor, creatorEmail)) {
+    return fromResult(socialJson(event, { ok: false, error: "Forbidden", code: "forbidden" }, 403));
+  }
+  if (!id) {
+    return fromResult(socialJson(event, { ok: false, error: "Missing id", code: "bad_input" }, 400));
+  }
+  const { doc } = await readStudioDoc(event.env, creatorEmail);
+  const item = kindList(doc, kind).find((r) => r.id === id);
+  if (!item) {
+    return fromResult(socialJson(event, { ok: false, error: "Not found", code: "not_found" }, 404));
+  }
+  const rangeHdr = context.request.headers.get("Range") || "";
+  const out = await readStudioMediaObject(event.env, item.mediaKey, rangeHdr);
+  if (!out.ok) {
+    if (out.status === 416) {
+      return new Response("Invalid Range", {
+        status: 416,
+        headers: { "Content-Range": `bytes */${out.totalSize || 0}`, ...socialCors(String(context.request.headers.get("Origin") || "")) }
+      });
+    }
+    return fromResult(socialJson(event, { ok: false, error: out.error || "Not found", code: out.code || "not_found" }, out.status || 404));
+  }
+  const wantDownload = String(qs.download || "1") !== "0";
+  const headers = new Headers();
+  headers.set("Content-Type", out.type || item.mime || "application/octet-stream");
+  headers.set("Content-Disposition", `${wantDownload ? "attachment" : "inline"}; filename="${safeDispositionFilename(item.name)}"`);
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Content-Security-Policy", "sandbox");
+  headers.set("Accept-Ranges", "bytes");
+  headers.set("Cache-Control", "private, max-age=3600");
+  if (out.size != null) headers.set("Content-Length", String(out.size));
+  if (out.status === 206 && out.range) {
+    headers.set("Content-Range", `bytes ${out.range.start}-${out.range.end}/${out.totalSize}`);
+  }
+  const origin = String(context.request.headers.get("Origin") || "");
+  const cors = socialCors(origin);
+  Object.entries(cors).forEach(([k, v]) => headers.set(k, v));
+  if (context.request.method === "HEAD") {
+    return new Response(null, { status: out.status, headers });
+  }
+  return new Response(out.body, { status: out.status, headers });
+}
+
+async function handler(event) {
+  const origin = String((event.headers || {}).origin || (event.headers || {}).Origin || "");
+  if (event.httpMethod === "OPTIONS") {
+    return { statusCode: 204, headers: socialCors(origin), body: "" };
+  }
+
+  try {
+    const actor = await resolveStudioActor(event.env, event);
+    if (!actor) {
+      return socialJson(event, { ok: false, error: "Sign in as staff", code: "unauthorized" }, 401);
+    }
+    // Lucky is read-only on this API (GET/HEAD only).
+    if (actor.isLucky && event.httpMethod !== "GET" && event.httpMethod !== "HEAD") {
+      return socialJson(event, { ok: false, error: "Lucky Studio is read-only for scripts and recordings", code: "forbidden" }, 403);
+    }
+
+    const qs = event.queryStringParameters || {};
+
+    if (event.httpMethod === "GET" || event.httpMethod === "HEAD") {
+      // Download is handled in onRequest before pagesHandler JSON path.
+      const creatorEmail = normEmail(qs.creatorEmail || actor.email);
+      if (!canReadStudio(actor, creatorEmail)) {
+        return socialJson(event, { ok: false, error: "Forbidden", code: "forbidden" }, 403);
+      }
+      const res = await readStudioDoc(event.env, creatorEmail);
+      if (!res.ok && res.missing === "kv") {
+        return socialJson(event, {
+          ok: false,
+          error: "SALES KV binding missing",
+          code: "kv_missing",
+          ...emptyStudioDoc(),
+          creatorEmail
+        }, 503);
+      }
+      const payload = withDownloadPaths(res.doc, creatorEmail);
+      return socialJson(event, {
+        ok: true,
+        creatorEmail,
+        actor: {
+          email: actor.email,
+          isOwner: !!actor.isOwner,
+          isLucky: !!actor.isLucky,
+          isCreator: !!actor.isCreator
+        },
+        ...payload
+      });
+    }
+
+    if (event.httpMethod === "POST") {
+      const body = parseJsonBody(event) || {};
+      const kind = String(body.kind || "").trim().toLowerCase() === "scripts" ? "scripts" : "recordings";
+      const creatorEmail = normEmail(body.creatorEmail || actor.email);
+      if (kind === "scripts") {
+        if (!canPostScript(actor, creatorEmail)) {
+          return socialJson(event, { ok: false, error: "Only Control owners can post scripts", code: "forbidden" }, 403);
+        }
+      } else if (!canPostRecording(actor, creatorEmail)) {
+        return socialJson(event, { ok: false, error: "Forbidden", code: "forbidden" }, 403);
+      }
+      if (!(await assertCreatorExists(event.env, creatorEmail))) {
+        return socialJson(event, { ok: false, error: "Creator not found", code: "not_found" }, 404);
+      }
+
+      let mediaKey = String(body.mediaKey || "").trim().replace(/^\/+/, "");
+      const id = String(body.id || "").trim() || undefined;
+      const name = String(body.name || "").trim();
+      if (!name) return socialJson(event, { ok: false, error: "File name required", code: "bad_input" }, 400);
+      if (!mediaKey) {
+        // Client may upload after receiving a suggested key — require mediaKey for durable refs.
+        return socialJson(event, { ok: false, error: "mediaKey required (upload via /api/media first)", code: "bad_input" }, 400);
+      }
+      const source = kind === "scripts"
+        ? (actor.isOwner ? "control" : "creator")
+        : (String(body.source || "").toLowerCase() === "migrated" ? "migrated" : "creator");
+      const item = normalizeStudioItem({
+        id,
+        name,
+        size: body.size,
+        mime: body.mime,
+        mediaKey,
+        uploadedAt: body.uploadedAt || new Date().toISOString(),
+        uploadedBy: actor.email,
+        source,
+        readOnly: source === "control"
+      }, kind);
+      if (!item) {
+        return socialJson(event, { ok: false, error: "Invalid studio item (mediaKey must be creator-studio/...)", code: "bad_input" }, 400);
+      }
+
+      const current = await readStudioDoc(event.env, creatorEmail);
+      const doc = current.doc || emptyStudioDoc();
+      const list = kindList(doc, kind).slice();
+      const idx = list.findIndex((r) => r.id === item.id);
+      if (idx >= 0) list[idx] = item;
+      else list.unshift(item);
+      setKindList(doc, kind, list);
+      const saved = await writeStudioDoc(event.env, creatorEmail, doc, actor.email);
+      const payload = withDownloadPaths(saved, creatorEmail);
+      return socialJson(event, {
+        ok: true,
+        creatorEmail,
+        item: payload[kind].find((r) => r.id === item.id) || null,
+        ...payload
+      });
+    }
+
+    if (event.httpMethod === "DELETE") {
+      const body = parseJsonBody(event) || {};
+      const kind = String(body.kind || qs.kind || "").trim().toLowerCase() === "scripts" ? "scripts" : "recordings";
+      const creatorEmail = normEmail(body.creatorEmail || qs.creatorEmail || actor.email);
+      const id = String(body.id || qs.id || "").trim();
+      if (!id) return socialJson(event, { ok: false, error: "Missing id", code: "bad_input" }, 400);
+      const current = await readStudioDoc(event.env, creatorEmail);
+      const list = kindList(current.doc, kind);
+      const item = list.find((r) => r.id === id);
+      if (!item) return socialJson(event, { ok: false, error: "Not found", code: "not_found" }, 404);
+      if (!canDeleteStudioItem(actor, creatorEmail, item)) {
+        return socialJson(event, { ok: false, error: "Forbidden", code: "forbidden" }, 403);
+      }
+      const next = list.filter((r) => r.id !== id);
+      const doc = { ...current.doc };
+      setKindList(doc, kind, next);
+      const saved = await writeStudioDoc(event.env, creatorEmail, doc, actor.email);
+      await deleteStudioMedia(event.env, item.mediaKey);
+      return socialJson(event, {
+        ok: true,
+        creatorEmail,
+        deleted: id,
+        ...withDownloadPaths(saved, creatorEmail)
+      });
+    }
+
+    return socialJson(event, { ok: false, error: "Method not allowed", code: "method" }, 405);
+  } catch (err) {
+    return socialJson(event, {
+      ok: false,
+      error: err.message || "error",
+      code: err.code || ""
+    }, err.status || 500);
+  }
+}
+
+export async function onRequest(context) {
+  injectEnv(context.env);
+  const event = await toEvent(context);
+  const qs = event.queryStringParameters || {};
+  if ((event.httpMethod === "GET" || event.httpMethod === "HEAD") && String(qs.action || "").toLowerCase() === "download") {
+    return handleDownload(context, event);
+  }
+  const out = await handler(event);
+  return fromResult(out);
+}
