@@ -408,6 +408,6 @@ test("desk319 assets + Scripts dropzone + Control post-script hooks exist", () =
   assert.match(admin, /\.pdf|\.doc|\.docx/);
   assert.match(admin, /25 \* 1024 \* 1024|CONTROL_SCRIPT_MAX|max 25 MB/);
   assert.doesNotMatch(admin, /controlScriptFile[^>]*\.txt|\.rtf/);
-  assert.match(read("wrangler.toml"), /Bind the bizgarh-media bucket as MEDIA|Settings → Bindings/);
+  assert.match(read("wrangler.toml"), /\[\[r2_buckets\]\]\r?\nbinding = "MEDIA"\r?\nbucket_name = "bizgarh-media"/); // desk320
   assert.doesNotMatch(read("editor.html"), /lucky-studio/);
 });
