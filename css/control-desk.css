@@ -1551,6 +1551,7 @@ html.control-html .tg-desk [hidden] { display: none !important; }
 html.control-html .tg-head { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; }
 html.control-html .tg-head p { margin: 6px 0 0; }
 html.control-html .tg-warn { padding: 12px 14px; border-radius: 12px; background: rgba(225, 29, 116, 0.12); color: var(--ad-pink, #e11d74); font-weight: 700; }
+html.control-html .tg-ok { padding: 12px 14px; border-radius: 12px; background: rgba(5, 150, 105, 0.12); color: #047857; font-weight: 700; }
 html.control-html .tg-h { margin: 6px 2px 0; font-size: 16px; }
 html.control-html .tg-draft {
   display: grid; grid-template-columns: minmax(220px, 340px) 1fr; gap: 18px;

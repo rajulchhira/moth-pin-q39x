@@ -146,6 +146,24 @@ export async function sendPost(env, post, fetchImpl) {
   }
 }
 
+/**
+ * Can the bot post to the channel? Read-only: getMe + getChatMember, nothing is sent.
+ * Returns { ok, bot, admin, canPost, error }.
+ */
+export async function checkBot(env, fetchImpl) {
+  const { token, chat } = channelConfig(env);
+  if (!token) return { ok: false, error: "TELEGRAM_BOT_TOKEN is not set in Cloudflare" };
+  try {
+    const me = await tgCall(token, "getMe", {}, fetchImpl);
+    const member = await tgCall(token, "getChatMember", { chat_id: chat, user_id: me.id }, fetchImpl);
+    const admin = member.status === "administrator" || member.status === "creator";
+    const canPost = member.status === "creator" || (admin && member.can_post_messages !== false);
+    return { ok: canPost, bot: me.username ? "@" + me.username : "", admin, canPost, error: canPost ? "" : (admin ? "Bot is admin but cannot post messages" : "Bot is not an admin of " + chat) };
+  } catch (err) {
+    return { ok: false, error: String(err && err.message || err) };
+  }
+}
+
 /* ---------------- news ---------------- */
 
 function decodeXml(s) {

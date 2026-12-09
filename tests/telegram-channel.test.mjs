@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { CATALOG_KV_KEY, WEBINARS_KV_KEY } from "../functions/_shared/catalog.js";
 import {
-  approveDraft, diffSiteUpdates, ensureDrafts, istParts, lessonDraft, liteToHtml, parseRss, pickHeadlines,
+  approveDraft, checkBot, diffSiteUpdates, ensureDrafts, istParts, lessonDraft, liteToHtml, parseRss, pickHeadlines,
   postCustom, readQueue, sendPost, skipDraft, termDraft, visibleLength
 } from "../functions/_shared/telegram-channel.js";
 import { TG_LESSONS } from "../functions/_shared/telegram-lessons.js";
@@ -229,10 +229,36 @@ test("Control wiring: owner-only API, Telegram page and no auto-posting", () => 
   assert.match(app, /\{ id: "telegram", label: "Telegram", owner: true \}/);
   assert.match(app, /TelegramDesk\.viewHTML\(\)/);
   const html = read("control.html");
-  assert.match(html, /"\/js\/admin-telegram\.js\?v=desk321",\s*"\/js\/admin-app\.js\?v=desk321"/);
+  assert.match(html, /"\/js\/admin-telegram\.js\?v=desk322",\s*"\/js\/admin-app\.js\?v=desk321"/);
   const desk = read("js/admin-telegram.js");
   assert.match(desk, /Approve &amp; post/);
   assert.match(desk, /toDataURL\("image\/jpeg", 0\.92\)/);
   assert.match(desk, /window\.confirm\("Post this to "/);
   assert.match(read("css/control-desk.css"), /desk321: Control → Telegram approval desk/);
+});
+
+test("bot check is read-only and says whether the bot can post (desk322)", async () => {
+  const calls = [];
+  const tg = (member) => async (url, init) => {
+    const method = String(url).split("/").pop();
+    calls.push(method);
+    if (method === "getMe") return new Response(JSON.stringify({ ok: true, result: { id: 42, username: "BizgarhBot" } }));
+    if (method === "getChatMember") {
+      assert.deepEqual(JSON.parse(init.body), { chat_id: "@bizgarh", user_id: 42 });
+      return new Response(JSON.stringify(member));
+    }
+    throw new Error("unexpected " + method);
+  };
+  const env = { TELEGRAM_BOT_TOKEN: "t" };
+  const ok = await checkBot(env, tg({ ok: true, result: { status: "administrator", can_post_messages: true } }));
+  assert.deepEqual(ok, { ok: true, bot: "@BizgarhBot", admin: true, canPost: true, error: "" });
+  const member = await checkBot(env, tg({ ok: true, result: { status: "member" } }));
+  assert.equal(member.ok, false);
+  assert.match(member.error, /not an admin of @bizgarh/);
+  const noPost = await checkBot(env, tg({ ok: true, result: { status: "administrator", can_post_messages: false } }));
+  assert.match(noPost.error, /cannot post messages/);
+  const missing = await checkBot(env, tg({ ok: false, description: "Bad Request: chat not found" }));
+  assert.match(missing.error, /chat not found/);
+  assert.ok(calls.every((m) => m === "getMe" || m === "getChatMember"), "never sends a message");
+  assert.match(read("js/admin-telegram.js"), /is connected and can post to/);
 });

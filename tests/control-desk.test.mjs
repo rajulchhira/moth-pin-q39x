@@ -17,7 +17,7 @@ const js = read("js/control-desk.js");
 
 test("control.html loads the desk stylesheet after admin.css and the shell after admin-app.js", () => {
   const admin = html.indexOf("/css/admin.css?v=");
-  const desk = html.indexOf("/css/control-desk.css?v=desk321");
+  const desk = html.indexOf("/css/control-desk.css?v=desk322");
   assert.ok(admin > 0 && desk > admin);
   assert.match(html, /\/css\/admin\.css\?v=desk289/);
   const app = html.indexOf('"/js/admin-app.js?v=');

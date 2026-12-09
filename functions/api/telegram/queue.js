@@ -8,14 +8,15 @@
  */
 import { pagesHandler } from "../../_shared/adapt.js";
 import { assertMutate, parseJsonBody, resolveSocialActor, socialCors, socialJson } from "../../_shared/social-auth.js";
-import { approveDraft, channelConfig, ensureDrafts, postCustom, skipDraft } from "../../_shared/telegram-channel.js";
+import { approveDraft, channelConfig, checkBot, ensureDrafts, postCustom, skipDraft } from "../../_shared/telegram-channel.js";
 
-function view(env, queue, added) {
+function view(env, queue, added, bot) {
   const { token, chat } = channelConfig(env);
   return {
     ok: true,
     channel: chat,
     botReady: Boolean(token),
+    bot,
     added: added || 0,
     pending: queue.items.filter((i) => i.status === "pending"),
     history: queue.items.filter((i) => i.status !== "pending").slice(0, 20)
@@ -31,8 +32,8 @@ async function handler(event) {
     assertMutate(actor);
 
     if (event.httpMethod === "GET") {
-      const { queue, added } = await ensureDrafts(event.env);
-      return socialJson(event, view(event.env, queue, added));
+      const [{ queue, added }, bot] = await Promise.all([ensureDrafts(event.env), checkBot(event.env)]);
+      return socialJson(event, view(event.env, queue, added, bot));
     }
     if (event.httpMethod !== "POST") return socialJson(event, { ok: false, error: "Method not allowed" }, 405);
 

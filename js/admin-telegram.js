@@ -255,7 +255,12 @@
   function render() {
     var box = $("#tgDesk");
     if (!box) return;
-    var warn = state.botReady ? "" : '<div class="tg-warn">TELEGRAM_BOT_TOKEN is not set in Cloudflare, so posting will fail.</div>';
+    var b = state.bot || {};
+    var warn = !state.botReady
+      ? '<div class="tg-warn">TELEGRAM_BOT_TOKEN is not set in Cloudflare, so posting will fail.</div>'
+      : b.ok
+        ? '<div class="tg-ok">Bot ' + esc(b.bot) + " is connected and can post to " + esc(state.channel) + ".</div>"
+        : '<div class="tg-warn">Bot ' + esc(b.bot || "") + " cannot post yet: " + esc(b.error || "unknown") + '. Make it an admin of the channel with "Post messages".</div>';
     box.innerHTML =
       '<div class="ad-card tg-head"><div><h3>Telegram channel · ' + esc(state.channel) + "</h3>" +
       '<p class="muted">Every post waits here for your OK. Edit the text, check the image, then Approve &amp; post or Skip. ' +
@@ -315,6 +320,7 @@
       state.history = data.history || [];
       state.channel = data.channel || "@bizgarh";
       state.botReady = data.botReady !== false;
+      state.bot = data.bot || null;
       state.loaded = true;
       render();
     } catch (err) {
