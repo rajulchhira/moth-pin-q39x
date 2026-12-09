@@ -1,0 +1,549 @@
+/* Lucky Yadav Creator Studio — desk311. Editor CRM layout gated to Lucky only on /creator. */
+(function () {
+  const NAV = [
+    { id: "dashboard", label: "Dashboard" },
+    { id: "creators", label: "Creators" },
+    { id: "uploads", label: "Final Video Uploads" },
+    { id: "review", label: "Approval & Review" },
+    { id: "theme", label: "Theme", action: "theme-sidebar" }
+  ];
+
+  const STATUS_LABEL = {
+    pending_editing: "Pending editing",
+    under_review: "Under review",
+    changes_requested: "Changes requested",
+    completed: "Completed"
+  };
+
+  const THEME_KEY = "crmTheme";
+
+  let active = false;
+  let handlersBound = false;
+  let cache = { items: [], creators: [], stats: null, actor: null, loaded: false };
+
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function padStat(n) {
+    const v = Math.max(0, Math.floor(Number(n) || 0));
+    return v < 10 ? String(v).padStart(2, "0") : String(v);
+  }
+
+  function session() {
+    if (typeof AdminCore !== "undefined" && AdminCore.session) return AdminCore.session();
+    try { return JSON.parse(localStorage.getItem("tradeshalaStaffSession") || "null"); } catch { return null; }
+  }
+
+  function isLucky(s) {
+    if (!s) return false;
+    if (typeof AdminCore !== "undefined" && AdminCore.isLuckyYadavStaff) {
+      return !!AdminCore.isLuckyYadavStaff(s);
+    }
+    const email = String(s.email || "").trim().toLowerCase();
+    if (email === "lucky@bizgarh.in" || email === "luck@bizgarh.in") return true;
+    return /lucky\s*yadav/i.test(String(s.name || "").trim());
+  }
+
+  function getTheme() {
+    try {
+      return localStorage.getItem(THEME_KEY) === "light" ? "light" : "dark";
+    } catch {
+      return "dark";
+    }
+  }
+
+  function applyTheme(theme) {
+    const next = theme === "light" ? "light" : "dark";
+    try { localStorage.setItem(THEME_KEY, next); } catch { /* ignore */ }
+    document.documentElement.setAttribute("data-crm-theme", next);
+    document.documentElement.style.colorScheme = next;
+    document.documentElement.style.background = next === "light" ? "#eef8ff" : "#0c1834";
+    $$(".crm-theme-toggle").forEach((el) => el.setAttribute("data-theme", next));
+  }
+
+  function themeToggleHTML(id) {
+    const t = getTheme();
+    return `<button type="button" class="crm-theme-toggle" id="${esc(id || "")}" data-theme="${t}" aria-label="Theme toggle" title="Switch theme">
+      <span class="crm-theme-knob" aria-hidden="true"></span>
+      <span class="crm-theme-opt" data-val="dark">DARK</span>
+      <span class="crm-theme-opt" data-val="light">LIGHT</span>
+    </button>`;
+  }
+
+  function currentView() {
+    const h = String(location.hash || "").replace(/^#/, "").trim();
+    if (NAV.some((n) => n.id === h && n.id !== "theme")) return h;
+    return "dashboard";
+  }
+
+  function goView(id) {
+    const next = String(id || "dashboard").replace(/^#/, "");
+    if (next === "logout") {
+      doLogout();
+      return;
+    }
+    if (next === "theme") {
+      renderShell();
+      return;
+    }
+    if (currentView() === next) {
+      renderShell();
+      return;
+    }
+    location.hash = next;
+    renderShell();
+  }
+
+  function doLogout() {
+    deactivate();
+    if (typeof AdminCore !== "undefined" && AdminCore.logout) AdminCore.logout();
+    else if (typeof clearStaffSession === "function") clearStaffSession();
+    location.hash = "";
+    if (typeof CreatorCrm !== "undefined" && CreatorCrm.renderShell) {
+      // Creator CRM showLogin path
+      try {
+        const login = $("#crmLogin");
+        const app = $("#crmApp");
+        if (login) login.classList.remove("crm-hidden");
+        if (app) app.classList.add("crm-hidden");
+      } catch { /* ignore */ }
+    }
+    location.reload();
+  }
+
+  function setPublicSiteVisible(show) {
+    $$("[data-crm-section='public-site']").forEach((el) => {
+      el.classList.toggle("crm-hidden", !show);
+      el.hidden = !show;
+      el.style.display = show ? "" : "none";
+    });
+  }
+
+  function setSideBrand() {
+    const brand = $(".crm-side-brand span");
+    if (brand) brand.textContent = "Creator Studio";
+  }
+
+  function restoreSideBrand() {
+    const brand = $(".crm-side-brand span");
+    if (brand) brand.textContent = "Bizgarh";
+  }
+
+  async function api(method, body) {
+    const opts = {
+      method: method || "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json", Accept: "application/json" }
+    };
+    if (body != null && method !== "GET") opts.body = JSON.stringify(body);
+    const res = await fetch("/api/editor/workflow", opts);
+    const data = await res.json().catch(() => ({}));
+    data.status = res.status;
+    return data;
+  }
+
+  async function refreshData() {
+    const data = await api("GET");
+    if (!data.ok) {
+      cache.loaded = true;
+      if (data.status === 401 || data.status === 403) {
+        throw new Error(data.error || "Not authorized");
+      }
+      cache.items = [];
+      cache.creators = [];
+      cache.stats = {
+        totalCreators: 0,
+        pendingEditing: 0,
+        underReview: 0,
+        completed: 0,
+        display: { totalCreators: "00", pendingEditing: "00", underReview: "00", completed: "00" }
+      };
+      return cache;
+    }
+    cache = {
+      items: Array.isArray(data.items) ? data.items : [],
+      creators: Array.isArray(data.creators) ? data.creators : [],
+      stats: data.stats || null,
+      actor: data.actor || null,
+      loaded: true
+    };
+    return cache;
+  }
+
+  function statusBadge(st) {
+    const key = String(st || "pending_editing");
+    return `<span class="ed-status ${esc(key)}">${esc(STATUS_LABEL[key] || key)}</span>`;
+  }
+
+  function pipelineLabel(creator) {
+    const p = creator && creator.contentProduction ? creator.contentProduction : {};
+    const parts = [];
+    if (Number(p.inEditing) > 0) parts.push(`${p.inEditing} in editing`);
+    if (Number(p.awaitingApproval) > 0) parts.push(`${p.awaitingApproval} awaiting approval`);
+    if (Number(p.scriptsPending) > 0) parts.push(`${p.scriptsPending} scripts pending`);
+    if (Number(p.videosDelivered) > 0) parts.push(`${p.videosDelivered} delivered`);
+    const itemCount = cache.items.filter((x) => x.creatorEmail === creator.email).length;
+    if (itemCount) parts.push(`${itemCount} editor item${itemCount === 1 ? "" : "s"}`);
+    return parts.length ? parts.join(" · ") : "No pipeline activity yet";
+  }
+
+  function renderNav(view) {
+    const side = $("#crmSideNav");
+    if (!side) return;
+    side.innerHTML = `<div class="crm-nav-section ed-nav-flat open lucky-studio-nav">
+      <div class="crm-nav-items">
+        ${NAV.map((n) => {
+          if (n.id === "theme" || n.action === "theme-sidebar") {
+            return `<div class="crm-nav-theme-wrap">
+              <div class="crm-nav-theme-label"><span>${esc(n.label)}</span></div>
+              <div class="crm-nav-theme-row">${themeToggleHTML("luckyThemeSide")}</div>
+            </div>`;
+          }
+          return `<button type="button" class="crm-nav-item ${n.id === view ? "on" : ""}" data-lucky-nav="${esc(n.id)}">${esc(n.label)}</button>`;
+        }).join("")}
+        <button type="button" class="crm-nav-item" data-lucky-nav="logout">Logout</button>
+      </div>
+    </div>`;
+  }
+
+  function renderDashboard() {
+    const st = cache.stats || {
+      totalCreators: 0,
+      pendingEditing: 0,
+      completed: 0,
+      underReview: 0
+    };
+    const d = st.display || {
+      totalCreators: padStat(st.totalCreators),
+      pendingEditing: padStat(st.pendingEditing),
+      completed: padStat(st.completed),
+      underReview: padStat(st.underReview)
+    };
+    return `<div class="crm-panel-view lucky-studio-view">
+      <div class="editor-workspace-label">EDITOR WORKSPACE · DASHBOARD</div>
+      <div class="ed-stat-grid">
+        <article class="ed-stat-card blue"><b>${esc(d.totalCreators)}</b><span>Total Creators</span></article>
+        <article class="ed-stat-card peach"><b>${esc(d.pendingEditing)}</b><span>Pending Editing</span></article>
+        <article class="ed-stat-card green"><b>${esc(d.completed)}</b><span>Completed</span></article>
+        <article class="ed-stat-card lavender"><b>${esc(d.underReview)}</b><span>Under Review</span></article>
+      </div>
+      <div class="ed-panel">
+        <h3>Workflow snapshot</h3>
+        <p class="ed-lead">Counts come from creator-enabled staff and live Editor workflow items in KV. Empty desks show 00 — never sample numbers.</p>
+        <p class="muted" style="margin:0;color:var(--crm-muted)">${cache.loaded ? `${cache.items.length} item${cache.items.length === 1 ? "" : "s"} loaded` : "Loading…"}</p>
+      </div>
+    </div>`;
+  }
+
+  function renderCreators() {
+    const rows = cache.creators || [];
+    const body = rows.length
+      ? rows.map((c) => `<tr>
+          <td><strong>${esc(c.name || "Creator")}</strong><div class="muted" style="color:var(--crm-muted)">${esc(c.email)}</div></td>
+          <td>${esc(pipelineLabel(c))}</td>
+          <td>${esc(c.status || "active")}</td>
+        </tr>`).join("")
+      : `<tr><td colspan="3" class="ed-empty">No creators in the staff roster yet.</td></tr>`;
+    return `<div class="crm-panel-view lucky-studio-view">
+      <div class="ed-panel">
+        <h3>Creators</h3>
+        <p class="ed-lead">Creators you work with and their content pipeline status (read-only).</p>
+        <div style="overflow:auto">
+          <table class="ed-table">
+            <thead><tr><th>Creator</th><th>Pipeline</th><th>Status</th></tr></thead>
+            <tbody>${body}</tbody>
+          </table>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function renderUploads() {
+    const creators = cache.creators || [];
+    const options = creators.map((c) => `<option value="${esc(c.email)}">${esc(c.name || c.email)}</option>`).join("");
+    const mine = (cache.items || []).slice().sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+    const rows = mine.length
+      ? mine.map((it) => `<tr>
+          <td><strong>${esc(it.title)}</strong><div class="muted" style="color:var(--crm-muted)">${esc(it.creatorName || it.creatorEmail)}</div></td>
+          <td>${it.videoUrl ? `<a href="${esc(it.videoUrl)}" target="_blank" rel="noopener">Open link</a>` : "—"}</td>
+          <td>${statusBadge(it.status)}</td>
+          <td class="ed-actions">
+            ${it.status === "pending_editing" || it.status === "changes_requested"
+              ? `<button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-lucky-submit="${esc(it.id)}">Submit for review</button>`
+              : ""}
+          </td>
+        </tr>`).join("")
+      : `<tr><td colspan="4" class="ed-empty">No final videos yet. Add a URL below.</td></tr>`;
+    return `<div class="crm-panel-view lucky-studio-view">
+      <div class="ed-panel">
+        <h3>Final Video Uploads</h3>
+        <p class="ed-lead">Store a final edited video as a URL plus title and note (no file hosting in v1).</p>
+        <form id="luckyUploadForm" class="ed-form-grid" action="#" method="post" onsubmit="return false">
+          <label>Creator
+            <select name="creatorEmail" required>
+              <option value="">Select creator</option>
+              ${options || `<option value="" disabled>No creators yet</option>`}
+            </select>
+          </label>
+          <label>Title
+            <input name="title" required maxlength="200" placeholder="Episode / cut title">
+          </label>
+          <label class="wide">Video URL
+            <input name="videoUrl" type="url" required maxlength="2000" placeholder="https://…">
+          </label>
+          <label class="wide">Note
+            <textarea name="note" rows="2" maxlength="2000" placeholder="Optional note for reviewers"></textarea>
+          </label>
+          <div class="wide ed-actions">
+            <button type="submit" class="crm-btn crm-btn-primary">Save &amp; submit for review</button>
+            <button type="button" class="crm-btn crm-btn-ghost" id="luckySaveDraft">Save as pending editing</button>
+          </div>
+          <p id="luckyUploadMsg" class="crm-err wide" role="alert"></p>
+        </form>
+      </div>
+      <div class="ed-panel">
+        <h3>Uploaded items</h3>
+        <div style="overflow:auto">
+          <table class="ed-table">
+            <thead><tr><th>Title</th><th>Video</th><th>Status</th><th></th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function renderReview() {
+    const list = (cache.items || []).filter((x) =>
+      x.status === "under_review" || x.status === "changes_requested" || x.status === "completed" || x.status === "pending_editing"
+    );
+    const rows = list.length
+      ? list.map((it) => `<tr>
+          <td><strong>${esc(it.title)}</strong><div class="muted" style="color:var(--crm-muted)">${esc(it.creatorName || it.creatorEmail)}</div>
+            ${it.reviewNote ? `<div class="muted" style="margin-top:4px;color:var(--crm-muted)">Note: ${esc(it.reviewNote)}</div>` : ""}
+          </td>
+          <td>${it.videoUrl ? `<a href="${esc(it.videoUrl)}" target="_blank" rel="noopener">Open</a>` : "—"}</td>
+          <td>${statusBadge(it.status)}</td>
+          <td class="ed-actions">
+            ${it.status === "under_review" ? `
+              <button type="button" class="crm-btn crm-btn-primary crm-btn-sm" data-lucky-approve="${esc(it.id)}">Approve</button>
+              <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-lucky-changes="${esc(it.id)}">Request changes</button>
+            ` : ""}
+            ${(it.status === "changes_requested" || it.status === "pending_editing") ? `
+              <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-lucky-submit="${esc(it.id)}">Submit for review</button>
+            ` : ""}
+          </td>
+        </tr>`).join("")
+      : `<tr><td colspan="4" class="ed-empty">Nothing in review yet.</td></tr>`;
+    return `<div class="crm-panel-view lucky-studio-view">
+      <div class="ed-panel">
+        <h3>Approval &amp; Review</h3>
+        <p class="ed-lead">Approve final cuts or request changes. Editors see the updated status on their desk.</p>
+        <div style="overflow:auto">
+          <table class="ed-table">
+            <thead><tr><th>Item</th><th>Video</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function bindViewHandlers() {
+    const form = $("#luckyUploadForm");
+    if (form) {
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        submitUpload(form, true);
+      });
+    }
+    $("#luckySaveDraft")?.addEventListener("click", () => {
+      const f = $("#luckyUploadForm");
+      if (f) submitUpload(f, false);
+    });
+  }
+
+  async function submitUpload(form, forReview) {
+    const msg = $("#luckyUploadMsg");
+    const fd = new FormData(form);
+    const creatorEmail = String(fd.get("creatorEmail") || "").trim().toLowerCase();
+    const creator = (cache.creators || []).find((c) => c.email === creatorEmail);
+    const payload = {
+      creatorEmail,
+      creatorName: creator ? creator.name : "",
+      title: String(fd.get("title") || "").trim(),
+      videoUrl: String(fd.get("videoUrl") || "").trim(),
+      note: String(fd.get("note") || "").trim(),
+      status: forReview ? "under_review" : "pending_editing",
+      submitForReview: !!forReview
+    };
+    if (!payload.creatorEmail || !payload.title || !payload.videoUrl) {
+      if (msg) msg.textContent = "Creator, title, and video URL are required";
+      return;
+    }
+    if (msg) msg.textContent = "Saving…";
+    try {
+      const res = await api("POST", payload);
+      if (!res.ok) {
+        if (msg) msg.textContent = res.error || "Save failed";
+        return;
+      }
+      if (msg) {
+        msg.style.color = "var(--crm-green)";
+        msg.textContent = forReview ? "Submitted for review" : "Saved as pending editing";
+      }
+      form.reset();
+      await refreshData();
+      renderShell();
+    } catch (err) {
+      if (msg) msg.textContent = err.message || "Network error";
+    }
+  }
+
+  async function patchItem(id, action, reviewNote) {
+    const res = await api("PATCH", { id, action, reviewNote: reviewNote || "" });
+    if (!res.ok) {
+      window.alert(res.error || "Update failed");
+      return;
+    }
+    await refreshData();
+    renderShell();
+  }
+
+  function renderShell() {
+    if (!active) return;
+    const s = session();
+    if (!s || !isLucky(s)) {
+      deactivate();
+      return;
+    }
+    applyTheme(getTheme());
+    document.body.classList.add("lucky-studio-body");
+    setPublicSiteVisible(false);
+    setSideBrand();
+    const view = currentView();
+    const titles = {
+      dashboard: ["Bizgarh Creator Studio", "EDITOR WORKSPACE · DASHBOARD"],
+      creators: ["Creators", "Creator list and pipeline status"],
+      uploads: ["Final Video Uploads", "Link final edited videos"],
+      review: ["Approval & Review", "Statuses across the edit → review loop"]
+    };
+    const meta = titles[view] || titles.dashboard;
+    const title = $("#crmPageTitle");
+    const sub = $("#crmPageSub");
+    const who = $("#crmWho");
+    if (title) title.textContent = meta[0];
+    if (sub) sub.textContent = meta[1];
+    if (who) {
+      who.removeAttribute("data-crm-open-profile");
+      who.removeAttribute("role");
+      who.removeAttribute("tabindex");
+      who.innerHTML = `<span><b>${esc(s.name || "Lucky Yadav")}</b><small>${esc(s.email || "")}</small></span>`;
+    }
+    renderNav(view);
+    const root = $("#crmView");
+    if (!root) return;
+    if (view === "creators") root.innerHTML = renderCreators();
+    else if (view === "uploads") root.innerHTML = renderUploads();
+    else if (view === "review") root.innerHTML = renderReview();
+    else root.innerHTML = renderDashboard();
+    bindViewHandlers();
+  }
+
+  function ensureHandlers() {
+    if (handlersBound) return;
+    handlersBound = true;
+    document.addEventListener("click", (e) => {
+      if (!active) return;
+      const themeBtn = e.target.closest(".crm-theme-toggle");
+      if (themeBtn && themeBtn.closest(".lucky-studio-nav")) {
+        e.preventDefault();
+        e.stopPropagation();
+        const opt = e.target.closest(".crm-theme-opt");
+        let next = opt ? opt.getAttribute("data-val") : null;
+        if (!next) next = themeBtn.getAttribute("data-theme") === "light" ? "dark" : "light";
+        applyTheme(next);
+        return;
+      }
+      const nav = e.target.closest("[data-lucky-nav]");
+      if (nav) {
+        e.preventDefault();
+        goView(nav.getAttribute("data-lucky-nav"));
+        document.body.classList.remove("crm-nav-open");
+        return;
+      }
+      const submit = e.target.closest("[data-lucky-submit]");
+      if (submit) {
+        e.preventDefault();
+        patchItem(submit.getAttribute("data-lucky-submit"), "submit_review");
+        return;
+      }
+      const approve = e.target.closest("[data-lucky-approve]");
+      if (approve) {
+        e.preventDefault();
+        patchItem(approve.getAttribute("data-lucky-approve"), "approve");
+        return;
+      }
+      const changes = e.target.closest("[data-lucky-changes]");
+      if (changes) {
+        e.preventDefault();
+        const note = window.prompt("What should the editor change?", "") || "";
+        patchItem(changes.getAttribute("data-lucky-changes"), "request_changes", note);
+      }
+    });
+    window.addEventListener("hashchange", () => {
+      if (active && session()) renderShell();
+    });
+  }
+
+  function activate() {
+    const s = session();
+    if (!isLucky(s)) return false;
+    // Never take over Control owner-desk embeds.
+    if (document.documentElement.classList.contains("control-html")) return false;
+    if (typeof CreatorCrm !== "undefined" && CreatorCrm.isOwnerMounted && CreatorCrm.isOwnerMounted()) return false;
+    active = true;
+    ensureHandlers();
+    document.body.classList.add("lucky-studio-body");
+    setPublicSiteVisible(false);
+    setSideBrand();
+    renderShell();
+    refreshData().then(() => renderShell()).catch(() => {});
+    return true;
+  }
+
+  function deactivate() {
+    if (!active) return;
+    active = false;
+    document.body.classList.remove("lucky-studio-body");
+    setPublicSiteVisible(true);
+    restoreSideBrand();
+  }
+
+  function shouldActivate(staff) {
+    if (document.documentElement.classList.contains("control-html")) return false;
+    if (typeof CreatorCrm !== "undefined" && CreatorCrm.isOwnerMounted && CreatorCrm.isOwnerMounted()) return false;
+    return isLucky(staff || session());
+  }
+
+  window.LuckyStudio = {
+    activate,
+    deactivate,
+    render: renderShell,
+    refresh: refreshData,
+    isActive: () => active,
+    shouldActivate,
+    isLucky
+  };
+})();
+
+/* cache-bust desk311: Lucky Yadav Creator Studio on /creator */

@@ -1,5 +1,5 @@
 /**
- * desk310: public "Learn from Stock Market Experts" follows the existing
+ * desk311: public "Learn from Stock Market Experts" follows the existing
  * Control "Show on the public Instructors page" checkbox (showPublic →
  * instructor edit.hidden + staff showAsExpert). Published-course instructors
  * still grandfather. Editors never show. Create form UI stays as on main.
@@ -153,9 +153,9 @@ test("allMentors / staffShowsOnPublicExperts: Instructors checkbox, courses, edi
   );
 });
 
-test("desk310 cache-bust on public app.js and Control admin bundle", () => {
-  assert.match(read("index.html"), /\/js\/app\.js\?v=desk310/);
-  assert.match(read("control.html"), /\/js\/admin-app\.js\?v=desk310/);
-  assert.match(read("control.html"), /\/js\/admin-core\.js\?v=desk310/);
-  assert.match(read("control.html"), /\/js\/app\.js\?v=desk310/);
+test("desk311 cache-bust on public app.js and Control admin bundle", () => {
+  assert.match(read("index.html"), /\/js\/app\.js\?v=desk311/);
+  assert.match(read("control.html"), /\/js\/admin-app\.js\?v=desk311/);
+  assert.match(read("control.html"), /\/js\/admin-core\.js\?v=desk311/);
+  assert.match(read("control.html"), /\/js\/app\.js\?v=desk311/);
 });

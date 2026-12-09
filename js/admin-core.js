@@ -1011,6 +1011,28 @@ AdminCore.isEditorStaff = (staff) => {
 
 AdminCore.staffHasEditorCrm = (staff) => AdminCore.isEditorStaff(staff);
 
+/** Lucky Yadav — custom Creator Studio at /creator only (not a default layout). */
+const LUCKY_CANONICAL_EMAIL = "lucky@bizgarh.in";
+const LUCKY_TYPO_EMAIL = "luck@bizgarh.in";
+const LUCKY_NAME_RE = /lucky\s*yadav/i;
+
+AdminCore.isLuckyYadavEmail = (email) => {
+  const e = AdminCore.brandEmail(email).toLowerCase();
+  return e === LUCKY_CANONICAL_EMAIL || e === LUCKY_TYPO_EMAIL;
+};
+
+AdminCore.isLuckyYadavName = (name) => LUCKY_NAME_RE.test(String(name || "").trim());
+
+AdminCore.isLuckyYadavStaff = (staff) => {
+  if (!staff) return false;
+  const n = typeof AdminCore.normalizeStaff === "function" ? AdminCore.normalizeStaff(staff) : staff;
+  if (AdminCore.isLuckyYadavEmail(n.email || staff.email)) return true;
+  if (AdminCore.isLuckyYadavName(n.name || staff.name)) return true;
+  return false;
+};
+
+AdminCore.staffHasLuckyStudio = (staff) => AdminCore.isLuckyYadavStaff(staff);
+
 AdminCore.normalizeContentProduction = (raw) => {
   const r = raw && typeof raw === "object" ? raw : {};
   const n = (v) => Math.max(0, Math.floor(Number(v) || 0));
@@ -2235,8 +2257,10 @@ window.commerceOnEnroll = commerceOnEnroll;
 
 /* cache-bust desk307: shared Control desk bump with Admins create-form simplify */
 
-/* cache-bust desk310: shared Control desk bump with admin-app create-form restore */
+/* cache-bust desk311: shared Control desk bump with admin-app create-form restore */
 
-/* cache-bust desk310: shared Control desk bump — Instructors checkbox drives experts strip */
+/* cache-bust desk311: shared Control desk bump — Instructors checkbox drives experts strip */
 
-/* cache-bust desk310: remove editor create form from Control > Admins */
+/* cache-bust desk311: remove editor create form from Control > Admins */
+
+/* cache-bust desk311: Lucky Yadav Creator Studio (Lucky-only desk) */

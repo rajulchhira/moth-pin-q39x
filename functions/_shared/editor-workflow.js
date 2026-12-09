@@ -5,6 +5,7 @@
  */
 
 import { readStaffDoc, salesKv } from "./catalog.js";
+import { isLuckyYadavStaff } from "./lucky-yadav.js";
 import { OWNER_EMAILS, normEmail } from "./staff-auth.js";
 import { readStaffSessionToken } from "./session.js";
 
@@ -123,7 +124,7 @@ export function workflowStats(items) {
 
 /**
  * Resolve who is calling the Editor CRM API from the HttpOnly staff cookie + live roster.
- * @returns {null | { email, role, name, creatorEnabled, isOwner, isEditor, isCreator }}
+ * @returns {null | { email, role, name, creatorEnabled, isOwner, isEditor, isCreator, isLucky }}
  */
 export async function resolveEditorActor(env, requestOrEvent) {
   const session = readStaffSessionToken(requestOrEvent);
@@ -139,7 +140,8 @@ export async function resolveEditorActor(env, requestOrEvent) {
       creatorEnabled: true,
       isOwner: true,
       isEditor: false,
-      isCreator: true
+      isCreator: true,
+      isLucky: false
     };
   }
 
@@ -154,6 +156,7 @@ export async function resolveEditorActor(env, requestOrEvent) {
   if (status === "suspended" || status === "inactive") return null;
   const role = String(row.role || session.role || "subadmin").toLowerCase();
   const creatorEnabled = !!row.creatorEnabled || role === "creator";
+  const isLucky = isLuckyYadavStaff({ email, name: row.name });
   return {
     email,
     role: role === "editor" ? "editor" : (role || "subadmin"),
@@ -161,20 +164,22 @@ export async function resolveEditorActor(env, requestOrEvent) {
     creatorEnabled,
     isOwner: false,
     isEditor: role === "editor",
-    isCreator: creatorEnabled
+    isCreator: creatorEnabled,
+    isLucky
   };
 }
 
 export function canAccessEditorCrm(actor) {
-  return !!(actor && (actor.isEditor || actor.isOwner || actor.isCreator));
+  return !!(actor && (actor.isEditor || actor.isOwner || actor.isCreator || actor.isLucky));
 }
 
 export function canMutateEditorUpload(actor, item) {
   if (!actor) return false;
   if (actor.isOwner) return true;
-  if (actor.isEditor) {
+  // Lucky Yadav's Creator Studio reuses Final Video Uploads — same mutate rights as editors.
+  if (actor.isLucky || actor.isEditor) {
     if (!item) return true;
-    // Editors may edit their own uploads, or unassigned / any editor-owned rows in v1.
+    // Editors / Lucky may edit their own uploads, or unassigned / any editor-owned rows in v1.
     return !item.editorEmail || item.editorEmail === actor.email;
   }
   return false;
@@ -183,6 +188,8 @@ export function canMutateEditorUpload(actor, item) {
 export function canReviewItem(actor, item) {
   if (!actor || !item) return false;
   if (actor.isOwner) return true;
+  // Lucky's Approval & Review desk can approve / request changes across the pool.
+  if (actor.isLucky) return true;
   if (actor.isCreator && item.creatorEmail === actor.email) return true;
   return false;
 }
