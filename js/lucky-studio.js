@@ -1,12 +1,25 @@
-/* Lucky Yadav Creator Studio — desk311. Editor CRM layout gated to Lucky only on /creator. */
+/* Lucky Yadav Creator Studio — desk312. Editor CRM layout gated to Lucky only on /creator. */
 (function () {
   const NAV = [
-    { id: "dashboard", label: "Dashboard" },
-    { id: "creators", label: "Creators" },
-    { id: "uploads", label: "Final Video Uploads" },
-    { id: "review", label: "Approval & Review" },
-    { id: "theme", label: "Theme", action: "theme-sidebar" }
+    { id: "dashboard", label: "Dashboard", icon: "dash" },
+    { id: "creators", label: "Creators", icon: "users" },
+    { id: "uploads", label: "Final Video Uploads", icon: "upload" },
+    { id: "review", label: "Approval & Review", icon: "check" },
+    { id: "theme", label: "Theme", action: "theme-sidebar", icon: "theme" }
   ];
+
+  const NAV_ICONS = {
+    dash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>',
+    users: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-1.2A3.8 3.8 0 0 0 12.2 16H7.8A3.8 3.8 0 0 0 4 19.8V21"/><circle cx="10" cy="8" r="3.2"/><path d="M20 21v-1.1a3.2 3.2 0 0 0-2.4-3.1"/><path d="M16.5 5.2a3.2 3.2 0 0 1 0 5.6"/></svg>',
+    upload: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V5"/><path d="M8.5 8.5 12 5l3.5 3.5"/><path d="M5 19h14"/></svg>',
+    check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11.5 11 14l4.5-5"/><circle cx="12" cy="12" r="8.25"/></svg>',
+    theme: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.8v2.2M12 19v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.8 12h2.2M19 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"/></svg>',
+    logout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 5H6.8A1.8 1.8 0 0 0 5 6.8v10.4A1.8 1.8 0 0 0 6.8 19H10"/><path d="M14 16l4-4-4-4"/><path d="M18 12H10"/></svg>'
+  };
+
+  function navIcon(key) {
+    return NAV_ICONS[key] || NAV_ICONS.dash;
+  }
 
   const STATUS_LABEL = {
     pending_editing: "Pending editing",
@@ -62,10 +75,15 @@
 
   function applyTheme(theme) {
     const next = theme === "light" ? "light" : "dark";
+    const bg = next === "light" ? "#eef8ff" : "#0c1834";
     try { localStorage.setItem(THEME_KEY, next); } catch { /* ignore */ }
     document.documentElement.setAttribute("data-crm-theme", next);
     document.documentElement.style.colorScheme = next;
-    document.documentElement.style.background = next === "light" ? "#eef8ff" : "#0c1834";
+    document.documentElement.style.background = bg;
+    if (document.body) {
+      document.body.style.background = bg;
+      document.body.style.colorScheme = next;
+    }
     $$(".crm-theme-toggle").forEach((el) => el.setAttribute("data-theme", next));
   }
 
@@ -199,18 +217,18 @@
   function renderNav(view) {
     const side = $("#crmSideNav");
     if (!side) return;
-    side.innerHTML = `<div class="crm-nav-section ed-nav-flat open lucky-studio-nav">
-      <div class="crm-nav-items">
+    side.innerHTML = `<div class="lucky-studio-nav" role="navigation" aria-label="Creator Studio menu">
+      <div class="lucky-nav-items">
         ${NAV.map((n) => {
           if (n.id === "theme" || n.action === "theme-sidebar") {
-            return `<div class="crm-nav-theme-wrap">
-              <div class="crm-nav-theme-label"><span>${esc(n.label)}</span></div>
-              <div class="crm-nav-theme-row">${themeToggleHTML("luckyThemeSide")}</div>
+            return `<div class="lucky-nav-theme">
+              <div class="lucky-nav-theme-label"><span class="lucky-nav-ico" aria-hidden="true">${navIcon(n.icon || "theme")}</span><span>${esc(n.label)}</span></div>
+              <div class="lucky-nav-theme-row">${themeToggleHTML("luckyThemeSide")}</div>
             </div>`;
           }
-          return `<button type="button" class="crm-nav-item ${n.id === view ? "on" : ""}" data-lucky-nav="${esc(n.id)}">${esc(n.label)}</button>`;
+          return `<button type="button" class="lucky-nav-btn ${n.id === view ? "on" : ""}" data-lucky-nav="${esc(n.id)}"><span class="lucky-nav-ico" aria-hidden="true">${navIcon(n.icon)}</span><span class="lucky-nav-label">${esc(n.label)}</span></button>`;
         }).join("")}
-        <button type="button" class="crm-nav-item" data-lucky-nav="logout">Logout</button>
+        <button type="button" class="lucky-nav-btn" data-lucky-nav="logout"><span class="lucky-nav-ico" aria-hidden="true">${navIcon("logout")}</span><span class="lucky-nav-label">Logout</span></button>
       </div>
     </div>`;
   }
@@ -229,8 +247,7 @@
       underReview: padStat(st.underReview)
     };
     return `<div class="crm-panel-view lucky-studio-view">
-      <div class="editor-workspace-label">EDITOR WORKSPACE · DASHBOARD</div>
-      <div class="ed-stat-grid">
+      <div class="ed-stat-grid" aria-label="Studio stats">
         <article class="ed-stat-card blue"><b>${esc(d.totalCreators)}</b><span>Total Creators</span></article>
         <article class="ed-stat-card peach"><b>${esc(d.pendingEditing)}</b><span>Pending Editing</span></article>
         <article class="ed-stat-card green"><b>${esc(d.completed)}</b><span>Completed</span></article>
@@ -238,7 +255,7 @@
       </div>
       <div class="ed-panel">
         <h3>Workflow snapshot</h3>
-        <p class="ed-lead">Counts come from creator-enabled staff and live Editor workflow items in KV. Empty desks show 00 — never sample numbers.</p>
+        <p class="ed-lead">Live counts from creator staff and Editor workflow items. Empty desks show 00 — never sample numbers.</p>
         <p class="muted" style="margin:0;color:var(--crm-muted)">${cache.loaded ? `${cache.items.length} item${cache.items.length === 1 ? "" : "s"} loaded` : "Loading…"}</p>
       </div>
     </div>`;
@@ -546,4 +563,5 @@
   };
 })();
 
-/* cache-bust desk311: Lucky Yadav Creator Studio on /creator */
+/* cache-bust desk312: Lucky Yadav Creator Studio on /creator */
+/* cache-bust desk312: compact frosted stats + polished icon sidebar */

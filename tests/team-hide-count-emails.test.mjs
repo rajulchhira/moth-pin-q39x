@@ -253,14 +253,14 @@ test("Control AdminCore + CRM source lists share the same hide-count emails", ()
   assert.match(commerceSrc, /anandbasu\.official@gmail\.com/);
 });
 
-test("desk311 cache-bust loads hide-count assets on Control and Creator", () => {
+test("desk312 cache-bust loads hide-count assets on Control and Creator", () => {
   const control = read("control.html");
   const creator = read("creator.html");
-  assert.match(control, /\/js\/app\.js\?v=desk311/);
-  assert.match(control, /\/js\/admin-core\.js\?v=desk311/);
-  assert.match(control, /\/js\/creator-crm\.js\?v=desk311/);
-  assert.match(control, /\/js\/admin-app\.js\?v=desk311/);
-  assert.match(creator, /\/js\/app\.js\?v=desk311/);
-  assert.match(creator, /\/js\/admin-core\.js\?v=desk311/);
-  assert.match(creator, /\/js\/creator-crm\.js\?v=desk311/);
+  assert.match(control, /\/js\/app\.js\?v=desk312/);
+  assert.match(control, /\/js\/admin-core\.js\?v=desk312/);
+  assert.match(control, /\/js\/creator-crm\.js\?v=desk312/);
+  assert.match(control, /\/js\/admin-app\.js\?v=desk312/);
+  assert.match(creator, /\/js\/app\.js\?v=desk312/);
+  assert.match(creator, /\/js\/admin-core\.js\?v=desk312/);
+  assert.match(creator, /\/js\/creator-crm\.js\?v=desk312/);
 });

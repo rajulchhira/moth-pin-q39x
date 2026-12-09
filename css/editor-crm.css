@@ -190,23 +190,7 @@ html.editor-html {
   display: block;
 }
 
-/* Lucky Yadav Creator Studio on /creator — same pastel cards, theme-aware shell tokens. */
-body.lucky-studio-body {
-  --ed-blue: #d9ecff;
-  --ed-peach: #ffe4d4;
-  --ed-green: #d8f5e4;
-  --ed-lavender: #e8e0ff;
-}
+/* Lucky Yadav Creator Studio polish lives in /css/lucky-studio.css (desk312+) — keep Editor CRM cards solid. */
 
-body.lucky-studio-body .lucky-studio-nav .crm-nav-item {
-  display: block;
-  width: 100%;
-  text-align: left;
-}
-
-body.lucky-studio-body .crm-side-brand span {
-  font-weight: 800;
-  letter-spacing: 0.01em;
-}
-
-/* cache-bust desk311: Lucky Creator Studio pastel tokens on /creator */
+/* cache-bust desk312: Lucky Creator Studio pastel tokens on /creator */
+/* cache-bust desk312: Lucky polish moved to lucky-studio.css */

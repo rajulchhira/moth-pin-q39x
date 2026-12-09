@@ -1,0 +1,305 @@
+/* Lucky Yadav Creator Studio — desk312 polish (Lucky-only; never applies to /editor). */
+
+body.lucky-studio-body {
+  --lucky-glass-border: rgba(148, 163, 184, 0.22);
+  --lucky-glass-shadow: 0 8px 22px rgba(15, 23, 42, 0.08);
+  --lucky-nav-hover: rgba(148, 163, 184, 0.12);
+  --lucky-nav-on: linear-gradient(135deg, rgba(94, 180, 255, 0.28), rgba(167, 139, 250, 0.22));
+  --lucky-blue: rgba(125, 186, 255, 0.2);
+  --lucky-peach: rgba(255, 176, 140, 0.18);
+  --lucky-green: rgba(110, 220, 170, 0.18);
+  --lucky-lavender: rgba(180, 160, 255, 0.2);
+  background: transparent;
+}
+
+html[data-crm-theme="dark"] body.lucky-studio-body,
+html:not([data-crm-theme="light"]) body.lucky-studio-body {
+  color-scheme: dark;
+}
+
+html[data-crm-theme="light"] body.lucky-studio-body {
+  --lucky-glass-border: rgba(15, 23, 42, 0.1);
+  --lucky-glass-shadow: 0 8px 20px rgba(15, 23, 42, 0.06);
+  --lucky-nav-hover: rgba(100, 116, 139, 0.1);
+  --lucky-nav-on: linear-gradient(135deg, rgba(94, 180, 255, 0.32), rgba(167, 139, 250, 0.24));
+  --lucky-blue: rgba(125, 186, 255, 0.26);
+  --lucky-peach: rgba(255, 176, 140, 0.24);
+  --lucky-green: rgba(110, 220, 170, 0.24);
+  --lucky-lavender: rgba(180, 160, 255, 0.26);
+  color-scheme: light;
+  background: transparent;
+}
+
+/* Keep html/body surfaces in sync so light theme is not navy-on-navy */
+html[data-crm-theme="light"].crm-html,
+html[data-crm-theme="light"] body.lucky-studio-body.crm-body {
+  background: #eef8ff !important;
+  color-scheme: light;
+}
+
+html[data-crm-theme="dark"].crm-html,
+html[data-crm-theme="dark"] body.lucky-studio-body.crm-body {
+  background: #0c1834 !important;
+  color-scheme: dark;
+}
+
+/* —— Sidebar brand + polished flat nav —— */
+body.lucky-studio-body .crm-side-brand {
+  padding: 8px 10px 14px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--crm-line);
+}
+
+body.lucky-studio-body .crm-side-brand span {
+  font-weight: 800;
+  font-size: 0.98rem;
+  letter-spacing: -0.01em;
+}
+
+body.lucky-studio-body .crm-nav {
+  gap: 0;
+  padding: 8px 2px 4px;
+}
+
+body.lucky-studio-body .lucky-studio-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: 0;
+}
+
+body.lucky-studio-body .lucky-studio-nav .lucky-nav-items {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+body.lucky-studio-body .lucky-studio-nav .lucky-nav-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--crm-sub-ink);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 650;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+body.lucky-studio-body .lucky-studio-nav .lucky-nav-btn .lucky-nav-ico {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  opacity: 0.9;
+  color: var(--crm-blue, #5eb4ff);
+}
+
+body.lucky-studio-body .lucky-studio-nav .lucky-nav-btn .lucky-nav-ico svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+
+body.lucky-studio-body .lucky-studio-nav .lucky-nav-btn .lucky-nav-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.lucky-studio-body .lucky-studio-nav .lucky-nav-btn:hover {
+  background: var(--lucky-nav-hover);
+  color: var(--crm-ink);
+  border-color: var(--lucky-glass-border);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+body.lucky-studio-body .lucky-studio-nav .lucky-nav-btn.on {
+  background: var(--lucky-nav-on);
+  color: var(--crm-nav-on-ink, var(--crm-ink));
+  border-color: rgba(167, 139, 250, 0.28);
+  box-shadow: inset 0 0 0 1px rgba(94, 180, 255, 0.12);
+}
+
+body.lucky-studio-body .lucky-studio-nav .lucky-nav-btn.on .lucky-nav-ico {
+  opacity: 1;
+}
+
+body.lucky-studio-body .lucky-studio-nav .lucky-nav-theme {
+  margin-top: 6px;
+  padding: 10px 12px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--lucky-glass-border);
+  background: rgba(148, 163, 184, 0.08);
+  backdrop-filter: blur(10px) saturate(1.05);
+  -webkit-backdrop-filter: blur(10px) saturate(1.05);
+}
+
+body.lucky-studio-body .lucky-studio-nav .lucky-nav-theme-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 8px;
+  color: var(--crm-sub-ink);
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+
+body.lucky-studio-body .lucky-studio-nav .lucky-nav-theme-label .lucky-nav-ico {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  color: var(--crm-blue, #5eb4ff);
+}
+
+body.lucky-studio-body .lucky-studio-nav .lucky-nav-theme-row {
+  padding: 0;
+}
+
+body.lucky-studio-body .lucky-studio-nav .lucky-nav-theme-row .crm-theme-toggle {
+  width: 140px;
+}
+
+body.lucky-studio-body .lucky-studio-nav .lucky-nav-btn[data-lucky-nav="logout"] {
+  margin-top: 4px;
+  color: var(--crm-muted);
+}
+
+/* —— Compact frosted stat cards (override Editor CRM solids for Lucky only) —— */
+body.lucky-studio-body .lucky-studio-view .editor-workspace-label {
+  margin: 0 0 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--lucky-glass-border);
+  background: rgba(148, 163, 184, 0.1);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  font-size: 0.68rem;
+  letter-spacing: 0.12em;
+}
+
+body.lucky-studio-body .lucky-studio-view .ed-stat-grid {
+  gap: 12px;
+  margin: 0 0 18px;
+}
+
+body.lucky-studio-body .lucky-studio-view .ed-stat-card {
+  min-height: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--lucky-glass-border);
+  box-shadow: var(--lucky-glass-shadow);
+  gap: 1px;
+  backdrop-filter: blur(16px) saturate(1.2);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+}
+
+body.lucky-studio-body .lucky-studio-view .ed-stat-card b {
+  font-size: clamp(1.2rem, 2vw, 1.45rem);
+  font-weight: 800;
+  color: var(--crm-ink);
+  letter-spacing: -0.02em;
+}
+
+body.lucky-studio-body .lucky-studio-view .ed-stat-card span {
+  font-size: 0.74rem;
+  font-weight: 650;
+  color: var(--crm-muted);
+}
+
+body.lucky-studio-body .lucky-studio-view .ed-stat-card.blue {
+  background: var(--lucky-blue);
+}
+body.lucky-studio-body .lucky-studio-view .ed-stat-card.peach {
+  background: var(--lucky-peach);
+}
+body.lucky-studio-body .lucky-studio-view .ed-stat-card.green {
+  background: var(--lucky-green);
+}
+body.lucky-studio-body .lucky-studio-view .ed-stat-card.lavender {
+  background: var(--lucky-lavender);
+}
+
+/* —— Header + panels —— */
+body.lucky-studio-body .crm-top {
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 4px;
+}
+
+body.lucky-studio-body .crm-top h1 {
+  margin: 0;
+  font-size: clamp(1.2rem, 2.2vw, 1.45rem);
+  letter-spacing: -0.02em;
+}
+
+body.lucky-studio-body .crm-top .crm-sub {
+  margin: 4px 0 0;
+  font-size: 0.82rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-weight: 700;
+  opacity: 0.85;
+}
+
+body.lucky-studio-body .lucky-studio-view .ed-panel {
+  padding: 16px 18px;
+  border-radius: 14px;
+  border: 1px solid var(--lucky-glass-border);
+  background: rgba(148, 163, 184, 0.08);
+  backdrop-filter: blur(12px) saturate(1.08);
+  -webkit-backdrop-filter: blur(12px) saturate(1.08);
+  box-shadow: var(--lucky-glass-shadow);
+}
+
+html[data-crm-theme="light"] body.lucky-studio-body .lucky-studio-view .ed-panel {
+  background: rgba(255, 255, 255, 0.55);
+}
+
+body.lucky-studio-body .lucky-studio-view .ed-panel h3 {
+  font-size: 1rem;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+body.lucky-studio-body .lucky-studio-view .ed-panel p.ed-lead {
+  margin: 0 0 10px;
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+body.lucky-studio-body .lucky-studio-view .ed-table th {
+  font-size: 0.72rem;
+}
+
+body.lucky-studio-body .lucky-studio-view .ed-form-grid input,
+body.lucky-studio-body .lucky-studio-view .ed-form-grid select,
+body.lucky-studio-body .lucky-studio-view .ed-form-grid textarea {
+  background: rgba(255, 255, 255, 0.55);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+html[data-crm-theme="dark"] body.lucky-studio-body .lucky-studio-view .ed-form-grid input,
+html[data-crm-theme="dark"] body.lucky-studio-body .lucky-studio-view .ed-form-grid select,
+html[data-crm-theme="dark"] body.lucky-studio-body .lucky-studio-view .ed-form-grid textarea {
+  background: rgba(15, 23, 42, 0.35);
+}
+
+/* cache-bust desk312: Lucky Studio compact frosted stats + polished sidebar */
