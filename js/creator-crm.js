@@ -27,6 +27,9 @@
   const EDIT_STATUSES = ["Under Review", "Editing", "Revision", "Completed"];
   const VIDEO_ACCEPT = "video/*,.mp4,.webm,.mov,.m4v,.avi,.mkv";
   const STUDY_ACCEPT = ".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.png,.jpg,.jpeg,.webp,.gif,image/*,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  /** Owner/Control script posts — PDF or Word only. */
+  const SCRIPT_ACCEPT = ".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  const SCRIPT_MAX_BYTES = 25 * 1024 * 1024;
   /** @type {Map<string, { blob: Blob, url: string }>} */
   const studioBlobs = new Map();
 
@@ -673,6 +676,38 @@
     return /\.(mp4|webm|mov|m4v|avi|mkv|ogv)$/.test(name);
   }
 
+  function isScriptFile(file) {
+    const name = String(file?.name || "").toLowerCase();
+    const type = String(file?.type || "").toLowerCase().split(";")[0];
+    if (/\.pdf$/i.test(name) || type === "application/pdf") return true;
+    if (/\.docx$/i.test(name) || type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") return true;
+    if (/\.doc$/i.test(name) || type === "application/msword") return true;
+    return false;
+  }
+
+  /** Logical mime for KV index (Word kept even when R2 upload uses octet-stream). */
+  function scriptLogicalMime(file) {
+    const name = String(file?.name || "").toLowerCase();
+    const type = String(file?.type || "").toLowerCase().split(";")[0];
+    if (type === "application/pdf" || /\.pdf$/i.test(name)) return "application/pdf";
+    if (type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" || /\.docx$/i.test(name)) {
+      return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    }
+    if (type === "application/msword" || /\.doc$/i.test(name)) return "application/msword";
+    return "application/octet-stream";
+  }
+
+  /** /api/media only accepts video/audio/pdf/image/octet-stream — coerce Word to octet-stream. */
+  function scriptUploadMime(logicalMime) {
+    const t = String(logicalMime || "").toLowerCase();
+    if (t === "application/pdf") return "application/pdf";
+    return "application/octet-stream";
+  }
+
+  function canOwnerPostScripts() {
+    return isOwnerDesk() && ownerHasFullEdit();
+  }
+
   function fmtBytes(n) {
     const v = Number(n) || 0;
     if (v < 1024) return v + " B";
@@ -759,7 +794,9 @@
   function fileListHTML(kind, rows) {
     if (!rows.length) {
       const empty = kind === "scripts"
-        ? "No scripts yet — the Bizgarh team will share files here."
+        ? (canOwnerPostScripts()
+          ? "No scripts yet — post a PDF or Word file for this creator."
+          : "No scripts yet — the Bizgarh team will share files here.")
         : kind === "study"
           ? "No study materials yet — drop a PDF, DOC, or image to get started."
           : "No files yet — drop a video to get started.";
@@ -769,7 +806,8 @@
       const when = r.uploadedAt ? fmtDate(r.uploadedAt) : "—";
       const fromControl = r.source === "control" || r.readOnly;
       const badge = fromControl ? " · from Control" : (r.demo ? " · demo" : "");
-      const delBtn = (kind === "scripts" || kind === "recordings") && fromControl
+      const ownerCanDelControl = fromControl && kind === "scripts" && canOwnerPostScripts();
+      const delBtn = fromControl && !ownerCanDelControl
         ? ""
         : `<button type="button" class="crm-btn crm-btn-ghost crm-btn-sm crm-btn-danger" data-studio-del="${esc(kind)}" data-id="${esc(r.id)}">Delete</button>`;
       const dlPath = r.downloadPath ? ` data-download-path="${esc(r.downloadPath)}"` : "";
@@ -789,15 +827,28 @@
   function renderScripts(root, s) {
     const cached = remoteStudioCached(s.email);
     const rows = studioScripts(s.email);
+    const ownerPost = canOwnerPostScripts();
+    const lead = ownerPost
+      ? "Post PDF or Word scripts for this creator. They appear in their CRM and Lucky Studio (read-only for them)."
+      : "Scripts are provided by the Bizgarh team. Download anytime — Control-posted scripts are read-only here.";
+    const uploadBlock = ownerPost
+      ? `<div class="crm-studio-owner-upload">
+          <input type="file" class="crm-drop-input" data-studio-file="scripts" accept="${esc(SCRIPT_ACCEPT)}" hidden>
+          <button type="button" class="crm-btn crm-btn-primary" data-studio-browse="scripts" style="width:auto;padding:8px 14px">Post script</button>
+          <span class="crm-muted">PDF, DOC, or DOCX · max ${Math.round(SCRIPT_MAX_BYTES / (1024 * 1024))} MB</span>
+          <p class="crm-muted" id="crmStudioScriptStatus" aria-live="polite"></p>
+        </div>`
+      : "";
     root.innerHTML = `<div class="crm-panel-view crm-studio">
       <section class="crm-section">
         <div class="crm-section-head">
           <div>
             <h3>Scripts</h3>
-            <p>Scripts are provided by the Bizgarh team. Download anytime — Control-posted scripts are read-only here.</p>
+            <p>${lead}</p>
           </div>
           <span class="crm-studio-count">${cached.loaded ? rows.length : "…"} file${rows.length === 1 ? "" : "s"}</span>
         </div>
+        ${uploadBlock}
         <div class="crm-file-panel" id="crmStudioScriptsList">${cached.loaded ? fileListHTML("scripts", rows) : `<div class="crm-file-empty">Loading scripts…</div>`}</div>
       </section>
     </div>`;
@@ -937,8 +988,64 @@
   async function addStudioFiles(kind, fileList, staff) {
     const files = Array.from(fileList || []);
     if (!files.length || !staff) return;
-    // Creators cannot upload scripts — Control posts them
-    if (kind === "scripts") return;
+    // Scripts: owner desk only (real creators never see the uploader)
+    if (kind === "scripts") {
+      if (!canOwnerPostScripts()) return;
+      const accepted = files.filter(isScriptFile);
+      const tooBig = accepted.filter((f) => (Number(f.size) || 0) > SCRIPT_MAX_BYTES);
+      const ok = accepted.filter((f) => (Number(f.size) || 0) <= SCRIPT_MAX_BYTES);
+      const rejectedType = files.length - accepted.length;
+      const status = $("#crmStudioScriptStatus");
+      if (!ok.length) {
+        const msg = tooBig.length
+          ? `File too large — max ${Math.round(SCRIPT_MAX_BYTES / (1024 * 1024))} MB.`
+          : "Scripts accept PDF or Word (.pdf, .doc, .docx) only.";
+        if (status) status.textContent = msg;
+        else alert(msg);
+        return;
+      }
+      if (rejectedType) {
+        const tip = `${rejectedType} file(s) skipped — PDF/Word only.`;
+        if (status) status.textContent = tip;
+      }
+      if (tooBig.length) {
+        const tip = `${tooBig.length} file(s) skipped — over ${Math.round(SCRIPT_MAX_BYTES / (1024 * 1024))} MB.`;
+        if (status) status.textContent = tip;
+      }
+      const panel = $("#crmStudioScriptsList");
+      if (panel) panel.innerHTML = `<div class="crm-file-empty">Uploading ${ok.length} script${ok.length === 1 ? "" : "s"}…</div>`;
+      if (status) status.textContent = "Uploading…";
+      try {
+        if (typeof mediaRemoteReady !== "function" || typeof putMediaRemote !== "function") {
+          throw new Error("Media upload is not available in this build");
+        }
+        const ready = await mediaRemoteReady();
+        if (!ready) throw new Error("Media storage is not configured (MEDIA R2)");
+        for (const f of ok) {
+          const id = studioUid("script");
+          const mediaKey = studioMediaKey(id, f.name || "script.pdf");
+          const logicalMime = scriptLogicalMime(f);
+          const uploadMime = scriptUploadMime(logicalMime);
+          const typed = new File([f], f.name || "script.pdf", { type: uploadMime });
+          await putMediaRemote(mediaKey, typed);
+          await registerRemoteStudioItem("scripts", staff.email, {
+            id,
+            name: f.name || "script.pdf",
+            size: f.size || 0,
+            mime: logicalMime,
+            mediaKey,
+            source: "control"
+          });
+        }
+        if (status) status.textContent = `Posted ${ok.length} script${ok.length === 1 ? "" : "s"}.`;
+      } catch (err) {
+        const msg = err.message || "Upload failed";
+        if (status) status.textContent = msg;
+        else alert(msg);
+      }
+      renderScripts(rootForStudio(), staff);
+      return;
+    }
     if (kind === "recordings") {
       const accepted = files.filter(isVideoFile);
       const rejected = files.length - accepted.length;
@@ -982,14 +1089,22 @@
     }
   }
 
+  function rootForStudio() {
+    if (isOwnerDesk() && ownerMode?.host) return ownerMode.host.querySelector("#crmView");
+    return $("#crmView");
+  }
+
   async function deleteStudioItem(kind, id, staff) {
     if (!staff || !id) return;
     if (kind === "scripts" || kind === "recordings") {
       const rows = kind === "scripts" ? studioScripts(staff.email) : studioRecordings(staff.email);
       const row = rows.find((r) => r.id === id);
       if (row && (row.source === "control" || row.readOnly)) {
-        alert("Scripts posted from Control are read-only.");
-        return;
+        // Creators cannot delete Control-posted scripts; owner desk can.
+        if (!(kind === "scripts" && canOwnerPostScripts())) {
+          alert("Scripts posted from Control are read-only.");
+          return;
+        }
       }
       try {
         await deleteRemoteStudioItem(kind, staff.email, id);
@@ -1000,8 +1115,8 @@
       const prev = studioBlobs.get(id);
       if (prev?.url) try { URL.revokeObjectURL(prev.url); } catch { /* ignore */ }
       studioBlobs.delete(id);
-      if (kind === "scripts") renderScripts($("#crmView"), staff);
-      else renderRecordings($("#crmView"), staff);
+      if (kind === "scripts") renderScripts(rootForStudio(), staff);
+      else renderRecordings(rootForStudio(), staff);
       return;
     }
     if (kind === "library") {
@@ -4804,3 +4919,4 @@
 /* cache-bust desk316: Lucky Yadav Creator Studio hand-off (Lucky-only; other CRMs unchanged) */
 /* cache-bust desk316: stop /creator CRM flicker (hash lock + mesh + Lucky live-sync skip) */
 /* cache-bust desk316: durable Scripts + Recording Submissions (R2 + KV) */
+/* cache-bust desk317: owner Posts PDF/Word scripts from scoped Creator Studio Scripts */

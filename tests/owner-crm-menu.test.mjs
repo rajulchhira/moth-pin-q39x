@@ -67,17 +67,17 @@ test("CreatorCrm exports owner mount that reuses the same views", () => {
   assert.match(crm, /Drop any accidental CRM mesh left on Control/);
 });
 
-test("control.html loads creator-crm + desk316 cache-bust for owner CRM", () => {
+test("control.html loads creator-crm + desk317 cache-bust for owner CRM", () => {
   const html = read("control.html");
   assert.match(html, /\/css\/creator-crm\.css\?v=desk289/);
   assert.match(html, /\/css\/control-desk\.css\?v=desk289/);
-  assert.match(html, /\/js\/admin-core\.js\?v=desk316/);
-  assert.match(html, /\/js\/creator-crm\.js\?v=desk316/);
-  assert.match(html, /\/js\/admin-app\.js\?v=desk316/);
+  assert.match(html, /\/js\/admin-core\.js\?v=desk317/);
+  assert.match(html, /\/js\/creator-crm\.js\?v=desk317/);
+  assert.match(html, /\/js\/admin-app\.js\?v=desk317/);
   assert.match(html, /\/js\/control-desk\.js\?v=desk289/);
-  const coreIdx = html.indexOf('"/js/admin-core.js?v=desk316"');
-  const crmIdx = html.indexOf('"/js/creator-crm.js?v=desk316"');
-  const appIdx = html.indexOf('"/js/admin-app.js?v=desk316"');
+  const coreIdx = html.indexOf('"/js/admin-core.js?v=desk317"');
+  const crmIdx = html.indexOf('"/js/creator-crm.js?v=desk317"');
+  const appIdx = html.indexOf('"/js/admin-app.js?v=desk317"');
   assert.ok(coreIdx > 0 && crmIdx > coreIdx && appIdx > crmIdx);
 });
 

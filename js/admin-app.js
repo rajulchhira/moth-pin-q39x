@@ -1629,8 +1629,8 @@ function staffDrawer(email) {
       <label>Awaiting Approval</label><input name="prodAwaitingApproval" type="number" min="0" step="1" value="${prod.awaitingApproval}">
       <label>Videos Delivered</label><input name="prodVideosDelivered" type="number" min="0" step="1" value="${prod.videosDelivered}">
       <h4>Post script</h4>
-      <p class="muted">Upload a script file for this creator. It appears in their CRM Scripts (read-only) and in Lucky Studio under their name.</p>
-      <label>Script file</label><input type="file" id="controlScriptFile" accept=".pdf,.doc,.docx,.txt,.rtf,application/pdf,text/plain,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
+      <p class="muted">Upload a PDF or Word script for this creator (max 25 MB). It appears in their CRM Scripts (read-only) and in Lucky Studio under their name.</p>
+      <label>Script file</label><input type="file" id="controlScriptFile" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
       <button type="button" class="btn btn-ghost" data-post-script="${adEsc(s.email)}">Upload script to creator</button>
       <p class="muted" id="controlScriptStatus" aria-live="polite"></p>`;
       })() : ""}
@@ -2055,6 +2055,29 @@ function bindApp() {
         toast("Choose a script file first");
         return;
       }
+      const SCRIPT_MAX = 25 * 1024 * 1024;
+      const lower = String(file.name || "").toLowerCase();
+      const ftype = String(file.type || "").toLowerCase().split(";")[0];
+      const isPdf = /\.pdf$/i.test(lower) || ftype === "application/pdf";
+      const isDocx = /\.docx$/i.test(lower) || ftype === "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+      const isDoc = /\.doc$/i.test(lower) || ftype === "application/msword";
+      if (!isPdf && !isDocx && !isDoc) {
+        toast("Scripts accept PDF or Word (.pdf, .doc, .docx) only");
+        if (status) status.textContent = "PDF, DOC, or DOCX only.";
+        return;
+      }
+      if ((Number(file.size) || 0) > SCRIPT_MAX) {
+        toast("Script file too large (max 25 MB)");
+        if (status) status.textContent = "Max file size is 25 MB.";
+        return;
+      }
+      const logicalMime = isPdf
+        ? "application/pdf"
+        : (isDocx
+          ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          : "application/msword");
+      // /api/media only accepts video/audio/pdf/image/octet-stream — coerce Word to octet-stream.
+      const uploadMime = isPdf ? "application/pdf" : "application/octet-stream";
       const btn = postScript;
       btn.disabled = true;
       if (status) status.textContent = "Uploading…";
@@ -2068,12 +2091,7 @@ function bindApp() {
           const id = "script_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
           const safeName = String(file.name || "script.pdf").replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 80) || "script.pdf";
           const mediaKey = `creator-studio/${id}/${safeName}`;
-          let mime = file.type || (/\.pdf$/i.test(safeName) ? "application/pdf" : "application/octet-stream");
-          // /api/media only accepts video/audio/pdf/image/octet-stream — coerce office docs.
-          if (!/^(video|audio)\//i.test(mime) && mime !== "application/pdf" && !/^image\/(png|jpe?g|webp|gif|avif)$/i.test(mime) && mime !== "text/plain") {
-            mime = "application/octet-stream";
-          }
-          const typed = new File([file], safeName, { type: mime });
+          const typed = new File([file], safeName, { type: uploadMime });
           await putMediaRemote(mediaKey, typed);
           const res = await fetch("/api/creator/studio", {
             method: "POST",
@@ -2085,7 +2103,7 @@ function bindApp() {
               id,
               name: file.name || safeName,
               size: file.size || 0,
-              mime: typed.type || mime,
+              mime: logicalMime,
               mediaKey
             })
           });
@@ -3277,4 +3295,5 @@ window.showAdmin = showAdmin;
 /* cache-bust desk316: showPublic checkbox mirrors to showAsExpert for experts strip */
 
 /* cache-bust desk316: Lucky Yadav Creator Studio (Lucky-only desk) */
+/* cache-bust desk317: staff-drawer Post script PDF/Word validation */
 /* cache-bust desk316: Control post script to creator (durable studio) */

@@ -23,6 +23,7 @@ import {
   readStudioDoc,
   readStudioMediaObject,
   resolveStudioActor,
+  resolveStudioDownloadType,
   withDownloadPaths,
   writeStudioDoc
 } from "../../_shared/creator-studio.js";
@@ -77,7 +78,7 @@ async function handleDownload(context, event) {
   }
   const wantDownload = String(qs.download || "1") !== "0";
   const headers = new Headers();
-  headers.set("Content-Type", out.type || item.mime || "application/octet-stream");
+  headers.set("Content-Type", resolveStudioDownloadType(item, out.type));
   headers.set("Content-Disposition", `${wantDownload ? "attachment" : "inline"}; filename="${safeDispositionFilename(item.name)}"`);
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Content-Security-Policy", "sandbox");
