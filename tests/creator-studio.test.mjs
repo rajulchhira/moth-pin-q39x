@@ -1,5 +1,5 @@
 /**
- * Creator Studio durable scripts + recordings (desk317).
+ * Creator Studio durable scripts + recordings (desk318).
  * Auth: creator self-only; Lucky/owner read any; Lucky cannot write; Control posts scripts.
  */
 import test from "node:test";
@@ -266,10 +266,10 @@ test("creator can register own recording; appears for Lucky under that creator",
   assert.equal(body.recordings[0].name, "take.mp4");
 });
 
-test("desk317 assets + Lucky creator detail + Control post-script hooks exist", () => {
-  assert.match(read("creator.html"), /\/js\/lucky-studio\.js\?v=desk317/);
-  assert.match(read("creator.html"), /\/js\/creator-crm\.js\?v=desk317/);
-  assert.match(read("control.html"), /\/js\/admin-app\.js\?v=desk317/);
+test("desk318 assets + Scripts dropzone + Control post-script hooks exist", () => {
+  assert.match(read("creator.html"), /\/js\/lucky-studio\.js\?v=desk318/);
+  assert.match(read("creator.html"), /\/js\/creator-crm\.js\?v=desk318/);
+  assert.match(read("control.html"), /\/js\/admin-app\.js\?v=desk318/);
   const lucky = read("js/lucky-studio.js");
   assert.match(lucky, /\/api\/creator\/studio/);
   assert.match(lucky, /lucky-creator-detail|renderCreatorDetail|data-lucky-open-creator/);
@@ -279,15 +279,20 @@ test("desk317 assets + Lucky creator detail + Control post-script hooks exist", 
   assert.match(crm, /\/api\/creator\/studio/);
   assert.match(crm, /putMediaRemote|mediaRemoteReady/);
   assert.match(crm, /readOnly|source === "control"|Control/);
-  assert.match(crm, /canOwnerPostScripts|Post script|SCRIPT_ACCEPT|SCRIPT_MAX_BYTES/);
+  assert.match(crm, /canOwnerPostScripts|SCRIPT_ACCEPT|SCRIPT_MAX_BYTES|SCRIPT_HINT/);
   assert.match(crm, /isScriptFile|scriptLogicalMime|\.pdf|\.docx/);
+  assert.match(crm, /crm-dropzone|Drag &amp; drop files here|Browse files/);
+  assert.match(crm, /Accepts PDF, DOC and DOCX files \(up to 25MB\)/);
+  assert.match(crm, /data-studio-script-post|data-studio-script-cancel|crm-drop-pending/);
   // Upload chrome is gated behind canOwnerPostScripts() — not shown to real creators.
-  assert.match(crm, /canOwnerPostScripts\(\)[\s\S]{0,120}crm-studio-owner-upload|ownerPost[\s\S]{0,80}crm-studio-owner-upload/);
+  assert.match(crm, /ownerPost[\s\S]{0,220}dropzoneHTML\("scripts"/);
   const admin = read("js/admin-app.js");
   assert.match(admin, /data-post-script|Post script|controlScriptFile/);
+  assert.match(admin, /data-control-script-drop|crm-dropzone|Browse files/);
+  assert.match(admin, /Accepts PDF, DOC and DOCX files \(up to 25MB\)/);
   assert.match(admin, /\/api\/creator\/studio/);
   assert.match(admin, /\.pdf|\.doc|\.docx/);
-  assert.match(admin, /25 \* 1024 \* 1024|max 25 MB|SCRIPT_MAX/);
+  assert.match(admin, /25 \* 1024 \* 1024|CONTROL_SCRIPT_MAX|max 25 MB/);
   assert.doesNotMatch(admin, /controlScriptFile[^>]*\.txt|\.rtf/);
   assert.doesNotMatch(read("editor.html"), /lucky-studio/);
 });

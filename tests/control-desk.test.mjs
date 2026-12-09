@@ -102,7 +102,7 @@ test("phone fixes: lesson names stay on one line block and the closed menu casts
 test("back from Google, the desk opens even when the login lands before the desk scripts", () => {
   const app = read("js/admin-app.js");
   assert.match(html, /window\.__bgOAuthPending = true;\s+loadDesk\(true\);/);
-  assert.match(html, /"\/js\/admin-app\.js\?v=desk317"/);
+  assert.match(html, /"\/js\/admin-app\.js\?v=desk318"/);
   assert.match(app, /try \{ if \(AdminCore\.adoptPublicUser\(\)\) s = AdminCore\.session\(\); \}/);
 });
 

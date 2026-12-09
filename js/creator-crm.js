@@ -29,9 +29,13 @@
   const STUDY_ACCEPT = ".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.png,.jpg,.jpeg,.webp,.gif,image/*,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
   /** Owner/Control script posts — PDF or Word only. */
   const SCRIPT_ACCEPT = ".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  const SCRIPT_HINT = "Accepts PDF, DOC and DOCX files (up to 25MB)";
   const SCRIPT_MAX_BYTES = 25 * 1024 * 1024;
   /** @type {Map<string, { blob: Blob, url: string }>} */
   const studioBlobs = new Map();
+  /** Staged owner-desk script files (Post/Cancel) — not uploaded until Post. */
+  /** @type {File[]} */
+  let pendingScriptFiles = [];
 
   /**
    * Owner desk mount (Control → CRM → open creator).
@@ -779,9 +783,10 @@
     a.remove();
   }
 
-  function dropzoneHTML(kind, accept, hint) {
+  function dropzoneHTML(kind, accept, hint, opts) {
+    const multi = opts && opts.multiple === false ? "" : " multiple";
     return `<div class="crm-dropzone" data-studio-drop="${esc(kind)}" tabindex="0" role="button" aria-label="${esc(hint)}">
-      <input type="file" class="crm-drop-input" data-studio-file="${esc(kind)}" accept="${esc(accept)}" multiple hidden>
+      <input type="file" class="crm-drop-input" data-studio-file="${esc(kind)}" accept="${esc(accept)}"${multi} hidden>
       <div class="crm-drop-visual">
         <span class="crm-drop-ico">${icon(kind === "recordings" ? "clapper" : "file")}</span>
         <strong>Drag &amp; drop files here</strong>
@@ -789,6 +794,25 @@
         <button type="button" class="crm-btn crm-btn-ghost crm-drop-browse" data-studio-browse="${esc(kind)}" style="width:auto;padding:8px 14px">Browse files</button>
       </div>
     </div>`;
+  }
+
+  function scriptPendingHTML() {
+    const status = `<p class="crm-muted" id="crmStudioScriptStatus" aria-live="polite"></p>`;
+    if (!pendingScriptFiles.length) return status;
+    const names = pendingScriptFiles.map((f) => f.name || "script").join(", ");
+    const sizeLabel = pendingScriptFiles.length === 1
+      ? fmtBytes(pendingScriptFiles[0].size)
+      : `${pendingScriptFiles.length} files · ${fmtBytes(pendingScriptFiles.reduce((n, f) => n + (Number(f.size) || 0), 0))}`;
+    return `<div class="crm-file-row crm-drop-pending" id="crmStudioScriptPending">
+      <div class="crm-file-meta">
+        <b title="${esc(names)}">${esc(names)}</b>
+        <span>${esc(sizeLabel)} · ready to post</span>
+      </div>
+      <div class="crm-file-actions">
+        <button type="button" class="crm-btn crm-btn-primary crm-btn-sm" data-studio-script-post style="width:auto">Post script</button>
+        <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-studio-script-cancel>Cancel</button>
+      </div>
+    </div>${status}`;
   }
 
   function fileListHTML(kind, rows) {
@@ -832,12 +856,8 @@
       ? "Post PDF or Word scripts for this creator. They appear in their CRM and Lucky Studio (read-only for them)."
       : "Scripts are provided by the Bizgarh team. Download anytime — Control-posted scripts are read-only here.";
     const uploadBlock = ownerPost
-      ? `<div class="crm-studio-owner-upload">
-          <input type="file" class="crm-drop-input" data-studio-file="scripts" accept="${esc(SCRIPT_ACCEPT)}" hidden>
-          <button type="button" class="crm-btn crm-btn-primary" data-studio-browse="scripts" style="width:auto;padding:8px 14px">Post script</button>
-          <span class="crm-muted">PDF, DOC, or DOCX · max ${Math.round(SCRIPT_MAX_BYTES / (1024 * 1024))} MB</span>
-          <p class="crm-muted" id="crmStudioScriptStatus" aria-live="polite"></p>
-        </div>`
+      ? `${dropzoneHTML("scripts", SCRIPT_ACCEPT, SCRIPT_HINT, { multiple: true })}
+        <div class="crm-studio-script-pending-wrap">${scriptPendingHTML()}</div>`
       : "";
     root.innerHTML = `<div class="crm-panel-view crm-studio">
       <section class="crm-section">
@@ -985,65 +1005,93 @@
     </div>`;
   }
 
+  function paintScriptPending(errMsg) {
+    const wrap = $(".crm-studio-script-pending-wrap");
+    if (wrap) wrap.innerHTML = scriptPendingHTML();
+    if (errMsg) {
+      const status = $("#crmStudioScriptStatus");
+      if (status) status.textContent = errMsg;
+    }
+  }
+
+  function stageScriptFiles(fileList) {
+    if (!canOwnerPostScripts()) return;
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    const accepted = files.filter(isScriptFile);
+    const tooBig = accepted.filter((f) => (Number(f.size) || 0) > SCRIPT_MAX_BYTES);
+    const ok = accepted.filter((f) => (Number(f.size) || 0) <= SCRIPT_MAX_BYTES);
+    const rejectedType = files.length - accepted.length;
+    if (!ok.length) {
+      pendingScriptFiles = [];
+      paintScriptPending(
+        tooBig.length
+          ? `File too large — max ${Math.round(SCRIPT_MAX_BYTES / (1024 * 1024))} MB.`
+          : "Scripts accept PDF or Word (.pdf, .doc, .docx) only."
+      );
+      return;
+    }
+    pendingScriptFiles = ok;
+    let tip = "";
+    if (rejectedType) tip = `${rejectedType} file(s) skipped — PDF/Word only.`;
+    if (tooBig.length) {
+      tip = (tip ? tip + " " : "") + `${tooBig.length} file(s) skipped — over ${Math.round(SCRIPT_MAX_BYTES / (1024 * 1024))} MB.`;
+    }
+    paintScriptPending(tip);
+  }
+
+  async function postPendingScripts(staff) {
+    if (!canOwnerPostScripts() || !staff) return;
+    const ok = pendingScriptFiles.slice();
+    if (!ok.length) {
+      paintScriptPending("Choose a PDF or Word file first.");
+      return;
+    }
+    const status = $("#crmStudioScriptStatus");
+    const panel = $("#crmStudioScriptsList");
+    if (panel) panel.innerHTML = `<div class="crm-file-empty">Uploading ${ok.length} script${ok.length === 1 ? "" : "s"}…</div>`;
+    if (status) status.textContent = "Uploading…";
+    const postBtn = document.querySelector("[data-studio-script-post]");
+    if (postBtn) postBtn.disabled = true;
+    try {
+      if (typeof mediaRemoteReady !== "function" || typeof putMediaRemote !== "function") {
+        throw new Error("Media upload is not available in this build");
+      }
+      const ready = await mediaRemoteReady();
+      if (!ready) throw new Error("Media storage is not configured (MEDIA R2)");
+      for (const f of ok) {
+        const id = studioUid("script");
+        const mediaKey = studioMediaKey(id, f.name || "script.pdf");
+        const logicalMime = scriptLogicalMime(f);
+        const uploadMime = scriptUploadMime(logicalMime);
+        const typed = new File([f], f.name || "script.pdf", { type: uploadMime });
+        await putMediaRemote(mediaKey, typed);
+        await registerRemoteStudioItem("scripts", staff.email, {
+          id,
+          name: f.name || "script.pdf",
+          size: f.size || 0,
+          mime: logicalMime,
+          mediaKey,
+          source: "control"
+        });
+      }
+      pendingScriptFiles = [];
+    } catch (err) {
+      const msg = err.message || "Upload failed";
+      if (status) status.textContent = msg;
+      else alert(msg);
+      if (postBtn) postBtn.disabled = false;
+      return;
+    }
+    renderScripts(rootForStudio(), staff);
+  }
+
   async function addStudioFiles(kind, fileList, staff) {
     const files = Array.from(fileList || []);
     if (!files.length || !staff) return;
-    // Scripts: owner desk only (real creators never see the uploader)
+    // Scripts: owner desk only — stage for Post/Cancel (real creators never see the uploader)
     if (kind === "scripts") {
-      if (!canOwnerPostScripts()) return;
-      const accepted = files.filter(isScriptFile);
-      const tooBig = accepted.filter((f) => (Number(f.size) || 0) > SCRIPT_MAX_BYTES);
-      const ok = accepted.filter((f) => (Number(f.size) || 0) <= SCRIPT_MAX_BYTES);
-      const rejectedType = files.length - accepted.length;
-      const status = $("#crmStudioScriptStatus");
-      if (!ok.length) {
-        const msg = tooBig.length
-          ? `File too large — max ${Math.round(SCRIPT_MAX_BYTES / (1024 * 1024))} MB.`
-          : "Scripts accept PDF or Word (.pdf, .doc, .docx) only.";
-        if (status) status.textContent = msg;
-        else alert(msg);
-        return;
-      }
-      if (rejectedType) {
-        const tip = `${rejectedType} file(s) skipped — PDF/Word only.`;
-        if (status) status.textContent = tip;
-      }
-      if (tooBig.length) {
-        const tip = `${tooBig.length} file(s) skipped — over ${Math.round(SCRIPT_MAX_BYTES / (1024 * 1024))} MB.`;
-        if (status) status.textContent = tip;
-      }
-      const panel = $("#crmStudioScriptsList");
-      if (panel) panel.innerHTML = `<div class="crm-file-empty">Uploading ${ok.length} script${ok.length === 1 ? "" : "s"}…</div>`;
-      if (status) status.textContent = "Uploading…";
-      try {
-        if (typeof mediaRemoteReady !== "function" || typeof putMediaRemote !== "function") {
-          throw new Error("Media upload is not available in this build");
-        }
-        const ready = await mediaRemoteReady();
-        if (!ready) throw new Error("Media storage is not configured (MEDIA R2)");
-        for (const f of ok) {
-          const id = studioUid("script");
-          const mediaKey = studioMediaKey(id, f.name || "script.pdf");
-          const logicalMime = scriptLogicalMime(f);
-          const uploadMime = scriptUploadMime(logicalMime);
-          const typed = new File([f], f.name || "script.pdf", { type: uploadMime });
-          await putMediaRemote(mediaKey, typed);
-          await registerRemoteStudioItem("scripts", staff.email, {
-            id,
-            name: f.name || "script.pdf",
-            size: f.size || 0,
-            mime: logicalMime,
-            mediaKey,
-            source: "control"
-          });
-        }
-        if (status) status.textContent = `Posted ${ok.length} script${ok.length === 1 ? "" : "s"}.`;
-      } catch (err) {
-        const msg = err.message || "Upload failed";
-        if (status) status.textContent = msg;
-        else alert(msg);
-      }
-      renderScripts(rootForStudio(), staff);
+      stageScriptFiles(files);
       return;
     }
     if (kind === "recordings") {
@@ -4715,6 +4763,19 @@
         if (s && root && currentView() === "analytics") renderAnalytics(root, s);
         return;
       }
+      const scriptPost = t.closest("[data-studio-script-post]");
+      if (scriptPost) {
+        e.preventDefault();
+        postPendingScripts(session());
+        return;
+      }
+      const scriptCancel = t.closest("[data-studio-script-cancel]");
+      if (scriptCancel) {
+        e.preventDefault();
+        pendingScriptFiles = [];
+        paintScriptPending("");
+        return;
+      }
       const browse = t.closest("[data-studio-browse]");
       if (browse) {
         e.preventDefault();
@@ -4920,3 +4981,4 @@
 /* cache-bust desk316: stop /creator CRM flicker (hash lock + mesh + Lucky live-sync skip) */
 /* cache-bust desk316: durable Scripts + Recording Submissions (R2 + KV) */
 /* cache-bust desk317: owner Posts PDF/Word scripts from scoped Creator Studio Scripts */
+/* cache-bust desk318: owner Scripts reuse crm-dropzone + Post/Cancel */

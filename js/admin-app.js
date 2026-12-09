@@ -17,6 +17,80 @@ const Ad = {
   sideNavScroll: Object.create(null)
 };
 
+const CONTROL_SCRIPT_MAX = 25 * 1024 * 1024;
+
+function fmtControlScriptBytes(n) {
+  const v = Number(n) || 0;
+  if (v < 1024) return v + " B";
+  if (v < 1024 * 1024) return (v / 1024).toFixed(1).replace(/\.0$/, "") + " KB";
+  return (v / (1024 * 1024)).toFixed(1).replace(/\.0$/, "") + " MB";
+}
+
+function validateControlScriptFile(file) {
+  if (!file) return { ok: false, error: "Choose a PDF or Word file first." };
+  const lower = String(file.name || "").toLowerCase();
+  const ftype = String(file.type || "").toLowerCase().split(";")[0];
+  const isPdf = /\.pdf$/i.test(lower) || ftype === "application/pdf";
+  const isDocx = /\.docx$/i.test(lower) || ftype === "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  const isDoc = /\.doc$/i.test(lower) || ftype === "application/msword";
+  if (!isPdf && !isDocx && !isDoc) {
+    return { ok: false, error: "Scripts accept PDF or Word (.pdf, .doc, .docx) only." };
+  }
+  if ((Number(file.size) || 0) > CONTROL_SCRIPT_MAX) {
+    return { ok: false, error: "File too large — max 25 MB." };
+  }
+  const logicalMime = isPdf
+    ? "application/pdf"
+    : (isDocx
+      ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      : "application/msword");
+  return {
+    ok: true,
+    logicalMime,
+    // /api/media only accepts video/audio/pdf/image/octet-stream — coerce Word.
+    uploadMime: isPdf ? "application/pdf" : "application/octet-stream"
+  };
+}
+
+function clearControlScriptPending() {
+  const input = document.getElementById("controlScriptFile");
+  if (input) input.value = "";
+  const pending = document.getElementById("controlScriptPending");
+  if (pending) pending.hidden = true;
+  const nameEl = document.getElementById("controlScriptPendingName");
+  const metaEl = document.getElementById("controlScriptPendingMeta");
+  if (nameEl) nameEl.textContent = "";
+  if (metaEl) metaEl.textContent = "";
+}
+
+function stageControlScriptFile(file) {
+  const status = document.getElementById("controlScriptStatus");
+  const pending = document.getElementById("controlScriptPending");
+  const nameEl = document.getElementById("controlScriptPendingName");
+  const metaEl = document.getElementById("controlScriptPendingMeta");
+  const input = document.getElementById("controlScriptFile");
+  const checked = validateControlScriptFile(file);
+  if (!checked.ok) {
+    clearControlScriptPending();
+    if (status) status.textContent = checked.error;
+    toast(checked.error);
+    return false;
+  }
+  // Keep FileList on the input via DataTransfer so Post can read input.files[0].
+  if (input && typeof DataTransfer !== "undefined") {
+    try {
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      input.files = dt.files;
+    } catch { /* keep existing input.files when assignment fails */ }
+  }
+  if (nameEl) nameEl.textContent = file.name || "script";
+  if (metaEl) metaEl.textContent = `${fmtControlScriptBytes(file.size)} · ready to post`;
+  if (pending) pending.hidden = false;
+  if (status) status.textContent = "";
+  return true;
+}
+
 const NAV = [
   { group: "Overview", items: [
     { id: "dashboard", label: "Dashboard" },
@@ -1629,9 +1703,26 @@ function staffDrawer(email) {
       <label>Awaiting Approval</label><input name="prodAwaitingApproval" type="number" min="0" step="1" value="${prod.awaitingApproval}">
       <label>Videos Delivered</label><input name="prodVideosDelivered" type="number" min="0" step="1" value="${prod.videosDelivered}">
       <h4>Post script</h4>
-      <p class="muted">Upload a PDF or Word script for this creator (max 25 MB). It appears in their CRM Scripts (read-only) and in Lucky Studio under their name.</p>
-      <label>Script file</label><input type="file" id="controlScriptFile" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
-      <button type="button" class="btn btn-ghost" data-post-script="${adEsc(s.email)}">Upload script to creator</button>
+      <p class="muted">Upload a PDF or Word script for this creator. It appears in their CRM Scripts (read-only) and in Lucky Studio under their name.</p>
+      <div class="crm-dropzone" data-control-script-drop tabindex="0" role="button" aria-label="Accepts PDF, DOC and DOCX files (up to 25MB)">
+        <input type="file" id="controlScriptFile" class="crm-drop-input" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
+        <div class="crm-drop-visual">
+          <span class="crm-drop-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/><path d="M14 3v5h5"/></svg></span>
+          <strong>Drag &amp; drop files here</strong>
+          <p>Accepts PDF, DOC and DOCX files (up to 25MB)</p>
+          <button type="button" class="btn btn-ghost crm-drop-browse" data-control-script-browse style="width:auto;padding:8px 14px">Browse files</button>
+        </div>
+      </div>
+      <div class="crm-file-row crm-drop-pending" id="controlScriptPending" hidden>
+        <div class="crm-file-meta">
+          <b id="controlScriptPendingName"></b>
+          <span id="controlScriptPendingMeta"></span>
+        </div>
+        <div class="crm-file-actions">
+          <button type="button" class="btn btn-primary" data-post-script="${adEsc(s.email)}">Post script</button>
+          <button type="button" class="btn btn-ghost" data-control-script-cancel>Cancel</button>
+        </div>
+      </div>
       <p class="muted" id="controlScriptStatus" aria-live="polite"></p>`;
       })() : ""}
       <label>Student scope</label><select name="studentScope"><option value="own" ${s.studentScope==="own"?"selected":""}>Own referrals/courses</option><option value="all" ${s.studentScope==="all"?"selected":""}>All students</option></select>
@@ -2040,6 +2131,26 @@ function bindApp() {
       }
       return;
     }
+    const scriptBrowse = e.target.closest("[data-control-script-browse]");
+    if (scriptBrowse) {
+      e.preventDefault();
+      document.getElementById("controlScriptFile")?.click();
+      return;
+    }
+    const scriptDrop = e.target.closest("[data-control-script-drop]");
+    if (scriptDrop && !e.target.closest("[data-control-script-browse]") && !e.target.closest(".crm-drop-input")) {
+      e.preventDefault();
+      document.getElementById("controlScriptFile")?.click();
+      return;
+    }
+    const scriptCancel = e.target.closest("[data-control-script-cancel]");
+    if (scriptCancel) {
+      e.preventDefault();
+      clearControlScriptPending();
+      const status = document.getElementById("controlScriptStatus");
+      if (status) status.textContent = "";
+      return;
+    }
     const postScript = e.target.closest("[data-post-script]");
     if (postScript) {
       e.preventDefault();
@@ -2053,31 +2164,17 @@ function bindApp() {
       const file = input && input.files && input.files[0];
       if (!mail || !file) {
         toast("Choose a script file first");
+        if (status) status.textContent = "Choose a PDF or Word file first.";
         return;
       }
-      const SCRIPT_MAX = 25 * 1024 * 1024;
-      const lower = String(file.name || "").toLowerCase();
-      const ftype = String(file.type || "").toLowerCase().split(";")[0];
-      const isPdf = /\.pdf$/i.test(lower) || ftype === "application/pdf";
-      const isDocx = /\.docx$/i.test(lower) || ftype === "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-      const isDoc = /\.doc$/i.test(lower) || ftype === "application/msword";
-      if (!isPdf && !isDocx && !isDoc) {
-        toast("Scripts accept PDF or Word (.pdf, .doc, .docx) only");
-        if (status) status.textContent = "PDF, DOC, or DOCX only.";
+      const checked = validateControlScriptFile(file);
+      if (!checked.ok) {
+        toast(checked.error);
+        if (status) status.textContent = checked.error;
         return;
       }
-      if ((Number(file.size) || 0) > SCRIPT_MAX) {
-        toast("Script file too large (max 25 MB)");
-        if (status) status.textContent = "Max file size is 25 MB.";
-        return;
-      }
-      const logicalMime = isPdf
-        ? "application/pdf"
-        : (isDocx
-          ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-          : "application/msword");
-      // /api/media only accepts video/audio/pdf/image/octet-stream — coerce Word to octet-stream.
-      const uploadMime = isPdf ? "application/pdf" : "application/octet-stream";
+      const logicalMime = checked.logicalMime;
+      const uploadMime = checked.uploadMime;
       const btn = postScript;
       btn.disabled = true;
       if (status) status.textContent = "Uploading…";
@@ -2109,7 +2206,7 @@ function bindApp() {
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok || !data.ok) throw new Error(data.error || "Could not register script");
-          if (input) input.value = "";
+          clearControlScriptPending();
           if (status) status.textContent = `Posted “${file.name || safeName}” — visible in creator CRM + Lucky Studio.`;
           toast("Script posted to creator");
         } catch (err) {
@@ -3279,6 +3376,44 @@ function bootAdminUi() {
     Ad.page = 1;
     paint();
   });
+
+  // Staff-drawer script dropzone (reuses .crm-dropzone from creator-crm.css)
+  document.getElementById("adminView")?.addEventListener("change", (e) => {
+    const input = e.target && e.target.id === "controlScriptFile" ? e.target : null;
+    if (!input) return;
+    const file = input.files && input.files[0];
+    if (!file) {
+      clearControlScriptPending();
+      return;
+    }
+    stageControlScriptFile(file);
+  });
+  document.getElementById("adminView")?.addEventListener("dragenter", (e) => {
+    const zone = e.target instanceof Element ? e.target.closest("[data-control-script-drop]") : null;
+    if (!zone) return;
+    e.preventDefault();
+    zone.classList.add("dragover");
+  });
+  document.getElementById("adminView")?.addEventListener("dragover", (e) => {
+    const zone = e.target instanceof Element ? e.target.closest("[data-control-script-drop]") : null;
+    if (!zone) return;
+    e.preventDefault();
+    zone.classList.add("dragover");
+  });
+  document.getElementById("adminView")?.addEventListener("dragleave", (e) => {
+    const zone = e.target instanceof Element ? e.target.closest("[data-control-script-drop]") : null;
+    if (!zone) return;
+    if (e.relatedTarget instanceof Node && zone.contains(e.relatedTarget)) return;
+    zone.classList.remove("dragover");
+  });
+  document.getElementById("adminView")?.addEventListener("drop", (e) => {
+    const zone = e.target instanceof Element ? e.target.closest("[data-control-script-drop]") : null;
+    if (!zone) return;
+    e.preventDefault();
+    zone.classList.remove("dragover");
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (file) stageControlScriptFile(file);
+  });
 }
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bootAdminUi);
 else bootAdminUi();
@@ -3296,4 +3431,5 @@ window.showAdmin = showAdmin;
 
 /* cache-bust desk316: Lucky Yadav Creator Studio (Lucky-only desk) */
 /* cache-bust desk317: staff-drawer Post script PDF/Word validation */
+/* cache-bust desk318: staff-drawer Post script uses crm-dropzone */
 /* cache-bust desk316: Control post script to creator (durable studio) */
