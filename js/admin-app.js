@@ -3202,8 +3202,10 @@ window.showAdmin = showAdmin;
 /* cache-bust desk303: hide anandbasu.official@gmail.com from Control/CRM counts & lists */
 /* cache-bust desk304: Editor CRM role + editor create form on Control > Admins */
 
-/* cache-bust desk310: remove editor create form from Control > Admins */
+/* cache-bust desk311: remove editor create form from Control > Admins */
 
-/* cache-bust desk310: restore New sub-admin create form identical to main (revert desk306/307 UI) */
+/* cache-bust desk311: restore New sub-admin create form identical to main (revert desk306/307 UI) */
 
-/* cache-bust desk310: showPublic checkbox mirrors to showAsExpert for experts strip */
+/* cache-bust desk311: showPublic checkbox mirrors to showAsExpert for experts strip */
+
+/* cache-bust desk311: Lucky Yadav Creator Studio (Lucky-only desk) */

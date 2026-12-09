@@ -50,7 +50,8 @@ function creatorDirectory(staffRows) {
 function scopedItems(actor, items) {
   const list = Array.isArray(items) ? items : [];
   if (!actor) return [];
-  if (actor.isOwner || actor.isEditor) return list;
+  // Lucky's Creator Studio mirrors the Editor desk — full workflow pool, not creator-scoped.
+  if (actor.isOwner || actor.isEditor || actor.isLucky) return list;
   if (actor.isCreator) return list.filter((x) => x.creatorEmail === actor.email);
   return [];
 }
@@ -114,7 +115,8 @@ async function handler(event) {
           name: actor.name,
           isEditor: !!actor.isEditor,
           isOwner: !!actor.isOwner,
-          isCreator: !!actor.isCreator
+          isCreator: !!actor.isCreator,
+          isLucky: !!actor.isLucky
         },
         items,
         creators,
@@ -124,7 +126,7 @@ async function handler(event) {
     }
 
     if (event.httpMethod === "POST" || event.httpMethod === "PUT") {
-      if (!actor.isEditor && !actor.isOwner) {
+      if (!actor.isEditor && !actor.isOwner && !actor.isLucky) {
         return socialJson(event, { ok: false, error: "Only editors can upload final videos", code: "forbidden" }, 403);
       }
       const body = parseJsonBody(event);

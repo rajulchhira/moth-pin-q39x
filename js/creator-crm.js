@@ -1056,11 +1056,33 @@
     ensureCrmMesh({ restart: true });
   }
 
+  function usesLuckyStudio(s) {
+    if (isOwnerDesk()) return false;
+    if (document.documentElement.classList.contains("control-html")) return false;
+    const staff = s || session();
+    if (typeof AdminCore !== "undefined" && AdminCore.isLuckyYadavStaff) {
+      return !!AdminCore.isLuckyYadavStaff(staff);
+    }
+    if (window.LuckyStudio && typeof LuckyStudio.isLucky === "function") {
+      return !!LuckyStudio.isLucky(staff);
+    }
+    return false;
+  }
+
   function showApp() {
     const login = $("#crmLogin");
     const app = $("#crmApp");
     if (login) login.classList.add("crm-hidden");
     if (app) app.classList.remove("crm-hidden");
+    // Lucky Yadav only: Editor-style Creator Studio. Never a default for other sub-admins.
+    if (usesLuckyStudio() && window.LuckyStudio && typeof LuckyStudio.activate === "function") {
+      LuckyStudio.activate();
+      ensureCrmMesh({ restart: true });
+      return;
+    }
+    if (window.LuckyStudio && typeof LuckyStudio.deactivate === "function") {
+      try { LuckyStudio.deactivate(); } catch { /* ignore */ }
+    }
     renderShell();
     ensureCrmMesh({ restart: true });
     // Learners' watch progress lives on the server; pull it once and repaint if it changed.
@@ -1289,6 +1311,15 @@
     if (!s) {
       if (isOwnerDesk()) return;
       return showLogin();
+    }
+    // Lucky's custom desk owns the shell when active — keep standard Creator CRM untouched otherwise.
+    if (usesLuckyStudio(s) && window.LuckyStudio && LuckyStudio.isActive && LuckyStudio.isActive()) {
+      LuckyStudio.render();
+      return;
+    }
+    if (usesLuckyStudio(s) && window.LuckyStudio && typeof LuckyStudio.activate === "function") {
+      LuckyStudio.activate();
+      return;
     }
     applyTheme(getTheme());
     if (isOwnerDesk()) renderOwnerBanner();
@@ -4518,6 +4549,7 @@
     unmountOwnerDesk,
     isOwnerMounted: () => isOwnerDesk(),
     ownerHasFullEdit,
+    usesLuckyStudio,
     renderShell
   };
 
@@ -4526,3 +4558,4 @@
 })();
 /* cache-bust desk302: CRM login surfaces password_reset_required when retired Rehan8055 is the only KV secret */
 /* cache-bust desk303: hide anandbasu.official@gmail.com from Control/CRM counts & lists */
+/* cache-bust desk311: Lucky Yadav Creator Studio hand-off (Lucky-only; other CRMs unchanged) */
