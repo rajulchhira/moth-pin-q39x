@@ -1,4 +1,4 @@
-/* Lucky Yadav Creator Studio — desk314 Creators tiles + contrast (Lucky-only; never applies to /editor). */
+/* Lucky Yadav Creator Studio — desk315 Creators tiles + contrast (Lucky-only; never applies to /editor). */
 
 body.lucky-studio-body {
   /* Dark default: pastel frosted cards need dark ink; chrome needs bright muted text. */
@@ -462,6 +462,6 @@ body.lucky-studio-body .lucky-creator-empty {
   }
 }
 
-/* cache-bust desk314: Lucky Studio compact frosted stats + polished sidebar */
-/* cache-bust desk314: dark-theme WCAG-ish contrast on frosted cards + chrome */
-/* cache-bust desk314: Creators photo tiles */
+/* cache-bust desk315: Lucky Studio compact frosted stats + polished sidebar */
+/* cache-bust desk315: dark-theme WCAG-ish contrast on frosted cards + chrome */
+/* cache-bust desk315: Creators photo tiles */

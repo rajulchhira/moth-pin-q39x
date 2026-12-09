@@ -1224,6 +1224,16 @@
     return normalizeCrmViewId(location.hash);
   }
 
+  // Prevent goView + hashchange from painting the shell twice (crmFadeUp flicker).
+  let __crmHashRenderLock = false;
+  function withHashRenderLock(fn) {
+    __crmHashRenderLock = true;
+    try { fn(); } finally {
+      // Release after the hashchange macrotask (queueMicrotask was too early → double paint).
+      setTimeout(() => { __crmHashRenderLock = false; }, 0);
+    }
+  }
+
   function goView(id) {
     const next = String(id || "dashboard").replace(/^#/, "");
     if (next === "logout") {
@@ -1233,7 +1243,9 @@
     // Theme lives only in the sidebar toggle — never open a main Theme panel
     if (next === "theme") {
       setOpenSection("settings");
-      if (!isOwnerDesk() && String(location.hash || "").replace(/^#/, "") === "theme") location.hash = "dashboard";
+      if (!isOwnerDesk() && String(location.hash || "").replace(/^#/, "") === "theme") {
+        withHashRenderLock(() => { location.hash = "dashboard"; });
+      }
       renderShell();
       return;
     }
@@ -1246,9 +1258,11 @@
       renderShell();
       return;
     }
-    location.hash = next;
-    // hashchange may be ignored in some automation hosts — render explicitly
-    renderShell();
+    withHashRenderLock(() => {
+      location.hash = next;
+      // hashchange may be ignored in some automation hosts — render explicitly once
+      renderShell();
+    });
   }
 
   function doLogout() {
@@ -3975,6 +3989,13 @@
     __crmLiveBusy = true;
     try {
       await refreshCreatorFromAdmin();
+      // Lucky Studio owns its DOM + workflow refresh — commerce live-sync must not
+      // wipe the desk (crm-panel-view fade-up looks like a continuous flicker).
+      if (usesLuckyStudio(s) && window.LuckyStudio && LuckyStudio.isActive && LuckyStudio.isActive()) {
+        __crmLastFp = crmLiveFingerprint();
+        __crmPendingRender = false;
+        return;
+      }
       const nextFp = crmLiveFingerprint();
       const changed = nextFp !== __crmLastFp;
       if (changed) __crmLastFp = nextFp;
@@ -4463,9 +4484,15 @@
 
     window.addEventListener("hashchange", () => {
       if (isOwnerDesk()) return; // Control owns the hash (#crm/…)
+      if (__crmHashRenderLock) return; // goView already painted once
       const h = String(location.hash || "").replace(/^#/, "");
       if (h === "review-approval") {
-        location.hash = "editing-queue";
+        withHashRenderLock(() => { location.hash = "editing-queue"; });
+        return;
+      }
+      // Lucky Studio listens for hashchange itself — avoid a second shell paint.
+      if (usesLuckyStudio() && window.LuckyStudio && LuckyStudio.isActive && LuckyStudio.isActive()) {
+        ensureCrmMesh({ restart: false });
         return;
       }
       if (!$("#crmApp")?.classList.contains("crm-hidden")) renderShell();
@@ -4506,18 +4533,19 @@
       showLogin();
     }
 
-    // Re-assert mesh and live-sync CRM data on tab visibility / focus / cross-tab updates / short poll.
+    // Keep mesh playing + live-sync CRM data on tab visibility / focus / cross-tab updates / short poll.
+    // Do NOT hard-restart mesh animations on every focus/pageshow — that flashes the backdrop.
     __crmLastFp = crmLiveFingerprint();
     window.addEventListener("pageshow", () => {
       if (isOwnerDesk()) return;
-      ensureCrmMesh({ restart: true });
+      ensureCrmMesh({ restart: false });
       liveSyncCrm();
     });
     window.addEventListener("focus", () => { if (!isOwnerDesk()) liveSyncCrm(); });
     document.addEventListener("visibilitychange", () => {
       if (isOwnerDesk()) return;
       if (document.visibilityState === "visible") {
-        ensureCrmMesh({ restart: true });
+        ensureCrmMesh({ restart: false });
         liveSyncCrm();
       }
     });
@@ -4538,7 +4566,7 @@
     }
     try {
       const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-      const onMotion = () => { if (!isOwnerDesk()) ensureCrmMesh({ restart: true }); };
+      const onMotion = () => { if (!isOwnerDesk()) ensureCrmMesh({ restart: false }); };
       if (mq.addEventListener) mq.addEventListener("change", onMotion);
       else if (mq.addListener) mq.addListener(onMotion);
     } catch { /* ignore */ }
@@ -4558,4 +4586,5 @@
 })();
 /* cache-bust desk302: CRM login surfaces password_reset_required when retired Rehan8055 is the only KV secret */
 /* cache-bust desk303: hide anandbasu.official@gmail.com from Control/CRM counts & lists */
-/* cache-bust desk314: Lucky Yadav Creator Studio hand-off (Lucky-only; other CRMs unchanged) */
+/* cache-bust desk315: Lucky Yadav Creator Studio hand-off (Lucky-only; other CRMs unchanged) */
+/* cache-bust desk315: stop /creator CRM flicker (hash lock + mesh + Lucky live-sync skip) */

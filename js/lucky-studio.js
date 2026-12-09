@@ -1,4 +1,4 @@
-/* Lucky Yadav Creator Studio — desk314. Editor CRM layout gated to Lucky only on /creator. */
+/* Lucky Yadav Creator Studio — desk315. Editor CRM layout gated to Lucky only on /creator. */
 (function () {
   const NAV = [
     { id: "dashboard", label: "Dashboard", icon: "dash" },
@@ -33,6 +33,32 @@
   let active = false;
   let handlersBound = false;
   let cache = { items: [], creators: [], stats: null, actor: null, loaded: false };
+  let lastPaintKey = "";
+  // Prevent goView + hashchange from painting twice (crm-panel-view fade flicker).
+  let hashRenderLock = false;
+  function withHashRenderLock(fn) {
+    hashRenderLock = true;
+    try { fn(); } finally {
+      // Release after the hashchange macrotask (queueMicrotask was too early → double paint).
+      setTimeout(() => { hashRenderLock = false; }, 0);
+    }
+  }
+
+  function paintKey(view) {
+    const stats = cache.stats || {};
+    const d = stats.display || {};
+    return [
+      view || "",
+      cache.loaded ? "1" : "0",
+      (cache.items || []).length,
+      (cache.creators || []).length,
+      d.totalCreators || stats.totalCreators || "",
+      d.pendingEditing || stats.pendingEditing || "",
+      d.completed || stats.completed || "",
+      d.underReview || stats.underReview || "",
+      (cache.items || []).map((it) => `${it.id}:${it.status}:${it.updatedAt || ""}`).join(",")
+    ].join("|");
+  }
 
   const $ = (sel, root) => (root || document).querySelector(sel);
   const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
@@ -161,15 +187,17 @@
       return;
     }
     if (next === "theme") {
-      renderShell();
+      renderShell({ force: true });
       return;
     }
     if (currentView() === next) {
-      renderShell();
+      renderShell({ force: true });
       return;
     }
-    location.hash = next;
-    renderShell();
+    withHashRenderLock(() => {
+      location.hash = next;
+      renderShell({ force: true });
+    });
   }
 
   function doLogout() {
@@ -493,8 +521,9 @@
     renderShell();
   }
 
-  function renderShell() {
+  function renderShell(opts) {
     if (!active) return;
+    const force = !!(opts && opts.force);
     const s = session();
     if (!s || !isLucky(s)) {
       deactivate();
@@ -505,6 +534,12 @@
     setPublicSiteVisible(false);
     setSideBrand();
     const view = currentView();
+    const key = paintKey(view);
+    // Skip identical paints — live-sync / double hash listeners used to re-trigger crmFadeUp.
+    if (!force && key && key === lastPaintKey && $("#crmView")?.querySelector(".lucky-studio-view")) {
+      return;
+    }
+    lastPaintKey = key;
     const titles = {
       dashboard: ["Bizgarh Creator Studio", "EDITOR WORKSPACE · DASHBOARD"],
       creators: ["Creators", "Creators you work with"],
@@ -575,7 +610,9 @@
       }
     });
     window.addEventListener("hashchange", () => {
-      if (active && session()) renderShell();
+      if (!active || !session()) return;
+      if (hashRenderLock) return; // goView already painted once
+      renderShell({ force: true });
     });
   }
 
@@ -585,19 +622,25 @@
     // Never take over Control owner-desk embeds.
     if (document.documentElement.classList.contains("control-html")) return false;
     if (typeof CreatorCrm !== "undefined" && CreatorCrm.isOwnerMounted && CreatorCrm.isOwnerMounted()) return false;
+    const already = active;
     active = true;
     ensureHandlers();
     document.body.classList.add("lucky-studio-body");
     setPublicSiteVisible(false);
     setSideBrand();
-    renderShell();
-    refreshData().then(() => renderShell()).catch(() => {});
+    // First mount: paint immediately, then refresh workflow once.
+    // Re-activate while already live: only re-fetch; skip identical paint.
+    if (!already) renderShell({ force: true });
+    refreshData()
+      .then(() => renderShell(already ? undefined : { force: true }))
+      .catch(() => {});
     return true;
   }
 
   function deactivate() {
     if (!active) return;
     active = false;
+    lastPaintKey = "";
     document.body.classList.remove("lucky-studio-body");
     setPublicSiteVisible(true);
     restoreSideBrand();
@@ -620,7 +663,8 @@
   };
 })();
 
-/* cache-bust desk314: Lucky Yadav Creator Studio on /creator */
-/* cache-bust desk314: compact frosted stats + polished icon sidebar */
-/* cache-bust desk314: Lucky Studio dark-theme contrast */
-/* cache-bust desk314: Creators page photo tiles (exclude Lucky) */
+/* cache-bust desk315: Lucky Yadav Creator Studio on /creator */
+/* cache-bust desk315: compact frosted stats + polished icon sidebar */
+/* cache-bust desk315: Lucky Studio dark-theme contrast */
+/* cache-bust desk315: Creators page photo tiles (exclude Lucky) */
+/* cache-bust desk315: stop Creator Studio shell flicker (hash/live-sync) */
