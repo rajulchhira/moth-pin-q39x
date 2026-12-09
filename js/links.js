@@ -40,7 +40,7 @@
       { id: "instagram", label: "Instagram", url: "https://www.instagram.com/bizgarh", icon: "instagram" },
       { id: "youtube", label: "YouTube", url: "https://www.youtube.com/@bizgarh", icon: "youtube" },
       { id: "telegram", label: "Telegram", url: "https://t.me/bizgarh", icon: "telegram" },
-      { id: "facebook", label: "Facebook", url: "https://www.facebook.com/bizgarh", icon: "facebook" }
+      { id: "facebook", label: "Facebook", url: "https://www.facebook.com/profile.php?id=61596658659941", icon: "facebook" }
     ]
   };
 

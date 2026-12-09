@@ -4349,7 +4349,7 @@
           const defaults = {
             youtube: "https://www.youtube.com/@bizgarh",
             instagram: "https://www.instagram.com/bizgarh",
-            facebook: "https://www.facebook.com/bizgarh"
+            facebook: "https://www.facebook.com/profile.php?id=61596658659941"
           };
           links[plat] = defaults[plat] || "connected";
           saveSocialLinks(s.email, links);

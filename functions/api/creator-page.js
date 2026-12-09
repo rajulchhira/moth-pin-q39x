@@ -158,7 +158,7 @@ const BRAND_PAGE = {
     telegram: "https://t.me/bizgarh",
     instagram: "https://www.instagram.com/bizgarh",
     youtube: "https://www.youtube.com/@bizgarh",
-    facebook: "https://www.facebook.com/bizgarh"
+    facebook: "https://www.facebook.com/profile.php?id=61596658659941"
   }
 };
 

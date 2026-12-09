@@ -122,7 +122,7 @@ const FOOTER_SOCIAL_KEY = "tradeshalaFooterSocial";
 const CREATOR_APPS_KEY = "tradeshalaCreatorApps";
 const LEAD_STORE_KEY = "tradeshalaLeads";
 const FOOTER_SOCIAL_DEFAULTS = {
-  facebook: "https://www.facebook.com/bizgarh",
+  facebook: "https://www.facebook.com/profile.php?id=61596658659941",
   instagram: "https://www.instagram.com/bizgarh",
   youtube: "https://www.youtube.com/@bizgarh",
   x: "https://x.com/bizgarh",

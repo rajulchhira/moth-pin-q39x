@@ -79,7 +79,7 @@
       telegram: "https://t.me/bizgarh",
       instagram: "https://www.instagram.com/bizgarh",
       youtube: "https://www.youtube.com/@bizgarh",
-      facebook: "https://www.facebook.com/bizgarh"
+      facebook: "https://www.facebook.com/profile.php?id=61596658659941"
     },
     courses: [] // desk302: owner 8 Dec 2026, Bizgarh ke link-in-bio me koi course nahi
   };
