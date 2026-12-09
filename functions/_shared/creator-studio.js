@@ -228,6 +228,27 @@ export function buildStudioMediaKey(itemId, filename) {
   return `${CREATOR_STUDIO_MEDIA_PREFIX}${id}/${base}`;
 }
 
+/** Logical Content-Type for script downloads (PDF / Word), even when R2 stored octet-stream. */
+export function resolveStudioDownloadType(item, r2Type) {
+  const name = String(item?.name || item?.mediaKey || "").toLowerCase();
+  const stored = String(item?.mime || "").trim().toLowerCase().split(";")[0];
+  const fromR2 = String(r2Type || "").trim().toLowerCase().split(";")[0];
+  const known = (t) => {
+    if (t === "application/pdf") return t;
+    if (t === "application/msword") return t;
+    if (t === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") return t;
+    return "";
+  };
+  return known(stored)
+    || known(fromR2)
+    || (/\.pdf$/i.test(name) ? "application/pdf" : "")
+    || (/\.docx$/i.test(name) ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : "")
+    || (/\.doc$/i.test(name) ? "application/msword" : "")
+    || fromR2
+    || stored
+    || "application/octet-stream";
+}
+
 export async function deleteStudioMedia(env, mediaKey) {
   const bucket = mediaBucket(env);
   const key = String(mediaKey || "").trim();

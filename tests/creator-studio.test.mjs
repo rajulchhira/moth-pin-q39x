@@ -1,5 +1,5 @@
 /**
- * Creator Studio durable scripts + recordings (desk316).
+ * Creator Studio durable scripts + recordings (desk317).
  * Auth: creator self-only; Lucky/owner read any; Lucky cannot write; Control posts scripts.
  */
 import test from "node:test";
@@ -20,7 +20,8 @@ const {
   canPostScript,
   canReadStudio,
   CREATOR_STUDIO_MEDIA_PREFIX,
-  normalizeStudioItem
+  normalizeStudioItem,
+  resolveStudioDownloadType
 } = await import("../functions/_shared/creator-studio.js");
 const { prepareStaffRosterForWrite } = await import("../functions/_shared/staff-auth.js");
 const { STAFF_KV_KEY, CATALOG_KV_KEY } = await import("../functions/_shared/catalog.js");
@@ -125,6 +126,19 @@ test("studio helpers: media keys and auth predicates", () => {
   assert.equal(canDeleteStudioItem(a, "creator-a@bizgarh.in", { source: "control", readOnly: true }), false);
   assert.equal(canDeleteStudioItem(owner, "creator-a@bizgarh.in", { source: "control", readOnly: true }), true);
   assert.ok(isLuckyYadavStaff({ email: "lucky@bizgarh.in", name: "Lucky Yadav" }));
+
+  assert.equal(
+    resolveStudioDownloadType({ name: "Brief.docx", mime: "application/octet-stream" }, "application/octet-stream"),
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+  );
+  assert.equal(
+    resolveStudioDownloadType({ name: "Brief.doc", mime: "application/msword" }, "application/octet-stream"),
+    "application/msword"
+  );
+  assert.equal(
+    resolveStudioDownloadType({ name: "Brief.pdf", mime: "application/pdf" }, "application/octet-stream"),
+    "application/pdf"
+  );
 });
 
 test("creator A cannot list or download creator B studio files; Lucky can list read-only", async () => {
@@ -193,10 +207,37 @@ test("creator A cannot list or download creator B studio files; Lucky can list r
 
   const dl = await studioApi(ctx(env, "GET", "/api/creator/studio?action=download&kind=scripts&id=script_1&creatorEmail=creator-a@bizgarh.in", null, { Cookie: luckyCookie }));
   assert.equal(dl.status, 200);
-  assert.match(String(dl.headers.get("Content-Type") || ""), /pdf|octet-stream/i);
+  assert.match(String(dl.headers.get("Content-Type") || ""), /pdf/i);
+  assert.match(String(dl.headers.get("Content-Disposition") || ""), /A-script\.pdf/);
 
   const dlDenied = await studioApi(ctx(env, "GET", "/api/creator/studio?action=download&kind=scripts&id=script_1&creatorEmail=creator-a@bizgarh.in", null, { Cookie: bCookie }));
   assert.equal(dlDenied.status, 403);
+
+  // Owner can delete Control-posted script; Word download gets correct content-type + filename.
+  const docKey = buildStudioMediaKey("script_doc", "Outline.docx");
+  await env.MEDIA.put(docKey, Buffer.from("PK\x03\x04docx"), { httpMetadata: { contentType: "application/octet-stream" } });
+  const postedDoc = await studioApi(ctx(env, "POST", "/api/creator/studio", {
+    kind: "scripts",
+    creatorEmail: "creator-a@bizgarh.in",
+    name: "Outline.docx",
+    size: 8,
+    mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    mediaKey: docKey,
+    id: "script_doc"
+  }, { Cookie: ownerCookie }));
+  assert.equal(postedDoc.status, 200);
+  const dlDoc = await studioApi(ctx(env, "GET", "/api/creator/studio?action=download&kind=scripts&id=script_doc&creatorEmail=creator-a@bizgarh.in", null, { Cookie: aCookie }));
+  assert.equal(dlDoc.status, 200);
+  assert.match(String(dlDoc.headers.get("Content-Type") || ""), /wordprocessingml|msword|officedocument/i);
+  assert.match(String(dlDoc.headers.get("Content-Disposition") || ""), /Outline\.docx/);
+
+  const ownerDel = await studioApi(ctx(env, "DELETE", "/api/creator/studio", {
+    kind: "scripts",
+    creatorEmail: "creator-a@bizgarh.in",
+    id: "script_1"
+  }, { Cookie: ownerCookie }));
+  assert.equal(ownerDel.status, 200);
+  assert.equal((await ownerDel.json()).deleted, "script_1");
 });
 
 test("creator can register own recording; appears for Lucky under that creator", async () => {
@@ -225,10 +266,10 @@ test("creator can register own recording; appears for Lucky under that creator",
   assert.equal(body.recordings[0].name, "take.mp4");
 });
 
-test("desk316 assets + Lucky creator detail + Control post-script hooks exist", () => {
-  assert.match(read("creator.html"), /\/js\/lucky-studio\.js\?v=desk316/);
-  assert.match(read("creator.html"), /\/js\/creator-crm\.js\?v=desk316/);
-  assert.match(read("control.html"), /\/js\/admin-app\.js\?v=desk316/);
+test("desk317 assets + Lucky creator detail + Control post-script hooks exist", () => {
+  assert.match(read("creator.html"), /\/js\/lucky-studio\.js\?v=desk317/);
+  assert.match(read("creator.html"), /\/js\/creator-crm\.js\?v=desk317/);
+  assert.match(read("control.html"), /\/js\/admin-app\.js\?v=desk317/);
   const lucky = read("js/lucky-studio.js");
   assert.match(lucky, /\/api\/creator\/studio/);
   assert.match(lucky, /lucky-creator-detail|renderCreatorDetail|data-lucky-open-creator/);
@@ -238,8 +279,15 @@ test("desk316 assets + Lucky creator detail + Control post-script hooks exist", 
   assert.match(crm, /\/api\/creator\/studio/);
   assert.match(crm, /putMediaRemote|mediaRemoteReady/);
   assert.match(crm, /readOnly|source === "control"|Control/);
+  assert.match(crm, /canOwnerPostScripts|Post script|SCRIPT_ACCEPT|SCRIPT_MAX_BYTES/);
+  assert.match(crm, /isScriptFile|scriptLogicalMime|\.pdf|\.docx/);
+  // Upload chrome is gated behind canOwnerPostScripts() — not shown to real creators.
+  assert.match(crm, /canOwnerPostScripts\(\)[\s\S]{0,120}crm-studio-owner-upload|ownerPost[\s\S]{0,80}crm-studio-owner-upload/);
   const admin = read("js/admin-app.js");
   assert.match(admin, /data-post-script|Post script|controlScriptFile/);
   assert.match(admin, /\/api\/creator\/studio/);
+  assert.match(admin, /\.pdf|\.doc|\.docx/);
+  assert.match(admin, /25 \* 1024 \* 1024|max 25 MB|SCRIPT_MAX/);
+  assert.doesNotMatch(admin, /controlScriptFile[^>]*\.txt|\.rtf/);
   assert.doesNotMatch(read("editor.html"), /lucky-studio/);
 });
