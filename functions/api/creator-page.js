@@ -148,12 +148,12 @@ function courseCard(c, slug) {
   };
 }
 
-/** desk301: Bizgarh's own link-in-bio (/links) — every published course, brand links. */
+/** desk302: Bizgarh's own link-in-bio (/links) — brand links only, no courses (owner 8 Dec 2026). */
 const BRAND_SLUG = "bizgarh";
 const BRAND_PAGE = {
   name: "Bizgarh",
   tagline: "Creator-driven learning for Indian traders. Process, risk and journals, not tips.",
-  photo: "/img/bizgarh-avatar-336.png?v=desk267",
+  photo: "/img/bizgarh-mark-centered.svg?v=desk303",
   links: {
     telegram: "https://t.me/bizgarh",
     instagram: "https://www.instagram.com/bizgarh",
@@ -163,9 +163,7 @@ const BRAND_PAGE = {
 };
 
 function buildBrand(catDoc) {
-  const courses = publicCourses(catDoc, null)
-    .map((c) => courseCard(c, BRAND_SLUG))
-    .sort((a, b) => (a.id === "slingshot" ? -1 : b.id === "slingshot" ? 1 : a.title.localeCompare(b.title)));
+  const courses = [];
   return {
     _row: {},
     _cat: catDoc,
@@ -186,10 +184,7 @@ function buildBrand(catDoc) {
 }
 
 async function build(env, slug) {
-  if (slug === BRAND_SLUG) {
-    const cat = await readCatalogDoc(env).catch(() => null);
-    return buildBrand(cat && cat.doc);
-  }
+  if (slug === BRAND_SLUG) return buildBrand(null);
   const [insRes, catRes, staffRes] = await Promise.all([
     readInstructorsDoc(env).catch(() => null),
     readCatalogDoc(env).catch(() => null),

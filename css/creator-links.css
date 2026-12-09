@@ -491,4 +491,5 @@ img { display: block; max-width: 100%; }
 
 /* desk301: Bizgarh's own /links page uses this design; the logo sits in a square ring. */
 .cl-brandpage .cl-ring { width: 48%; aspect-ratio: 1; border-radius: 50%; }
-.cl-brandpage .cl-ring img { object-fit: contain; object-position: 50% 50%; border-radius: 50%; background: #fff; transform: rotate(3deg); }
+.cl-brandpage .cl-ring img { object-fit: contain; object-position: 50% 50%; border-radius: 50%; background: #fff; transform: none; padding: 6%; box-sizing: border-box; }
+.cl-brandpage .cl-ring { transform: none; } /* desk303: logo seedha aur beech me */

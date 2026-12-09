@@ -73,7 +73,7 @@
     slug: "bizgarh",
     name: "Bizgarh",
     tagline: "Creator-driven learning for Indian traders. Process, risk and journals, not tips.",
-    photo: "/img/bizgarh-avatar-336.png?v=desk267",
+    photo: "/img/bizgarh-mark-centered.svg?v=desk303", // desk303: logo disc exactly centred
     stats: {},
     links: {
       telegram: "https://t.me/bizgarh",
@@ -81,7 +81,7 @@
       youtube: "https://www.youtube.com/@bizgarh",
       facebook: "https://www.facebook.com/bizgarh"
     },
-    courses: FALLBACK.courses
+    courses: [] // desk302: owner 8 Dec 2026, Bizgarh ke link-in-bio me koi course nahi
   };
   function fallback() { return BRAND ? BRAND_FALLBACK : slug === "rehan-khan" ? FALLBACK : null; }
 
@@ -114,7 +114,7 @@
 
   function renderCourses(p) {
     var box = $("clCourses");
-    if (!box) return;
+    if (!box || BRAND) return; // desk302: /links never shows courses
     var list = Array.isArray(p.courses) ? p.courses : [];
     if (!list.length) {
       box.innerHTML = '<p class="cl-empty">New courses from ' + esc(p.name || "this creator") + " will show up here. Join the community below to hear first.</p>";
@@ -175,6 +175,7 @@
   function setupSticky(p) {
     if (stickyObserver) { stickyObserver.disconnect(); stickyObserver = null; }
     var bar = $("clSticky");
+    if (BRAND) return; // desk302: no course bar on /links
     var first = (p.courses || [])[0];
     var featured = $("clFeatured");
     if (!bar || !first || !featured || !("IntersectionObserver" in window)) return;
