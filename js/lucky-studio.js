@@ -1,4 +1,4 @@
-/* Lucky Yadav Creator Studio — desk315. Editor CRM layout gated to Lucky only on /creator. */
+/* Lucky Yadav Creator Studio — desk316. Editor CRM layout gated to Lucky only on /creator. */
 (function () {
   const NAV = [
     { id: "dashboard", label: "Dashboard", icon: "dash" },
@@ -33,6 +33,8 @@
   let active = false;
   let handlersBound = false;
   let cache = { items: [], creators: [], stats: null, actor: null, loaded: false };
+  /** @type {Map<string, { scripts: any[], recordings: any[], loaded: boolean, error?: string }>} */
+  const creatorStudioCache = new Map();
   let lastPaintKey = "";
   // Prevent goView + hashchange from painting twice (crm-panel-view fade flicker).
   let hashRenderLock = false;
@@ -47,8 +49,12 @@
   function paintKey(view) {
     const stats = cache.stats || {};
     const d = stats.display || {};
+    const detailEmail = view === "creator-detail" ? currentCreatorEmail() : "";
+    const pack = detailEmail ? creatorStudioCache.get(detailEmail) : null;
     return [
       view || "",
+      detailEmail,
+      pack ? `${(pack.scripts || []).length}:${(pack.recordings || []).length}:${pack.loaded ? 1 : 0}:${pack.error || ""}` : "",
       cache.loaded ? "1" : "0",
       (cache.items || []).length,
       (cache.creators || []).length,
@@ -174,10 +180,22 @@
     </button>`;
   }
 
+  function parseCreatorHash(raw) {
+    const h = String(raw || "").replace(/^#/, "").trim();
+    const m = h.match(/^creator\/(.+)$/i);
+    if (!m) return "";
+    try { return decodeURIComponent(m[1]).trim().toLowerCase(); } catch { return String(m[1] || "").trim().toLowerCase(); }
+  }
+
   function currentView() {
     const h = String(location.hash || "").replace(/^#/, "").trim();
+    if (parseCreatorHash(h)) return "creator-detail";
     if (NAV.some((n) => n.id === h && n.id !== "theme")) return h;
     return "dashboard";
+  }
+
+  function currentCreatorEmail() {
+    return parseCreatorHash(location.hash);
   }
 
   function goView(id) {
@@ -190,7 +208,7 @@
       renderShell({ force: true });
       return;
     }
-    if (currentView() === next) {
+    if (currentView() === next && next !== "creator-detail") {
       renderShell({ force: true });
       return;
     }
@@ -198,6 +216,128 @@
       location.hash = next;
       renderShell({ force: true });
     });
+  }
+
+  function openCreatorDetail(email) {
+    const mail = String(email || "").trim().toLowerCase();
+    if (!mail) return;
+    withHashRenderLock(() => {
+      location.hash = "creator/" + encodeURIComponent(mail);
+      renderShell({ force: true });
+    });
+  }
+
+  async function fetchCreatorStudio(email) {
+    const mail = String(email || "").trim().toLowerCase();
+    const res = await fetch(`/api/creator/studio?creatorEmail=${encodeURIComponent(mail)}`, {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { Accept: "application/json" }
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      const err = new Error(data.error || "Could not load creator files");
+      err.status = res.status;
+      throw err;
+    }
+    const pack = {
+      scripts: Array.isArray(data.scripts) ? data.scripts : [],
+      recordings: Array.isArray(data.recordings) ? data.recordings : [],
+      loaded: true
+    };
+    creatorStudioCache.set(mail, pack);
+    return pack;
+  }
+
+  function fmtBytes(n) {
+    const v = Number(n) || 0;
+    if (v < 1024) return v + " B";
+    if (v < 1024 * 1024) return (v / 1024).toFixed(1).replace(/\.0$/, "") + " KB";
+    return (v / (1024 * 1024)).toFixed(1).replace(/\.0$/, "") + " MB";
+  }
+
+  function fmtWhen(iso) {
+    try {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return "—";
+      return d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+    } catch {
+      return "—";
+    }
+  }
+
+  function luckyFileListHTML(kind, rows) {
+    if (!rows.length) {
+      return `<p class="ed-empty lucky-creator-empty">${kind === "scripts" ? "No scripts for this creator yet." : "No recording submissions yet."}</p>`;
+    }
+    return `<ul class="lucky-file-list">${rows.map((r) => {
+      const href = r.downloadPath || "#";
+      const badge = r.source === "control" || r.readOnly ? `<span class="lucky-file-badge">Control</span>` : "";
+      return `<li class="lucky-file-row">
+        <div class="lucky-file-meta">
+          <b title="${esc(r.name)}">${esc(r.name)}</b>
+          <span>${esc(fmtBytes(r.size))} · ${esc(fmtWhen(r.uploadedAt))} ${badge}</span>
+        </div>
+        <div class="lucky-file-actions">
+          <a class="lucky-file-btn" href="${esc(href)}" download="${esc(r.name || "download")}" rel="noopener">Download</a>
+          ${kind === "recordings" ? `<a class="lucky-file-btn" href="${esc(href)}${href.includes("?") ? "&" : "?"}download=0" target="_blank" rel="noopener">View</a>` : ""}
+        </div>
+      </li>`;
+    }).join("")}</ul>`;
+  }
+
+  function renderCreatorDetail() {
+    const email = currentCreatorEmail();
+    const creator = (cache.creators || []).find((c) => String(c.email || "").toLowerCase() === email)
+      || { email, name: email };
+    const name = creator.name || email || "Creator";
+    const pack = creatorStudioCache.get(email);
+    const body = !pack
+      ? `<p class="muted" style="color:var(--crm-muted)">Loading scripts and recordings…</p>`
+      : pack.error
+        ? `<p class="ed-empty lucky-creator-empty">${esc(pack.error)}</p>`
+        : `<div class="lucky-creator-sections">
+            <section class="ed-panel lucky-creator-section">
+              <h3>Scripts</h3>
+              <p class="ed-lead">From Control — view and download only.</p>
+              ${luckyFileListHTML("scripts", pack.scripts || [])}
+            </section>
+            <section class="ed-panel lucky-creator-section">
+              <h3>Recording Submissions</h3>
+              <p class="ed-lead">Raw takes the creator uploaded — view and download only.</p>
+              ${luckyFileListHTML("recordings", pack.recordings || [])}
+            </section>
+          </div>`;
+    if (!pack) {
+      fetchCreatorStudio(email)
+        .then(() => { if (active && currentCreatorEmail() === email) renderShell({ force: true }); })
+        .catch((err) => {
+          creatorStudioCache.set(email, { scripts: [], recordings: [], loaded: true, error: err.message || "Load failed" });
+          if (active && currentCreatorEmail() === email) renderShell({ force: true });
+        });
+    }
+    const photo = resolveCreatorPhoto(creator);
+    const initials = creatorInitials(name);
+    const face = photo
+      ? `<img class="lucky-creator-photo" src="${esc(photo)}" alt="" loading="lazy" onerror="this.remove()">`
+      : "";
+    return `<div class="crm-panel-view lucky-studio-view lucky-creator-detail">
+      <div class="lucky-creator-detail-head">
+        <button type="button" class="lucky-back-btn" data-lucky-nav="creators">← Creators</button>
+        <div class="lucky-creator-detail-who">
+          <div class="lucky-creator-avatar" aria-hidden="true">
+            <span class="lucky-creator-initials">${esc(initials)}</span>
+            ${face}
+          </div>
+          <div>
+            <h3>${esc(name)}</h3>
+            <p class="ed-lead" style="margin:0">${esc(email)}</p>
+          </div>
+        </div>
+      </div>
+      ${body}
+    </div>`;
   }
 
   function doLogout() {
@@ -351,19 +491,19 @@
           const face = photo
             ? `<img class="lucky-creator-photo" src="${esc(photo)}" alt="" loading="lazy" onerror="this.remove()">`
             : "";
-          return `<article class="lucky-creator-tile" data-creator-email="${esc(c.email || "")}">
+          return `<button type="button" class="lucky-creator-tile" data-lucky-open-creator="${esc(c.email || "")}" role="listitem">
             <div class="lucky-creator-avatar" aria-hidden="true">
               <span class="lucky-creator-initials">${esc(initials)}</span>
               ${face}
             </div>
             <div class="lucky-creator-name">${esc(name)}</div>
-          </article>`;
+          </button>`;
         }).join("")
       : `<p class="ed-empty lucky-creator-empty">No creators in the staff roster yet.</p>`;
     return `<div class="crm-panel-view lucky-studio-view">
       <div class="ed-panel lucky-creators-panel">
         <h3>Creators</h3>
-        <p class="ed-lead">Creators you work with.</p>
+        <p class="ed-lead">Open a creator for scripts and recording submissions.</p>
         <div class="lucky-creator-grid" role="list">${tiles}</div>
       </div>
     </div>`;
@@ -540,9 +680,14 @@
       return;
     }
     lastPaintKey = key;
+    const detailEmail = currentCreatorEmail();
+    const detailCreator = detailEmail
+      ? ((cache.creators || []).find((c) => String(c.email || "").toLowerCase() === detailEmail) || { name: detailEmail })
+      : null;
     const titles = {
       dashboard: ["Bizgarh Creator Studio", "EDITOR WORKSPACE · DASHBOARD"],
       creators: ["Creators", "Creators you work with"],
+      "creator-detail": [detailCreator?.name || "Creator", "Scripts · Recording submissions"],
       uploads: ["Final Video Uploads", "Link final edited videos"],
       review: ["Approval & Review", "Statuses across the edit → review loop"]
     };
@@ -558,10 +703,11 @@
       who.removeAttribute("tabindex");
       who.innerHTML = `<span><b>${esc(s.name || "Lucky Yadav")}</b><small>${esc(s.email || "")}</small></span>`;
     }
-    renderNav(view);
+    renderNav(view === "creator-detail" ? "creators" : view);
     const root = $("#crmView");
     if (!root) return;
-    if (view === "creators") root.innerHTML = renderCreators();
+    if (view === "creator-detail") root.innerHTML = renderCreatorDetail();
+    else if (view === "creators") root.innerHTML = renderCreators();
     else if (view === "uploads") root.innerHTML = renderUploads();
     else if (view === "review") root.innerHTML = renderReview();
     else root.innerHTML = renderDashboard();
@@ -581,6 +727,12 @@
         let next = opt ? opt.getAttribute("data-val") : null;
         if (!next) next = themeBtn.getAttribute("data-theme") === "light" ? "dark" : "light";
         applyTheme(next);
+        return;
+      }
+      const openCreator = e.target.closest("[data-lucky-open-creator]");
+      if (openCreator) {
+        e.preventDefault();
+        openCreatorDetail(openCreator.getAttribute("data-lucky-open-creator"));
         return;
       }
       const nav = e.target.closest("[data-lucky-nav]");
@@ -663,8 +815,9 @@
   };
 })();
 
-/* cache-bust desk315: Lucky Yadav Creator Studio on /creator */
-/* cache-bust desk315: compact frosted stats + polished icon sidebar */
-/* cache-bust desk315: Lucky Studio dark-theme contrast */
-/* cache-bust desk315: Creators page photo tiles (exclude Lucky) */
-/* cache-bust desk315: stop Creator Studio shell flicker (hash/live-sync) */
+/* cache-bust desk316: Lucky Yadav Creator Studio on /creator */
+/* cache-bust desk316: compact frosted stats + polished icon sidebar */
+/* cache-bust desk316: Lucky Studio dark-theme contrast */
+/* cache-bust desk316: Creators page photo tiles (exclude Lucky) */
+/* cache-bust desk316: stop Creator Studio shell flicker (hash/live-sync) */
+/* cache-bust desk316: per-creator Scripts + Recording Submissions (read-only) */

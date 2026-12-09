@@ -491,6 +491,158 @@
     localStorage.setItem(key, JSON.stringify(all));
   }
 
+  /** Remote durable studio (scripts + recordings) — SALES KV + R2 via /api/creator/studio. */
+  const remoteStudioCache = new Map(); // email -> { scripts, recordings, updatedAt, loaded }
+
+  function studioMediaKey(itemId, filename) {
+    const id = String(itemId || studioUid("file")).replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 80);
+    const base = String(filename || "file")
+      .replace(/[^A-Za-z0-9._-]+/g, "-")
+      .replace(/-+/g, "-")
+      .replace(/^\.+/, "")
+      .slice(0, 80) || "file";
+    return `creator-studio/${id}/${base}`;
+  }
+
+  async function fetchRemoteStudio(email) {
+    const mail = studioEmailKey(email);
+    const res = await fetch(`/api/creator/studio?creatorEmail=${encodeURIComponent(mail)}`, {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { Accept: "application/json" }
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      const err = new Error(data.error || "Could not load Creator Studio files");
+      err.status = res.status;
+      err.code = data.code || "";
+      throw err;
+    }
+    const pack = {
+      scripts: Array.isArray(data.scripts) ? data.scripts : [],
+      recordings: Array.isArray(data.recordings) ? data.recordings : [],
+      updatedAt: data.updatedAt || "",
+      loaded: true
+    };
+    remoteStudioCache.set(mail, pack);
+    return pack;
+  }
+
+  function remoteStudioCached(email) {
+    return remoteStudioCache.get(studioEmailKey(email)) || { scripts: [], recordings: [], loaded: false };
+  }
+
+  async function registerRemoteStudioItem(kind, staffEmail, item) {
+    const res = await fetch("/api/creator/studio", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        kind,
+        creatorEmail: studioEmailKey(staffEmail),
+        id: item.id,
+        name: item.name,
+        size: item.size,
+        mime: item.mime,
+        mediaKey: item.mediaKey,
+        source: item.source || undefined
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      const err = new Error(data.error || "Could not save Creator Studio file");
+      err.status = res.status;
+      err.code = data.code || "";
+      throw err;
+    }
+    remoteStudioCache.set(studioEmailKey(staffEmail), {
+      scripts: Array.isArray(data.scripts) ? data.scripts : [],
+      recordings: Array.isArray(data.recordings) ? data.recordings : [],
+      updatedAt: data.updatedAt || "",
+      loaded: true
+    });
+    return data;
+  }
+
+  async function deleteRemoteStudioItem(kind, staffEmail, id) {
+    const res = await fetch("/api/creator/studio", {
+      method: "DELETE",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ kind, creatorEmail: studioEmailKey(staffEmail), id })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      const err = new Error(data.error || "Could not delete file");
+      err.status = res.status;
+      err.code = data.code || "";
+      throw err;
+    }
+    remoteStudioCache.set(studioEmailKey(staffEmail), {
+      scripts: Array.isArray(data.scripts) ? data.scripts : [],
+      recordings: Array.isArray(data.recordings) ? data.recordings : [],
+      updatedAt: data.updatedAt || "",
+      loaded: true
+    });
+    return data;
+  }
+
+  /**
+   * Best-effort: if this browser still has in-memory blobs for localStorage studio rows,
+   * upload them to R2 and register. Metadata-only legacy rows cannot be recovered.
+   */
+  async function migrateLocalStudioIfPossible(staff) {
+    if (!staff?.email) return;
+    if (typeof mediaRemoteReady !== "function" || typeof putMediaRemote !== "function") return;
+    const ready = await mediaRemoteReady().catch(() => false);
+    if (!ready) return;
+    const mail = studioEmailKey(staff.email);
+    const jobs = [];
+    [
+      { key: STUDIO_SCRIPTS_KEY, kind: "scripts" },
+      { key: STUDIO_RECORDINGS_KEY, kind: "recordings" }
+    ].forEach(({ key, kind }) => {
+      const rows = readStudioBucket(key, mail) || [];
+      rows.forEach((r) => {
+        if (!r || r.demo || isStudioDemoRow(r)) return;
+        const entry = studioBlobs.get(r.id);
+        if (!entry?.blob) return; // no bytes left — skip (cannot recover)
+        jobs.push({ kind, row: r, blob: entry.blob });
+      });
+    });
+    if (!jobs.length) {
+      // Clear stale metadata-only local lists so UI does not imply downloadable files.
+      try {
+        writeStudioBucket(STUDIO_SCRIPTS_KEY, mail, []);
+        writeStudioBucket(STUDIO_RECORDINGS_KEY, mail, []);
+      } catch { /* ignore */ }
+      return;
+    }
+    for (const job of jobs) {
+      try {
+        const id = job.row.id || studioUid(job.kind === "scripts" ? "script" : "rec");
+        const mediaKey = studioMediaKey(id, job.row.name || job.blob.name || "file");
+        const typed = job.blob.type
+          ? job.blob
+          : new Blob([job.blob], { type: job.kind === "recordings" ? "video/mp4" : "application/octet-stream" });
+        await putMediaRemote(mediaKey, typed);
+        await registerRemoteStudioItem(job.kind, mail, {
+          id,
+          name: job.row.name || typed.name || "file",
+          size: typed.size || job.row.size || 0,
+          mime: typed.type || job.row.mime || "application/octet-stream",
+          mediaKey,
+          source: "migrated"
+        });
+      } catch { /* skip failed migrate row */ }
+    }
+    try {
+      writeStudioBucket(STUDIO_SCRIPTS_KEY, mail, []);
+      writeStudioBucket(STUDIO_RECORDINGS_KEY, mail, []);
+    } catch { /* ignore */ }
+  }
+
   function rememberBlob(id, blob, preferredName) {
     const prev = studioBlobs.get(id);
     if (prev?.url) {
@@ -549,10 +701,14 @@
   }
 
   function studioScripts(email) {
+    const remote = remoteStudioCached(email);
+    if (remote.loaded) return remote.scripts.slice();
     return studioRealRows(STUDIO_SCRIPTS_KEY, email);
   }
 
   function studioRecordings(email) {
+    const remote = remoteStudioCached(email);
+    if (remote.loaded) return remote.recordings.slice();
     return studioRealRows(STUDIO_RECORDINGS_KEY, email);
   }
 
@@ -564,10 +720,20 @@
     return studioRealRows(STUDIO_LIBRARY_KEY, email);
   }
 
-  function downloadStudioBlob(id, fallbackName) {
+  function downloadStudioBlob(id, fallbackName, downloadPath) {
+    if (downloadPath) {
+      const a = document.createElement("a");
+      a.href = downloadPath;
+      a.rel = "noopener";
+      a.download = fallbackName || "download";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      return;
+    }
     const entry = studioBlobs.get(id);
     if (!entry) {
-      alert("File is only available for download in this browser session after upload (or as demo seed).");
+      alert("This file is not available to download (legacy browser-only uploads cannot be recovered).");
       return;
     }
     const a = document.createElement("a");
@@ -601,36 +767,52 @@
     }
     return `<ul class="crm-file-list">${rows.map((r) => {
       const when = r.uploadedAt ? fmtDate(r.uploadedAt) : "—";
+      const fromControl = r.source === "control" || r.readOnly;
+      const badge = fromControl ? " · from Control" : (r.demo ? " · demo" : "");
+      const delBtn = (kind === "scripts" || kind === "recordings") && fromControl
+        ? ""
+        : `<button type="button" class="crm-btn crm-btn-ghost crm-btn-sm crm-btn-danger" data-studio-del="${esc(kind)}" data-id="${esc(r.id)}">Delete</button>`;
+      const dlPath = r.downloadPath ? ` data-download-path="${esc(r.downloadPath)}"` : "";
       return `<li class="crm-file-row" data-studio-row="${esc(r.id)}">
         <div class="crm-file-meta">
           <b title="${esc(r.name)}">${esc(r.name)}</b>
-          <span>${esc(fmtBytes(r.size))} · ${esc(when)}${r.demo ? " · demo" : ""}</span>
+          <span>${esc(fmtBytes(r.size))} · ${esc(when)}${badge}</span>
         </div>
         <div class="crm-file-actions">
-          <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-studio-dl="${esc(kind)}" data-id="${esc(r.id)}" data-name="${esc(r.name)}">Download</button>
-          <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm crm-btn-danger" data-studio-del="${esc(kind)}" data-id="${esc(r.id)}">Delete</button>
+          <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-studio-dl="${esc(kind)}" data-id="${esc(r.id)}" data-name="${esc(r.name)}"${dlPath}>Download</button>
+          ${delBtn}
         </div>
       </li>`;
     }).join("")}</ul>`;
   }
 
   function renderScripts(root, s) {
+    const cached = remoteStudioCached(s.email);
     const rows = studioScripts(s.email);
     root.innerHTML = `<div class="crm-panel-view crm-studio">
       <section class="crm-section">
         <div class="crm-section-head">
           <div>
             <h3>Scripts</h3>
-            <p>Scripts are provided by the Bizgarh team. Download or delete from your list — creators cannot upload here.</p>
+            <p>Scripts are provided by the Bizgarh team. Download anytime — Control-posted scripts are read-only here.</p>
           </div>
-          <span class="crm-studio-count">${rows.length} file${rows.length === 1 ? "" : "s"}</span>
+          <span class="crm-studio-count">${cached.loaded ? rows.length : "…"} file${rows.length === 1 ? "" : "s"}</span>
         </div>
-        <div class="crm-file-panel" id="crmStudioScriptsList">${fileListHTML("scripts", rows)}</div>
+        <div class="crm-file-panel" id="crmStudioScriptsList">${cached.loaded ? fileListHTML("scripts", rows) : `<div class="crm-file-empty">Loading scripts…</div>`}</div>
       </section>
     </div>`;
+    if (!cached.loaded) {
+      fetchRemoteStudio(s.email)
+        .then(() => { if (session()?.email === s.email && currentView() === "scripts") renderScripts(root, s); })
+        .catch(() => {
+          const panel = $("#crmStudioScriptsList");
+          if (panel) panel.innerHTML = `<div class="crm-file-empty">Could not load scripts. Refresh and try again.</div>`;
+        });
+    }
   }
 
   function renderRecordings(root, s) {
+    const cached = remoteStudioCached(s.email);
     const rows = studioRecordings(s.email);
     root.innerHTML = `<div class="crm-panel-view crm-studio">
       <section class="crm-section">
@@ -639,12 +821,20 @@
             <h3>Recording Submissions</h3>
             <p>Video formats only (mp4, webm, mov, and similar). Submit takes for the edit desk.</p>
           </div>
-          <span class="crm-studio-count">${rows.length} file${rows.length === 1 ? "" : "s"}</span>
+          <span class="crm-studio-count">${cached.loaded ? rows.length : "…"} file${rows.length === 1 ? "" : "s"}</span>
         </div>
         ${dropzoneHTML("recordings", VIDEO_ACCEPT, "Accepts mp4, webm, mov, and other video files")}
-        <div class="crm-file-panel" id="crmStudioRecordingsList">${fileListHTML("recordings", rows)}</div>
+        <div class="crm-file-panel" id="crmStudioRecordingsList">${cached.loaded ? fileListHTML("recordings", rows) : `<div class="crm-file-empty">Loading recordings…</div>`}</div>
       </section>
     </div>`;
+    if (!cached.loaded) {
+      fetchRemoteStudio(s.email)
+        .then(() => { if (session()?.email === s.email && currentView() === "recording-submissions") renderRecordings(root, s); })
+        .catch(() => {
+          const panel = $("#crmStudioRecordingsList");
+          if (panel) panel.innerHTML = `<div class="crm-file-empty">Could not load recordings. Refresh and try again.</div>`;
+        });
+    }
   }
 
   function editingStatusBadge(status) {
@@ -744,10 +934,10 @@
     </div>`;
   }
 
-  function addStudioFiles(kind, fileList, staff) {
+  async function addStudioFiles(kind, fileList, staff) {
     const files = Array.from(fileList || []);
     if (!files.length || !staff) return;
-    // Creators cannot upload scripts — admin/team provides them
+    // Creators cannot upload scripts — Control posts them
     if (kind === "scripts") return;
     if (kind === "recordings") {
       const accepted = files.filter(isVideoFile);
@@ -757,20 +947,33 @@
         return;
       }
       if (rejected) alert(`${rejected} file(s) skipped — video formats only.`);
-      const rows = studioRecordings(staff.email).slice();
-      accepted.forEach((f) => {
-        const id = studioUid("rec");
-        rememberBlob(id, f);
-        rows.unshift({
-          id,
-          name: f.name,
-          size: f.size,
-          mime: f.type || "video/mp4",
-          uploadedAt: new Date().toISOString(),
-          demo: false
-        });
-      });
-      writeStudioBucket(STUDIO_RECORDINGS_KEY, staff.email, rows);
+      const root = $("#crmView");
+      if (root) {
+        const panel = $("#crmStudioRecordingsList");
+        if (panel) panel.innerHTML = `<div class="crm-file-empty">Uploading ${accepted.length} recording${accepted.length === 1 ? "" : "s"}…</div>`;
+      }
+      try {
+        if (typeof mediaRemoteReady !== "function" || typeof putMediaRemote !== "function") {
+          throw new Error("Media upload is not available in this build");
+        }
+        const ready = await mediaRemoteReady();
+        if (!ready) throw new Error("Media storage is not configured (MEDIA R2)");
+        for (const f of accepted) {
+          const id = studioUid("rec");
+          const mediaKey = studioMediaKey(id, f.name || "take.mp4");
+          const typed = f.type ? f : new File([f], f.name || "take.mp4", { type: "video/mp4" });
+          await putMediaRemote(mediaKey, typed);
+          await registerRemoteStudioItem("recordings", staff.email, {
+            id,
+            name: f.name || "take.mp4",
+            size: f.size || 0,
+            mime: typed.type || "video/mp4",
+            mediaKey
+          });
+        }
+      } catch (err) {
+        alert(err.message || "Upload failed");
+      }
       renderRecordings($("#crmView"), staff);
       return;
     }
@@ -779,24 +982,26 @@
     }
   }
 
-  function deleteStudioItem(kind, id, staff) {
+  async function deleteStudioItem(kind, id, staff) {
     if (!staff || !id) return;
-    if (kind === "scripts") {
-      const next = studioScripts(staff.email).filter((r) => r.id !== id);
-      writeStudioBucket(STUDIO_SCRIPTS_KEY, staff.email, next);
+    if (kind === "scripts" || kind === "recordings") {
+      const rows = kind === "scripts" ? studioScripts(staff.email) : studioRecordings(staff.email);
+      const row = rows.find((r) => r.id === id);
+      if (row && (row.source === "control" || row.readOnly)) {
+        alert("Scripts posted from Control are read-only.");
+        return;
+      }
+      try {
+        await deleteRemoteStudioItem(kind, staff.email, id);
+      } catch (err) {
+        alert(err.message || "Could not delete");
+        return;
+      }
       const prev = studioBlobs.get(id);
       if (prev?.url) try { URL.revokeObjectURL(prev.url); } catch { /* ignore */ }
       studioBlobs.delete(id);
-      renderScripts($("#crmView"), staff);
-      return;
-    }
-    if (kind === "recordings") {
-      const next = studioRecordings(staff.email).filter((r) => r.id !== id);
-      writeStudioBucket(STUDIO_RECORDINGS_KEY, staff.email, next);
-      const prev = studioBlobs.get(id);
-      if (prev?.url) try { URL.revokeObjectURL(prev.url); } catch { /* ignore */ }
-      studioBlobs.delete(id);
-      renderRecordings($("#crmView"), staff);
+      if (kind === "scripts") renderScripts($("#crmView"), staff);
+      else renderRecordings($("#crmView"), staff);
       return;
     }
     if (kind === "library") {
@@ -1085,6 +1290,12 @@
     }
     renderShell();
     ensureCrmMesh({ restart: true });
+    // One-shot: migrate in-memory local studio blobs to durable storage when possible.
+    const s = session();
+    if (s && !window.__crmStudioMigrated) {
+      window.__crmStudioMigrated = true;
+      migrateLocalStudioIfPossible(s).catch(() => {});
+    }
     // Learners' watch progress lives on the server; pull it once and repaint if it changed.
     if (!window.__bgProgressPulled && typeof AdminCore !== "undefined" && typeof AdminCore.hydrateLearnerProgress === "function") {
       window.__bgProgressPulled = true;
@@ -4407,7 +4618,11 @@
       const dl = t.closest("[data-studio-dl]");
       if (dl) {
         e.preventDefault();
-        downloadStudioBlob(dl.getAttribute("data-id"), dl.getAttribute("data-name"));
+        downloadStudioBlob(
+          dl.getAttribute("data-id"),
+          dl.getAttribute("data-name"),
+          dl.getAttribute("data-download-path")
+        );
         return;
       }
       const del = t.closest("[data-studio-del]");
@@ -4586,5 +4801,6 @@
 })();
 /* cache-bust desk302: CRM login surfaces password_reset_required when retired Rehan8055 is the only KV secret */
 /* cache-bust desk303: hide anandbasu.official@gmail.com from Control/CRM counts & lists */
-/* cache-bust desk315: Lucky Yadav Creator Studio hand-off (Lucky-only; other CRMs unchanged) */
-/* cache-bust desk315: stop /creator CRM flicker (hash lock + mesh + Lucky live-sync skip) */
+/* cache-bust desk316: Lucky Yadav Creator Studio hand-off (Lucky-only; other CRMs unchanged) */
+/* cache-bust desk316: stop /creator CRM flicker (hash lock + mesh + Lucky live-sync skip) */
+/* cache-bust desk316: durable Scripts + Recording Submissions (R2 + KV) */

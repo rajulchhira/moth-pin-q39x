@@ -94,7 +94,7 @@ test("Control Users > Students still shows Email + Mobile (unchanged)", () => {
 test("desk295 cache-bust loads creator-crm on Control and Creator pages", () => {
   const control = read("control.html");
   const creator = read("creator.html");
-  assert.match(control, /\/js\/creator-crm\.js\?v=desk315/);
-  assert.match(creator, /\/js\/creator-crm\.js\?v=desk315/);
+  assert.match(control, /\/js\/creator-crm\.js\?v=desk316/);
+  assert.match(creator, /\/js\/creator-crm\.js\?v=desk316/);
   assert.match(read("js/creator-crm.js"), /desk293 hides Overview>Students email\/mobile/);
 });

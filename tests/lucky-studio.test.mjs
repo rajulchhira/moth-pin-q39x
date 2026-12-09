@@ -1,5 +1,5 @@
 /**
- * Lucky Yadav Creator Studio (desk315): custom /creator desk for Lucky only.
+ * Lucky Yadav Creator Studio (desk316): custom /creator desk for Lucky only.
  * Compact frosted stats + polished icon sidebar; other CRMs stay on standard shells.
  */
 import test from "node:test";
@@ -71,11 +71,11 @@ test("Lucky identity matches lucky@, luck@ typo, and Lucky Yadav name (case-inse
 
 test("creator.html loads Lucky Studio + editor-crm assets; New sub-admin form untouched", () => {
   const html = read("creator.html");
-  assert.match(html, /\/css\/editor-crm\.css\?v=desk315/);
-  assert.match(html, /\/css\/lucky-studio\.css\?v=desk315/);
-  assert.match(html, /\/js\/lucky-studio\.js\?v=desk315/);
-  assert.match(html, /\/js\/creator-crm\.js\?v=desk315/);
-  assert.match(html, /\/js\/admin-core\.js\?v=desk315/);
+  assert.match(html, /\/css\/editor-crm\.css\?v=desk316/);
+  assert.match(html, /\/css\/lucky-studio\.css\?v=desk316/);
+  assert.match(html, /\/js\/lucky-studio\.js\?v=desk316/);
+  assert.match(html, /\/js\/creator-crm\.js\?v=desk316/);
+  assert.match(html, /\/js\/admin-core\.js\?v=desk316/);
 
   const lucky = read("js/lucky-studio.js");
   assert.match(lucky, /Bizgarh Creator Studio/);
@@ -123,7 +123,7 @@ test("creator.html loads Lucky Studio + editor-crm assets; New sub-admin form un
   assert.match(polish, /\.ed-stat-card span[\s\S]*color:\s*var\(--lucky-card-muted\)/);
   assert.match(polish, /\.crm-top \.crm-sub[\s\S]*color:\s*var\(--lucky-chrome-muted\)/);
   assert.match(polish, /\.crm-who small[\s\S]*color:\s*var\(--lucky-chrome-muted\)/);
-  assert.match(polish, /desk315/);
+  assert.match(polish, /desk316/);
   assert.match(polish, /\.lucky-creator-grid/);
   assert.match(polish, /\.lucky-creator-tile/);
   assert.match(polish, /\.lucky-creator-photo/);
@@ -261,15 +261,15 @@ test("staff login still works for Lucky typo email and a normal creator", async 
   assert.equal(neha.status, 200);
 });
 
-test("desk315 cache-bust loads Lucky Studio assets on Creator", () => {
+test("desk316 cache-bust loads Lucky Studio assets on Creator", () => {
   const creator = read("creator.html");
   const control = read("control.html");
-  assert.match(creator, /\/js\/app\.js\?v=desk315/);
-  assert.match(creator, /\/js\/admin-core\.js\?v=desk315/);
-  assert.match(creator, /\/js\/lucky-studio\.js\?v=desk315/);
-  assert.match(creator, /\/css\/lucky-studio\.css\?v=desk315/);
-  assert.match(control, /\/js\/admin-core\.js\?v=desk315/);
-  assert.match(control, /\/js\/admin-app\.js\?v=desk315/);
+  assert.match(creator, /\/js\/app\.js\?v=desk316/);
+  assert.match(creator, /\/js\/admin-core\.js\?v=desk316/);
+  assert.match(creator, /\/js\/lucky-studio\.js\?v=desk316/);
+  assert.match(creator, /\/css\/lucky-studio\.css\?v=desk316/);
+  assert.match(control, /\/js\/admin-core\.js\?v=desk316/);
+  assert.match(control, /\/js\/admin-app\.js\?v=desk316/);
   assert.doesNotMatch(control, /lucky-studio/);
 });
 
