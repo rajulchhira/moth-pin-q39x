@@ -140,7 +140,7 @@ test("browser code saves finished lessons on the server and Control reads them",
   assert.match(core, /AdminCore\.hydrateLearnerProgress = async/);
   for (const page of ["course.html", "control.html", "creator.html"]) {
     const html = fs.readFileSync(path.join(REPO_ROOT, page), "utf8");
-    const bust = page === "course.html" ? "desk314" : "desk314";
+    const bust = page === "course.html" ? "desk315" : "desk315";
     assert.ok(html.includes(`/js/app.js?v=${bust}`), page + " missing app.js ?" + bust);
   }
 });
