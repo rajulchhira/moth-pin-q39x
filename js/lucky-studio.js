@@ -1,4 +1,4 @@
-/* Lucky Yadav Creator Studio — desk312. Editor CRM layout gated to Lucky only on /creator. */
+/* Lucky Yadav Creator Studio — desk313. Editor CRM layout gated to Lucky only on /creator. */
 (function () {
   const NAV = [
     { id: "dashboard", label: "Dashboard", icon: "dash" },
@@ -563,5 +563,7 @@
   };
 })();
 
-/* cache-bust desk312: Lucky Yadav Creator Studio on /creator */
-/* cache-bust desk312: compact frosted stats + polished icon sidebar */
+/* cache-bust desk313: Lucky Yadav Creator Studio on /creator */
+/* cache-bust desk313: compact frosted stats + polished icon sidebar */
+
+/* cache-bust desk313: Lucky Studio dark-theme contrast */
