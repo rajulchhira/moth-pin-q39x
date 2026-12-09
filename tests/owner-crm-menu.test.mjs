@@ -70,14 +70,14 @@ test("CreatorCrm exports owner mount that reuses the same views", () => {
 test("control.html loads creator-crm + desk319 cache-bust for owner CRM", () => {
   const html = read("control.html");
   assert.match(html, /\/css\/creator-crm\.css\?v=desk319/);
-  assert.match(html, /\/css\/control-desk\.css\?v=desk289/);
+  assert.match(html, /\/css\/control-desk\.css\?v=desk321/);
   assert.match(html, /\/js\/admin-core\.js\?v=desk319/);
   assert.match(html, /\/js\/creator-crm\.js\?v=desk319/);
-  assert.match(html, /\/js\/admin-app\.js\?v=desk319/);
+  assert.match(html, /\/js\/admin-app\.js\?v=desk321/);
   assert.match(html, /\/js\/control-desk\.js\?v=desk289/);
   const coreIdx = html.indexOf('"/js/admin-core.js?v=desk319"');
   const crmIdx = html.indexOf('"/js/creator-crm.js?v=desk319"');
-  const appIdx = html.indexOf('"/js/admin-app.js?v=desk319"');
+  const appIdx = html.indexOf('"/js/admin-app.js?v=desk321"');
   assert.ok(coreIdx > 0 && crmIdx > coreIdx && appIdx > crmIdx);
 });
 

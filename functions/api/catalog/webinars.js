@@ -4,7 +4,6 @@
  */
 
 import { pagesHandler } from "../../_shared/adapt.js";
-import { runChannelTick } from "../../_shared/telegram-channel.js";
 import {
   parseJsonBody,
   resolveSocialActor,
@@ -61,8 +60,6 @@ async function handler(event) {
       const actor = resolveSocialActor(event, body);
       assertWebinarsWrite(actor);
       const doc = await writeWebinarsDoc(event.env, body, actor.email);
-      // desk321: post a new course / price drop / new webinar to the Telegram channel.
-      if (typeof event.waitUntil === "function") event.waitUntil(runChannelTick(event.env, { only: "updates" }).catch(() => {}));
       return socialJson(event, {
         ok: true,
         version: doc.version,

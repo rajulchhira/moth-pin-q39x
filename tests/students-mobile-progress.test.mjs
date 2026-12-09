@@ -125,8 +125,8 @@ test("learner can save phone to auth_user; staff directory returns it; test emai
 test("Control students assets stay cache-busted (desk295+ keeps Students Mobile columns)", () => {
   const html = read("control.html");
   assert.match(html, /\/css\/admin\.css\?v=desk289/);
-  assert.match(html, /\/css\/control-desk\.css\?v=desk289/);
-  assert.match(html, /\/js\/admin-app\.js\?v=desk319/);
+  assert.match(html, /\/css\/control-desk\.css\?v=desk321/);
+  assert.match(html, /\/js\/admin-app\.js\?v=desk321/);
   assert.match(html, /\/js\/admin-core\.js\?v=desk319/);
   assert.match(html, /\/js\/app\.js\?v=desk319/);
   assert.match(read("css/admin.css"), /desk287: Students list Mobile \+ Progress/);

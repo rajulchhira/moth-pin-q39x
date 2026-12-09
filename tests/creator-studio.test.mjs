@@ -381,7 +381,7 @@ test("scripts fall back to SALES KV when MEDIA R2 is unbound; recordings stay bl
 test("desk319 assets + Scripts dropzone + Control post-script hooks exist", () => {
   assert.match(read("creator.html"), /\/js\/lucky-studio\.js\?v=desk319/);
   assert.match(read("creator.html"), /\/js\/creator-crm\.js\?v=desk319/);
-  assert.match(read("control.html"), /\/js\/admin-app\.js\?v=desk319/);
+  assert.match(read("control.html"), /\/js\/admin-app\.js\?v=desk321/);
   const lucky = read("js/lucky-studio.js");
   assert.match(lucky, /\/api\/creator\/studio/);
   assert.match(lucky, /lucky-creator-detail|renderCreatorDetail|data-lucky-open-creator/);
