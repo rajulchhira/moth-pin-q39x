@@ -745,3 +745,64 @@ body.lucky-studio-body .lucky-more-wrap:not(:empty) {
 /* cache-bust desk318: shared desk bump with Scripts dropzone */
 /* cache-bust desk319: shared desk bump — studio script KV fallback */
 /* cache-bust desk327: creator detail tabs */
+
+/* desk333: Final Video Uploads — per-creator drop zone, upload rows, delete */
+body.lucky-studio-body .lucky-final-drop {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 26px 16px;
+  border-radius: 14px;
+  border: 1.5px dashed var(--lucky-glass-border);
+  background: var(--lucky-panel-bg);
+  color: var(--lucky-chrome-muted);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+body.lucky-studio-body .lucky-final-drop strong { color: var(--lucky-chrome-ink); font-size: 0.95rem; }
+body.lucky-studio-body .lucky-final-drop span { font-size: 0.82rem; }
+body.lucky-studio-body .lucky-final-drop:hover,
+body.lucky-studio-body .lucky-final-drop.is-over {
+  border-color: rgba(94, 180, 255, 0.7);
+  background: var(--lucky-nav-hover);
+}
+body.lucky-studio-body .lucky-final-drop-ico {
+  display: inline-flex;
+  width: 38px;
+  height: 38px;
+  padding: 8px;
+  border-radius: 12px;
+  background: var(--lucky-nav-on);
+  color: var(--lucky-chrome-ink);
+}
+body.lucky-studio-body .lucky-final-drop-ico svg { width: 100%; height: 100%; }
+body.lucky-studio-body .lucky-creator-section h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--lucky-chrome-ink);
+}
+body.lucky-studio-body .lucky-creator-section + .lucky-creator-section { margin-top: 14px; }
+body.lucky-studio-body .lucky-upload-progress {
+  border-color: var(--lucky-glass-border);
+  background: var(--lucky-panel-bg);
+  color: var(--lucky-chrome-ink);
+}
+body.lucky-studio-body .lucky-upload-progress .crm-upload-row {
+  border-color: var(--lucky-glass-border);
+  background: transparent;
+}
+body.lucky-studio-body .lucky-upload-progress .crm-upload-progress-meta,
+body.lucky-studio-body .lucky-upload-progress .crm-upload-progress-note { color: var(--lucky-chrome-muted); }
+body.lucky-studio-body .lucky-upload-progress .crm-upload-bar { background: rgba(148, 163, 184, 0.22); }
+body.lucky-studio-body .lucky-upload-progress .crm-upload-bar > span { background: linear-gradient(90deg, #5eb4ff, #a78bfa); }
+body.lucky-studio-body .lucky-upload-progress .crm-upload-row.is-done .crm-upload-bar > span { background: #22c55e; }
+body.lucky-studio-body .lucky-upload-progress .crm-upload-row.is-error .crm-upload-bar > span { background: #ef4444; }
+body.lucky-studio-body .lucky-file-btn-danger { color: #fca5a5; }
+body.lucky-studio-body .lucky-file-btn-danger:hover { border-color: rgba(248, 113, 113, 0.6); }
+html[data-crm-theme="light"] body.lucky-studio-body .lucky-file-btn-danger { color: #b91c1c; }
+body.lucky-studio-body .lucky-file-meta .ed-status { margin-left: 2px; }
+
+/* cache-bust desk333 */
