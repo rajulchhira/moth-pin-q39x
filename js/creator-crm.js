@@ -724,11 +724,11 @@
   }
 
   /** Upload script bytes via /api/media — uses R2 when bound, else SALES KV for creator-studio/* keys. */
-  async function putStudioScriptRemote(mediaKey, typed) {
+  async function putStudioScriptRemote(mediaKey, typed, onProgress) {
     if (typeof putMediaRemote !== "function") {
       throw new Error("Media upload is not available in this build");
     }
-    return putMediaRemote(mediaKey, typed);
+    return putMediaRemote(mediaKey, typed, onProgress);
   }
 
   function fmtBytes(n) {
@@ -856,7 +856,7 @@
   }
 
   function studioBusy() {
-    if (recUpload) return true;
+    if (anyUploadRunning()) return true;
     if (pendingScriptFiles.length) return true;
     if (document.getElementById("crmScriptViewer")) return true;
     return false;
@@ -1098,7 +1098,8 @@
     const ownerPost = canOwnerPostScripts();
     const uploadBlock = ownerPost
       ? `${dropzoneHTML("scripts", SCRIPT_ACCEPT, SCRIPT_HINT, { multiple: true })}
-        <div class="crm-studio-script-pending-wrap">${scriptPendingHTML()}</div>`
+        <div class="crm-studio-script-pending-wrap">${scriptPendingHTML()}</div>
+        <div id="crmStudioScriptUpload" aria-live="polite">${uploadPanelHTML("scripts")}</div>`
       : "";
     root.innerHTML = `<div class="crm-panel-view crm-studio">
       <section class="crm-section">
@@ -1123,35 +1124,115 @@
     }
   }
 
-  /* ---------- Recording upload progress (desk328) ---------- */
-  // Survives re-renders (e.g. switching views and back) while an upload is running.
-  let recUpload = null; // { index, count, name, fileLoaded, fileSize, doneBytes, totalBytes }
+  /* ---------- Per-file upload progress (desk330) ----------
+   * Recordings and Control script posts show one row per file (name, %, bar, MB), and files
+   * upload a few at a time so every row moves. State survives re-renders while it runs. */
+  const uploads = { recordings: null, scripts: null }; // kind -> { files: [{ name, size, loaded, state, error }] }
+  const UPLOAD_BOX = { recordings: "crmStudioRecUpload", scripts: "crmStudioScriptUpload" };
+  const UPLOAD_NOUN = { recordings: ["video", "videos"], scripts: ["script", "scripts"] };
 
-  function recUploadHTML() {
-    if (!recUpload) return "";
-    const u = recUpload;
-    const loaded = Math.min(u.totalBytes, u.doneBytes + u.fileLoaded);
-    const pct = u.totalBytes ? Math.min(100, Math.floor((loaded / u.totalBytes) * 100)) : 0;
-    const label = u.saving
-      ? "Saving…"
-      : `Uploading ${u.count > 1 ? `${u.index + 1} of ${u.count}` : "video"}`;
+  function anyUploadRunning() {
+    return !!(uploads.recordings || uploads.scripts);
+  }
+
+  function uploadRowHTML(f) {
+    const pct = f.state === "done" || f.state === "saving"
+      ? 100
+      : (f.size ? Math.min(100, Math.floor((f.loaded / f.size) * 100)) : 0);
+    const status = f.state === "queued" ? "Waiting"
+      : f.state === "saving" ? "Saving…"
+        : f.state === "done" ? "Done"
+          : f.state === "error" ? "Failed"
+            : `${pct}%`;
+    const meta = f.state === "error"
+      ? esc(f.error || "Upload failed")
+      : `${esc(fmtBytes(Math.min(f.loaded, f.size)))} of ${esc(fmtBytes(f.size))}`;
+    return `<li class="crm-upload-row is-${esc(f.state)}">
+      <div class="crm-upload-progress-head"><b title="${esc(f.name)}">${esc(f.name)}</b><span>${esc(status)}</span></div>
+      <div class="crm-upload-bar" role="progressbar" aria-label="${esc(f.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>
+      <div class="crm-upload-progress-meta">${meta}</div>
+    </li>`;
+  }
+
+  function uploadPanelHTML(kind) {
+    const u = uploads[kind];
+    if (!u) return "";
+    const [one, many] = UPLOAD_NOUN[kind];
+    const total = u.files.length;
+    const done = u.files.filter((f) => f.state === "done").length;
     return `<div class="crm-upload-progress">
-      <div class="crm-upload-progress-head"><b>${esc(label)}</b><span>${pct}%</span></div>
-      <div class="crm-upload-bar" role="progressbar" aria-label="Upload progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>
-      <div class="crm-upload-progress-meta" title="${esc(u.name)}">${esc(u.name)} · ${esc(fmtBytes(Math.min(u.fileLoaded, u.fileSize)))} of ${esc(fmtBytes(u.fileSize))}</div>
+      <div class="crm-upload-progress-head"><b>Uploading ${total} ${total === 1 ? one : many}</b><span>${done} of ${total} done</span></div>
+      <ul class="crm-upload-rows">${u.files.map(uploadRowHTML).join("")}</ul>
       <p class="crm-upload-progress-note">Keep this page open until the upload finishes.</p>
     </div>`;
   }
 
-  function paintRecUpload() {
-    const box = $("#crmStudioRecUpload");
-    if (box) box.innerHTML = recUploadHTML();
+  function paintUpload(kind) {
+    const box = document.getElementById(UPLOAD_BOX[kind]);
+    if (box) box.innerHTML = uploadPanelHTML(kind);
   }
 
   function warnLeaveDuringUpload(e) {
-    if (!recUpload) return;
+    if (!anyUploadRunning()) return;
     e.preventDefault();
     e.returnValue = "";
+  }
+
+  /**
+   * Upload `files` with `concurrency` workers. `work(file, entry, onProgress)` does the upload +
+   * register for one file. Returns the entries (each ends "done" or "error").
+   */
+  async function runUploads(kind, files, work, concurrency) {
+    uploads[kind] = {
+      files: files.map((f) => ({ name: f.name || "file", size: Number(f.size) || 0, loaded: 0, state: "queued", error: "" }))
+    };
+    window.addEventListener("beforeunload", warnLeaveDuringUpload);
+    paintUpload(kind);
+    // Throttled repaint with a trailing paint, so the last progress update is never dropped.
+    let lastPaint = 0;
+    let trailing = null;
+    const tick = (force) => {
+      const now = Date.now();
+      if (force || now - lastPaint > 150) {
+        lastPaint = now;
+        if (trailing) { clearTimeout(trailing); trailing = null; }
+        paintUpload(kind);
+      } else if (!trailing) {
+        trailing = setTimeout(() => { trailing = null; lastPaint = Date.now(); paintUpload(kind); }, 150);
+      }
+    };
+    const entries = uploads[kind].files;
+    let next = 0;
+    const worker = async () => {
+      while (next < files.length) {
+        const i = next++;
+        const entry = entries[i];
+        entry.state = "uploading";
+        tick(true);
+        try {
+          await work(files[i], entry, (frac) => {
+            entry.loaded = Math.round(entry.size * Math.max(0, Math.min(1, frac)));
+            if (frac >= 1) entry.state = "saving";
+            tick(frac >= 1);
+          });
+          entry.loaded = entry.size;
+          entry.state = "done";
+        } catch (err) {
+          entry.state = "error";
+          entry.error = String(err && err.message || "Upload failed");
+        }
+        tick(true);
+      }
+    };
+    try {
+      await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, files.length)) }, worker));
+    } finally {
+      if (trailing) clearTimeout(trailing);
+      uploads[kind] = null;
+      paintUpload(kind);
+      if (!anyUploadRunning()) window.removeEventListener("beforeunload", warnLeaveDuringUpload);
+    }
+    return entries;
   }
 
   function renderRecordings(root, s) {
@@ -1167,7 +1248,7 @@
           <span class="crm-studio-count">${cached.loaded ? rows.length : "…"} file${rows.length === 1 ? "" : "s"}</span>
         </div>
         ${dropzoneHTML("recordings", VIDEO_ACCEPT, "Accepts mp4, webm, mov, and other video files")}
-        <div id="crmStudioRecUpload" aria-live="polite">${recUploadHTML()}</div>
+        <div id="crmStudioRecUpload" aria-live="polite">${uploadPanelHTML("recordings")}</div>
         <div class="crm-file-panel" id="crmStudioRecordingsList">${cached.loaded ? fileListHTML("recordings", rows) : `<div class="crm-file-empty">Loading recordings…</div>`}</div>
       </section>
     </div>`;
@@ -1333,43 +1414,54 @@
       paintScriptPending("Choose a PDF or Word file first.");
       return;
     }
-    const status = $("#crmStudioScriptStatus");
-    const panel = $("#crmStudioScriptsList");
-    if (panel) panel.innerHTML = `<div class="crm-file-empty">Uploading ${ok.length} script${ok.length === 1 ? "" : "s"}…</div>`;
-    if (status) status.textContent = "Uploading…";
-    const postBtn = document.querySelector("[data-studio-script-post]");
-    if (postBtn) postBtn.disabled = true;
-    try {
-      const maxBytes = await scriptUploadMaxBytes();
-      for (const f of ok) {
-        if ((Number(f.size) || 0) > maxBytes) {
-          throw new Error(`File too large — max ${Math.round(maxBytes / (1024 * 1024))} MB.`);
-        }
-        const id = studioUid("script");
-        const mediaKey = studioMediaKey(id, f.name || "script.pdf");
-        const logicalMime = scriptLogicalMime(f);
-        const uploadMime = scriptUploadMime(logicalMime);
-        const typed = new File([f], f.name || "script.pdf", { type: uploadMime });
-        // /api/media stores in R2 when bound; otherwise SALES KV for creator-studio/* scripts.
-        await putStudioScriptRemote(mediaKey, typed);
-        await registerRemoteStudioItem("scripts", staff.email, {
-          id,
-          name: f.name || "script.pdf",
-          size: f.size || 0,
-          mime: logicalMime,
-          mediaKey,
-          source: "control"
-        });
-      }
-      pendingScriptFiles = [];
-    } catch (err) {
-      const msg = err.message || "Upload failed";
-      if (status) status.textContent = msg;
-      else alert(msg);
-      if (postBtn) postBtn.disabled = false;
+    if (uploads.scripts) return;
+    const maxBytes = await scriptUploadMaxBytes();
+    const tooBig = ok.find((f) => (Number(f.size) || 0) > maxBytes);
+    if (tooBig) {
+      paintScriptPending(`${tooBig.name || "File"} is too large — max ${Math.round(maxBytes / (1024 * 1024))} MB.`);
       return;
     }
-    renderScripts(rootForStudio(), staff);
+    // Swap the "ready to post" row for one progress row per script.
+    pendingScriptFiles = [];
+    const pendingWrap = $(".crm-studio-script-pending-wrap");
+    if (pendingWrap) pendingWrap.innerHTML = scriptPendingHTML();
+    const entries = await runUploads("scripts", ok, async (f, entry, onProgress) => {
+      const id = studioUid("script");
+      const mediaKey = studioMediaKey(id, f.name || "script.pdf");
+      const logicalMime = scriptLogicalMime(f);
+      const typed = new File([f], f.name || "script.pdf", { type: scriptUploadMime(logicalMime) });
+      // /api/media stores in R2 when bound; otherwise SALES KV for creator-studio/* scripts.
+      await putStudioScriptRemote(mediaKey, typed, onProgress);
+      entry.state = "saving";
+      await registerRemoteStudioItem("scripts", staff.email, {
+        id,
+        name: f.name || "script.pdf",
+        size: f.size || 0,
+        mime: logicalMime,
+        mediaKey,
+        source: "control"
+      });
+      paintStudioList("scripts", staff);
+    }, 3);
+    await fetchRemoteStudio(staff.email).catch(() => {});
+    const failed = entries.filter((e) => e.state === "error");
+    if (currentView() === "scripts") renderScripts(rootForStudio(), staff);
+    if (failed.length) {
+      const msg = `${failed.length} script${failed.length === 1 ? "" : "s"} failed: ${failed.map((e) => `${e.name} (${e.error})`).join(", ")}`;
+      const status = $("#crmStudioScriptStatus");
+      if (status) status.textContent = msg;
+      else alert(msg);
+    }
+  }
+
+  /** Repaint just the file list + count of the scripts / recordings view (upload box untouched). */
+  function paintStudioList(kind, staff) {
+    const list = $(kind === "scripts" ? "#crmStudioScriptsList" : "#crmStudioRecordingsList");
+    if (!list) return;
+    const rows = kind === "scripts" ? studioScripts(staff.email) : studioRecordings(staff.email);
+    list.innerHTML = fileListHTML(kind, rows);
+    const count = list.closest(".crm-section")?.querySelector(".crm-studio-count");
+    if (count) count.textContent = `${rows.length} file${rows.length === 1 ? "" : "s"}`;
   }
 
   async function addStudioFiles(kind, fileList, staff) {
@@ -1388,68 +1480,48 @@
         return;
       }
       if (rejected) alert(`${rejected} file(s) skipped — video formats only.`);
-      if (recUpload) {
+      if (uploads.recordings) {
         alert("An upload is already in progress. Please wait for it to finish.");
         return;
       }
-      const totalBytes = accepted.reduce((n, f) => n + (Number(f.size) || 0), 0);
-      recUpload = { index: 0, count: accepted.length, name: accepted[0].name || "video", fileLoaded: 0, fileSize: Number(accepted[0].size) || 0, doneBytes: 0, totalBytes, saving: false };
-      window.addEventListener("beforeunload", warnLeaveDuringUpload);
-      paintRecUpload();
-      let lastPaint = 0;
+      const mediaMsg = (raw) => (/media_missing|MEDIA R2|Media storage is not configured/i.test(String(raw || ""))
+        ? RECORDINGS_MEDIA_MISSING_MSG
+        : (raw || "Upload failed"));
       try {
         if (typeof mediaRemoteReady !== "function" || typeof putMediaRemote !== "function") {
           throw new Error("Media upload is not available in this build");
         }
         const ready = await mediaRemoteReady();
         if (!ready) throw new Error(RECORDINGS_MEDIA_MISSING_MSG);
-        for (let i = 0; i < accepted.length; i += 1) {
-          const f = accepted[i];
-          const size = Number(f.size) || 0;
-          Object.assign(recUpload, { index: i, name: f.name || "video", fileLoaded: 0, fileSize: size, saving: false });
-          paintRecUpload();
-          const id = studioUid("rec");
-          const mediaKey = studioMediaKey(id, f.name || "take.mp4");
-          const typed = f.type ? f : new File([f], f.name || "take.mp4", { type: "video/mp4" });
-          await putMediaRemote(mediaKey, typed, (frac) => {
-            if (!recUpload) return;
-            recUpload.fileLoaded = Math.round(size * Math.max(0, Math.min(1, frac)));
-            const now = Date.now();
-            if (now - lastPaint > 120 || frac >= 1) { lastPaint = now; paintRecUpload(); }
-          });
-          recUpload.fileLoaded = size;
-          recUpload.saving = true;
-          paintRecUpload();
-          await registerRemoteStudioItem("recordings", staff.email, {
-            id,
-            name: f.name || "take.mp4",
-            size: f.size || 0,
-            mime: typed.type || "video/mp4",
-            mediaKey
-          });
-          recUpload.doneBytes += size;
-          recUpload.fileLoaded = 0;
-          // Show each finished video in the list right away; the bar stays above it.
-          const list = $("#crmStudioRecordingsList");
-          if (list) {
-            const rows = studioRecordings(staff.email);
-            list.innerHTML = fileListHTML("recordings", rows);
-            const count = list.closest(".crm-section")?.querySelector(".crm-studio-count");
-            if (count) count.textContent = `${rows.length} file${rows.length === 1 ? "" : "s"}`;
-          }
-        }
       } catch (err) {
-        const raw = String(err && err.message || "");
-        const msg = /media_missing|MEDIA R2|Media storage is not configured/i.test(raw)
-          ? RECORDINGS_MEDIA_MISSING_MSG
-          : (raw || "Upload failed");
-        alert(msg);
-      } finally {
-        recUpload = null;
-        window.removeEventListener("beforeunload", warnLeaveDuringUpload);
+        alert(mediaMsg(err && err.message));
+        return;
       }
+      // One progress row per video; two upload at a time so several bars move together.
+      const entries = await runUploads("recordings", accepted, async (f, entry, onProgress) => {
+        const id = studioUid("rec");
+        const mediaKey = studioMediaKey(id, f.name || "take.mp4");
+        const typed = f.type ? f : new File([f], f.name || "take.mp4", { type: "video/mp4" });
+        await putMediaRemote(mediaKey, typed, onProgress);
+        entry.state = "saving";
+        await registerRemoteStudioItem("recordings", staff.email, {
+          id,
+          name: f.name || "take.mp4",
+          size: f.size || 0,
+          mime: typed.type || "video/mp4",
+          mediaKey
+        });
+        // Show each finished video in the list right away; the rows stay above it.
+        paintStudioList("recordings", staff);
+      }, 2);
+      // Parallel saves can answer out of order — re-read the final list once.
+      await fetchRemoteStudio(staff.email).catch(() => {});
       // Only repaint if the creator is still on this view (they may have navigated away).
       if (currentView() === "recording-submissions") renderRecordings(rootForStudio(), staff);
+      const failed = entries.filter((e) => e.state === "error");
+      if (failed.length) {
+        alert(`${failed.length} video${failed.length === 1 ? "" : "s"} failed to upload:\n${failed.map((e) => `• ${e.name}: ${mediaMsg(e.error)}`).join("\n")}`);
+      }
       return;
     }
     if (kind === "study") {
@@ -5336,3 +5408,4 @@
 /* cache-bust desk324: Scripts line inside the card for every sub-admin CRM */
 /* cache-bust desk328: recording upload progress bar */
 /* cache-bust desk329: live Creator Studio views + Editing Queue / Content Library from workflow */
+/* cache-bust desk330: per-file upload progress for recordings + scripts */
