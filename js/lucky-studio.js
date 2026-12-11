@@ -873,9 +873,9 @@
     const total = finalUpload.files.length;
     const done = finalUpload.files.filter((f) => f.state === "done").length;
     return `<div class="crm-upload-progress lucky-upload-progress">
-      <div class="crm-upload-progress-head"><b>Uploading ${total} video${total === 1 ? "" : "s"}</b><span>${done} of ${total} done</span></div>
+      <div class="crm-upload-progress-head"><b>${finalUpload.finished ? "Uploaded" : "Uploading"} ${total} video${total === 1 ? "" : "s"}</b><span>${done} of ${total} done</span></div>
       <ul class="crm-upload-rows">${finalUpload.files.map(finalUploadRowHTML).join("")}</ul>
-      <p class="crm-upload-progress-note">Keep this page open until the upload finishes.</p>
+      ${finalUpload.finished ? "" : `<p class="crm-upload-progress-note">Keep this page open until the upload finishes.</p>`}
     </div>`;
   }
 
@@ -897,8 +897,7 @@
     const want = finalTargets.get(email);
     if (want === NEW_VIDEO) return "";
     if (want && list.some((it) => it.id === want)) return want;
-    const first = list.find((it) => it.status === "under_review") || list[0];
-    return first ? first.id : "";
+    return ""; // desk338: only when picked from Approval & Review; otherwise a new video
   }
 
   function renderUploadDetail() {
@@ -907,20 +906,12 @@
     const name = creator.name || email || "Creator";
     const photo = resolveCreatorPhoto(creator);
     const face = photo ? `<img class="lucky-creator-photo" src="${esc(photo)}" alt="" loading="lazy" onerror="this.remove()">` : "";
-    const items = creatorItems(email);
-    const targets = uploadTargets(email);
+    // desk338: this page is only for uploading. The video list lives in Approval & Review.
     const target = selectedTarget(email);
-    const list = !cache.loaded
-      ? `<p class="muted" style="color:var(--crm-muted)">Loading videos…</p>`
-      : items.length
-        ? `<ul class="lucky-file-list">${items.map((it) => queueRowHTML(it, "upload")).join("")}</ul>`
-        : `<p class="ed-empty lucky-creator-empty">No videos from ${esc(name)} yet. Raw recordings appear here as soon as ${esc(name)} uploads them.</p>`;
-    const picker = `<label class="lucky-final-target">Final video for
-          <select data-lucky-final-target>
-            ${targets.map((it) => `<option value="${esc(it.id)}"${it.id === target ? " selected" : ""}>Raw: ${esc(it.title)} — ${esc(STATUS_LABEL[it.status] || it.status)}${it.feedback ? " · changes required" : ""}</option>`).join("")}
-            <option value="${NEW_VIDEO}"${target ? "" : " selected"}>New video (no raw recording)</option>
-          </select>
-        </label>`;
+    const linked = target ? (cache.items || []).find((it) => it.id === target) : null;
+    const linkNote = linked
+      ? `<p class="ed-lead lucky-final-link">For raw video: <b>${esc(linked.title)}</b> <button type="button" class="lucky-file-btn" data-lucky-final-unlink>Upload as a new video instead</button></p>`
+      : "";
     return `<div class="crm-panel-view lucky-studio-view lucky-creator-detail">
       <div class="lucky-creator-detail-head">
         <button type="button" class="lucky-back-btn" data-lucky-nav="uploads">← Final Video Uploads</button>
@@ -936,18 +927,14 @@
         </div>
       </div>
       <section class="ed-panel lucky-creator-section">
-        ${picker}
+        ${linkNote}
         <label class="lucky-final-drop" data-lucky-final-drop>
-          <input type="file" accept="video/*" hidden data-lucky-final-input>
+          <input type="file" accept="video/*" ${linked ? "" : "multiple "}hidden data-lucky-final-input>
           <span class="lucky-final-drop-ico" aria-hidden="true">${navIcon("upload")}</span>
-          <strong>Drag &amp; drop the final video here</strong>
-          <span>or click to browse — it is linked to the choice above and goes to the Main Admin for review</span>
+          <strong>Drag &amp; drop final video${linked ? "" : "s"} here</strong>
+          <span>or click to browse — they go to the Main Admin for review. Track them in Approval &amp; Review.</span>
         </label>
         <div id="luckyFinalUpload" aria-live="polite">${finalUploadHTML(email)}</div>
-      </section>
-      <section class="ed-panel lucky-creator-section">
-        <h3>Videos <span class="lucky-tab-count">${items.length.toLocaleString("en-IN")}</span></h3>
-        ${list}
       </section>
     </div>`;
   }
@@ -958,8 +945,12 @@
     e.returnValue = "";
   }
 
-  /** desk336: one final cut per raw video — uploaded to R2, then attached to the queue item. */
-  async function uploadFinalVideos(email, fileList, targetId) {
+  /**
+   * desk338: upload final videos with a progress bar per file. From Approval & Review's
+   * "Upload final" the single file becomes the next cut of that raw video; otherwise each
+   * file starts its own queue item (Editing) for this creator.
+   */
+  async function uploadFinalVideos(email, fileList) {
     const mail = String(email || "").toLowerCase();
     if (!mail) return;
     const all = Array.from(fileList || []);
@@ -968,31 +959,25 @@
       alert("Final Video Uploads accept video files only.");
       return;
     }
-    if (files.length > 1) {
-      alert("Upload one final video at a time — each final video is linked to one raw video.");
-      return;
-    }
-    const target = targetId || selectedTarget(mail);
-    const item = (cache.items || []).find((it) => it.id === target);
-    // desk338: no raw video picked → this final video starts a new queue item for the creator.
-    if (target && (!item || !canUploadCut(item))) {
-      alert("That raw video can no longer take a final cut. Pick another one.");
+    const target = selectedTarget(mail);
+    const item = target ? (cache.items || []).find((it) => it.id === target) : null;
+    if (item && files.length > 1) {
+      alert("This upload is for one raw video — choose one final video file.");
       return;
     }
     if (finalUpload) {
-      alert("A video is already uploading. Please wait for it to finish.");
+      alert("Videos are already uploading. Please wait for them to finish.");
       return;
     }
     if (typeof putMediaRemote !== "function" || typeof mediaRemoteReady !== "function" || !(await mediaRemoteReady().catch(() => false))) {
       alert("Video storage is not available right now. Please try again later.");
       return;
     }
-    const f = files[0];
     finalUpload = {
       email: mail,
-      files: [{ name: f.name || "video", size: Number(f.size) || 0, loaded: 0, state: "uploading", error: "" }]
+      files: files.map((f) => ({ name: f.name || "video", size: Number(f.size) || 0, loaded: 0, state: "queued", error: "" }))
     };
-    const entry = finalUpload.files[0];
+    const entries = finalUpload.files;
     window.addEventListener("beforeunload", warnLeaveFinalUpload);
     paintFinalUpload();
     let lastPaint = 0;
@@ -1007,36 +992,62 @@
         trailing = setTimeout(() => { trailing = null; lastPaint = Date.now(); paintFinalUpload(); }, 150);
       }
     };
+    let saveChain = Promise.resolve();
+    let next = 0;
+    const worker = async () => {
+      while (next < files.length) {
+        const i = next++;
+        const f = files[i];
+        const entry = entries[i];
+        entry.state = "uploading";
+        tick(true);
+        try {
+          const key = finalMediaKey(mail, `${item ? item.id : finalUid()}-v${Date.now().toString(36)}`, f.name);
+          const typed = f.type ? f : new File([f], f.name || "video.mp4", { type: "video/mp4" });
+          await putMediaRemote(key, typed, (frac) => {
+            entry.loaded = Math.round(entry.size * Math.max(0, Math.min(1, frac)));
+            if (frac >= 1) entry.state = "saving";
+            tick(frac >= 1);
+          });
+          entry.state = "saving";
+          tick(true);
+          // Uploads run two at a time; saves go one by one so they never race each other.
+          const body = item
+            ? { id: item.id, videoUrl: mediaUrlFor(key), name: f.name || "" }
+            : { creatorEmail: mail, title: titleFromFile(f.name), videoUrl: mediaUrlFor(key), name: f.name || "" };
+          const save = saveChain.then(() => api("POST", body));
+          saveChain = save.catch(() => {});
+          const res = await save;
+          if (!res.ok) throw new Error(res.error || "Could not save the video");
+          if (Array.isArray(res.items)) cache.items = res.items;
+          entry.loaded = entry.size;
+          entry.state = "done";
+        } catch (err) {
+          entry.state = "error";
+          entry.error = String((err && err.message) || "Upload failed");
+        }
+        tick(true);
+      }
+    };
     try {
-      const key = finalMediaKey(mail, `${item ? item.id : finalUid()}-v${Date.now().toString(36)}`, f.name);
-      const typed = f.type ? f : new File([f], f.name || "video.mp4", { type: "video/mp4" });
-      await putMediaRemote(key, typed, (frac) => {
-        entry.loaded = Math.round(entry.size * Math.max(0, Math.min(1, frac)));
-        if (frac >= 1) entry.state = "saving";
-        tick(frac >= 1);
-      });
-      entry.state = "saving";
-      tick(true);
-      const res = await api("POST", item
-        ? { id: item.id, videoUrl: mediaUrlFor(key), name: f.name || "" }
-        : { creatorEmail: mail, title: titleFromFile(f.name), videoUrl: mediaUrlFor(key), name: f.name || "" });
-      if (!res.ok) throw new Error(res.error || "Could not save the video");
-      if (Array.isArray(res.items)) cache.items = res.items;
-      entry.loaded = entry.size;
-      entry.state = "done";
-    } catch (err) {
-      entry.state = "error";
-      entry.error = String((err && err.message) || "Upload failed");
+      await Promise.all(Array.from({ length: Math.min(2, files.length) }, worker));
     } finally {
       if (trailing) clearTimeout(trailing);
-      tick(true);
-      finalUpload = null;
       window.removeEventListener("beforeunload", warnLeaveFinalUpload);
     }
-    finalTargets.delete(mail);
+    if (item && entries[0].state === "done") finalTargets.delete(mail);
     await refreshData().catch(() => {});
+    // Keep the finished bars on screen (Done / Failed) until the next upload.
+    finalUpload = { email: mail, files: entries, finished: true };
     if (active && currentUploadEmail() === mail) renderShell({ force: true });
-    if (entry.state === "error") alert(`${entry.name} was not uploaded:\n${entry.error}`);
+    finalUpload = null;
+    const failed = entries.filter((e) => e.state === "error");
+    const skipped = all.length - files.length;
+    if (failed.length || skipped) {
+      const lines = failed.map((e) => `• ${e.name}: ${e.error}`);
+      if (skipped) lines.push(`• ${skipped} file(s) skipped — video files only`);
+      alert(`Some files were not uploaded:\n${lines.join("\n")}`);
+    }
   }
 
   async function removeLatestCut(id, title) {
@@ -1258,6 +1269,12 @@
         const mail = String(uploadFor.getAttribute("data-email") || "").toLowerCase();
         finalTargets.set(mail, uploadFor.getAttribute("data-lucky-upload-for"));
         openUploadCreator(mail);
+        return;
+      }
+      if (e.target.closest("[data-lucky-final-unlink]")) {
+        e.preventDefault();
+        finalTargets.set(currentUploadEmail(), NEW_VIDEO);
+        renderShell({ force: true });
         return;
       }
       const cutRemove = e.target.closest("[data-lucky-cut-remove]");
