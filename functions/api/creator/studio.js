@@ -29,8 +29,21 @@ import {
 } from "../../_shared/creator-studio.js";
 import { normEmail } from "../../_shared/staff-auth.js";
 import { readStaffDoc } from "../../_shared/catalog.js";
-import { detachRawQueueItem, upsertRawQueueItem } from "../../_shared/editor-workflow.js";
+import { detachRawQueueItem, editorVisibleRecordingIds, readWorkflowDoc, upsertRawQueueItem } from "../../_shared/editor-workflow.js";
 import { parseJsonBody, socialCors, socialJson } from "../../_shared/social-auth.js";
+
+/**
+ * desk342: Lucky sees a creator's raw recording only after the Main Admin moved its
+ * queue item from Under Review to Editing. Owners and the creator see everything.
+ */
+function recordingsGated(actor) {
+  return !!(actor && actor.isLucky && !actor.isOwner);
+}
+
+async function luckyRecordingIds(env, creatorEmail) {
+  const wf = await readWorkflowDoc(env).catch(() => null);
+  return editorVisibleRecordingIds(wf && wf.doc ? wf.doc.items : [], creatorEmail);
+}
 
 function kindList(doc, kind) {
   return kind === "scripts" ? (doc.scripts || []) : (doc.recordings || []);
@@ -66,6 +79,9 @@ async function handleDownload(context, event) {
   const item = kindList(doc, kind).find((r) => r.id === id);
   if (!item) {
     return fromResult(socialJson(event, { ok: false, error: "Not found", code: "not_found" }, 404));
+  }
+  if (kind === "recordings" && recordingsGated(actor) && !(await luckyRecordingIds(event.env, creatorEmail)).has(id)) {
+    return fromResult(socialJson(event, { ok: false, error: "The Main Admin hasn't moved this video to Editing yet", code: "not_ready" }, 403));
   }
   const rangeHdr = context.request.headers.get("Range") || "";
   const out = await readStudioMediaObject(event.env, item.mediaKey, rangeHdr);
@@ -134,6 +150,10 @@ async function handler(event) {
         }, 503);
       }
       const payload = withDownloadPaths(res.doc, creatorEmail);
+      if (recordingsGated(actor)) {
+        const allowed = await luckyRecordingIds(event.env, creatorEmail);
+        payload.recordings = (payload.recordings || []).filter((r) => allowed.has(r.id));
+      }
       return socialJson(event, {
         ok: true,
         creatorEmail,

@@ -2535,3 +2535,75 @@ body.crm-body {
 .ad-approval .crm-sheet-table tr,
 .ad-approval .crm-sheet-table td { background: transparent; box-shadow: none; }
 .ad-approval .crm-sheet-table tbody tr:hover td { background: #f8fafc; }
+
+/* desk342: Approval & Review — one table: Creator · Title · Status menu · View / Download / Delete */
+.ad-ap-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.ad-ap-chip {
+  font: inherit; font-size: 0.82rem; font-weight: 700; cursor: pointer;
+  border: 1px solid rgba(15, 23, 42, 0.14); background: #fff; color: #334155;
+  border-radius: 999px; padding: 6px 12px; display: inline-flex; gap: 6px; align-items: center;
+}
+.ad-ap-chip b { font-weight: 800; color: #64748b; }
+.ad-ap-chip.on { background: #1c2433; border-color: #1c2433; color: #fff; }
+.ad-ap-chip.on b { color: #cbd5e1; }
+.ad-ap-chip-under_review.on { background: #b45309; border-color: #b45309; }
+.ad-ap-chip-editing.on { background: #0369a1; border-color: #0369a1; }
+.ad-ap-chip-client_review.on { background: #6d28d9; border-color: #6d28d9; }
+.ad-ap-chip-completed.on { background: #047857; border-color: #047857; }
+.ad-approval .ad-ap-table td { vertical-align: middle; }
+.ad-ap-creator { white-space: nowrap; }
+.ad-ap-creator b { font-weight: 700; }
+.ad-ap-avatar {
+  display: inline-grid; place-items: center; width: 30px; height: 30px; margin-right: 10px; vertical-align: middle;
+  border-radius: 50%; background: linear-gradient(135deg, #7c3aed, #e11d74); color: #fff; font-weight: 800; font-size: 0.85rem;
+}
+.ad-approval .crm-eq-title > b { display: block; font-weight: 700; }
+.ad-approval .crm-eq-title small { display: block; margin-top: 3px; font-size: 0.78rem; }
+.ad-approval .crm-eq-sub { color: #64748b; }
+.ad-ap-status {
+  font: inherit; font-size: 0.82rem; font-weight: 800; cursor: pointer;
+  border-radius: 999px; padding: 7px 30px 7px 12px; border: 1.5px solid; width: 168px; max-width: 100%;
+  appearance: none; -webkit-appearance: none;
+  background-repeat: no-repeat; background-position: right 10px center; background-size: 10px 6px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23334155' stroke-width='1.6'/%3E%3C/svg%3E");
+}
+.ad-ap-status:focus-visible { outline: 2px solid #7c3aed; outline-offset: 2px; }
+.ad-ap-status option { color: #1c2433; background: #fff; font-weight: 600; }
+.ad-ap-status-under_review { color: #92400e; background-color: #fef3c7; border-color: #f59e0b; }
+.ad-ap-status-editing { color: #075985; background-color: #e0f2fe; border-color: #0ea5e9; }
+.ad-ap-status-client_review { color: #5b21b6; background-color: #ede9fe; border-color: #8b5cf6; }
+.ad-ap-status-completed { color: #065f46; background-color: #d1fae5; border-color: #10b981; }
+.ad-ap-actions { white-space: nowrap; }
+.ad-ap-actions > * { margin-right: 6px; vertical-align: middle; }
+.ad-approval .crm-btn-ghost.on { border-color: #8b5cf6; color: #5b21b6; background: #f5f3ff; }
+.ad-ap-delete { background: #fff; color: #b91c1c; border: 1px solid #fca5a5; }
+.ad-ap-delete:hover { background: #fef2f2; border-color: #ef4444; }
+.ad-ap-menu { display: inline-block; position: relative; }
+.ad-ap-menu > summary { list-style: none; }
+.ad-ap-menu > summary::-webkit-details-marker { display: none; }
+.ad-ap-menu-list {
+  position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; min-width: 170px;
+  background: #fff; border: 1px solid rgba(15, 23, 42, 0.12); border-radius: 12px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.14); padding: 6px; display: grid;
+}
+.ad-ap-menu-list a { padding: 8px 10px; border-radius: 8px; color: #1c2433; text-decoration: none; font-size: 0.85rem; font-weight: 600; }
+.ad-ap-menu-list a:hover { background: #f1f5f9; }
+.ad-approval tr.is-open > td { background: #faf5ff; }
+.ad-approval .ad-ap-panel-row > td { background: #faf5ff; padding: 4px 12px 16px; }
+.ad-ap-panel { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
+.ad-ap-panel.crm-eq-form { display: grid; gap: 10px; max-width: 560px; }
+.ad-ap-panel label { display: grid; gap: 4px; font-size: 0.8rem; font-weight: 700; color: #475569; }
+.ad-ap-panel input, .ad-ap-panel textarea {
+  font: inherit; font-size: 0.9rem; padding: 8px 10px; border-radius: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.18); background: #fff; color: #1c2433;
+}
+.ad-ap-panel-title { margin: 0; font-weight: 800; color: #1c2433; }
+.ad-ap-panel-actions { display: flex; gap: 8px; }
+.ad-ap-panel-actions .crm-btn-primary { width: auto; }
+.ad-ap-view figure { margin: 0; display: grid; gap: 6px; }
+.ad-ap-view figcaption { font-size: 0.78rem; font-weight: 700; color: #475569; }
+.ad-ap-view video { width: min(420px, 80vw); max-height: 300px; border-radius: 12px; background: #000; }
+@media (max-width: 900px) {
+  .ad-ap-actions { white-space: normal; }
+  .ad-ap-actions > * { margin-bottom: 6px; }
+}

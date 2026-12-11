@@ -312,7 +312,7 @@
   /* ---------- Creator detail: Scripts / Recording Submissions tabs (desk327) ---------- */
   const DETAIL_PAGE = 50; // rows rendered per batch so large lists stay fast
   const SCRIPTS_LINE = "Scripts are provided by the Bizgarh team and are available for viewing and downloading only.";
-  const RECORDINGS_LINE = "Raw takes the creator uploaded — preview and download only.";
+  const RECORDINGS_LINE = "Raw videos the Main Admin moved to Editing — preview and download, then edit."; // desk342
   // UI state survives data refreshes; reset when Lucky opens a different creator.
   let detailUi = { email: "", tab: "scripts", q: "", limit: { scripts: DETAIL_PAGE, recordings: DETAIL_PAGE } };
   let detailSearchTimer = 0;
@@ -368,7 +368,7 @@
     const total = ((pack && pack[kind]) || []).length;
     const rows = sortNewest(detailRows(pack, kind));
     if (!total) {
-      return `<p class="ed-empty lucky-creator-empty">${kind === "scripts" ? "No scripts for this creator yet." : "No recording submissions yet."}</p>`;
+      return `<p class="ed-empty lucky-creator-empty">${kind === "scripts" ? "No scripts for this creator yet." : "No videos ready for editing yet. They appear here once the Main Admin moves them to Editing."}</p>`;
     }
     if (!rows.length) {
       return `<p class="ed-empty lucky-creator-empty">No scripts match “${esc(detailUi.q)}”.</p>`;
@@ -1406,10 +1406,25 @@
   async function liveRefresh() {
     if (!active || liveBusy || document.hidden || anyFinalUploadActive()) return;
     const view = currentView();
-    if (view !== "dashboard" && view !== "review" && view !== "upload-detail") return;
     const focus = document.activeElement;
-    if (focus && focus.matches && focus.matches("[data-lucky-final-target]")) return; // picking a raw video
     if (document.querySelector(".lucky-video-viewer")) return; // a video is playing
+    // desk342: a raw video the Main Admin just moved to Editing appears in Recording Submissions live.
+    if (view === "creator-detail") {
+      const email = detailUi.email;
+      if (!email || (focus && focus.matches && focus.matches("[data-lucky-script-search]"))) return;
+      const before = JSON.stringify(((creatorStudioCache.get(email) || {}).recordings || []).map((r) => r.id));
+      liveBusy = true;
+      try {
+        const pack = await fetchCreatorStudio(email);
+        if (!active || currentView() !== "creator-detail" || detailUi.email !== email) return;
+        if (JSON.stringify(pack.recordings.map((r) => r.id)) !== before) selectDetailTab(detailUi.tab);
+      } catch { /* keep the last good list */ } finally {
+        liveBusy = false;
+      }
+      return;
+    }
+    if (view !== "dashboard" && view !== "review" && view !== "upload-detail") return;
+    if (focus && focus.matches && focus.matches("[data-lucky-final-target]")) return; // picking a raw video
     liveBusy = true;
     try {
       await refreshData();
@@ -1420,7 +1435,7 @@
   }
   function startLive() {
     if (liveTimer) return;
-    liveTimer = setInterval(liveRefresh, 12000);
+    liveTimer = setInterval(liveRefresh, 6000); // desk342: faster, so Control's status changes land quickly
     document.addEventListener("visibilitychange", () => { if (!document.hidden) liveRefresh(); });
   }
 
@@ -1488,3 +1503,4 @@
 /* cache-bust desk338: Lucky can always upload a final video (new item when no raw recording) */
 /* cache-bust desk339: upload queue — add videos while uploading, cancel per file */
 /* cache-bust desk340: Approval & Review rows show a coloured status instead of buttons */
+/* cache-bust desk342: Approval & Review status menu; Lucky sees videos after Editing */

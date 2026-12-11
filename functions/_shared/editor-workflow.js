@@ -138,7 +138,7 @@ export function normalizeItem(raw) {
   const title = str(raw.title, 200);
   if (!creatorEmail || !creatorEmail.includes("@")) return null;
   if (!title) return null;
-  const status = (flow2 && normalizeStatus(raw.status)) || legacyStatus(raw);
+  let status = (flow2 && normalizeStatus(raw.status)) || legacyStatus(raw);
   let versions = (Array.isArray(raw.versions) ? raw.versions : []).map(normalizeVersion).filter(Boolean).slice(-30);
   const legacyUrl = str(raw.videoUrl, 2000);
   if (!versions.length && legacyUrl) {
@@ -151,6 +151,9 @@ export function normalizeItem(raw) {
   const approval = raw.creatorApproval && typeof raw.creatorApproval === "object"
     ? { at: str(raw.creatorApproval.at, 40), by: normEmail(raw.creatorApproval.by), version: Math.max(0, Math.floor(Number(raw.creatorApproval.version) || 0)) }
     : null;
+  // desk342: "Under Review" now means the Main Admin is checking the raw video (Lucky can't see it).
+  // Items sent back with feedback used to sit in Under Review — they are with Lucky, so Editing.
+  if (status === "under_review" && feedback && versions.length) status = "editing";
   const latest = versions[versions.length - 1] || null;
   return {
     id: str(raw.id, 120) || uid("edv"),
@@ -162,7 +165,7 @@ export function normalizeItem(raw) {
     versions,
     videoUrl: latest ? latest.videoUrl : "",
     status,
-    feedback: status === "under_review" ? feedback : null,
+    feedback: status === "under_review" || status === "editing" ? feedback : null,
     creatorApproval: status === "client_review" || status === "completed" ? approval : null,
     meta: normalizeMeta(raw.meta),
     note: str(raw.note, 2000),
@@ -346,6 +349,24 @@ export function workflowStats(items) {
     completed: count("completed"),
     totalItems: list.length
   };
+}
+
+/**
+ * desk342: Lucky / editors work only on videos the Main Admin moved to Editing (or later).
+ * Under Review = the admin is still checking the creator's raw video.
+ */
+export function editorCanSee(item) {
+  return !!item && item.status !== "under_review";
+}
+
+/** Recording ids of one creator that Lucky may see (their queue item is past Under Review). */
+export function editorVisibleRecordingIds(items, creatorEmail) {
+  const mail = normEmail(creatorEmail);
+  const ids = new Set();
+  for (const x of Array.isArray(items) ? items : []) {
+    if (x && x.creatorEmail === mail && x.raw && x.raw.recordingId && editorCanSee(x)) ids.add(x.raw.recordingId);
+  }
+  return ids;
 }
 
 /** desk336: a creator's raw recording lands in the queue as "Under Review" (one item per recording). */
