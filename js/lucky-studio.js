@@ -280,6 +280,7 @@
           <span>${esc(fmtBytes(r.size))} · ${esc(fmtWhen(r.uploadedAt))} ${badge}</span>
         </div>
         <div class="lucky-file-actions">
+          ${kind === "scripts" ? `<button type="button" class="lucky-file-btn" data-lucky-script-view data-id="${esc(r.id)}" data-name="${esc(r.name)}" data-download-path="${esc(r.downloadPath || "")}">View</button>` : ""}
           <a class="lucky-file-btn" href="${esc(href)}" download="${esc(r.name || "download")}" rel="noopener">Download</a>
           ${kind === "recordings" ? `<a class="lucky-file-btn" href="${esc(href)}${href.includes("?") ? "&" : "?"}download=0" target="_blank" rel="noopener">View</a>` : ""}
         </div>
@@ -300,7 +301,7 @@
         : `<div class="lucky-creator-sections">
             <section class="ed-panel lucky-creator-section">
               <h3>Scripts</h3>
-              <p class="ed-lead">From Control — view and download only.</p>
+              <p class="ed-lead">Scripts are provided by the Bizgarh team and are available for viewing and downloading only.</p>
               ${luckyFileListHTML("scripts", pack.scripts || [])}
             </section>
             <section class="ed-panel lucky-creator-section">
@@ -719,6 +720,15 @@
     handlersBound = true;
     document.addEventListener("click", (e) => {
       if (!active) return;
+      const scriptView = e.target.closest("[data-lucky-script-view]");
+      if (scriptView) {
+        e.preventDefault();
+        const viewer = window.CreatorCrm && window.CreatorCrm.openScriptViewer;
+        const path = scriptView.getAttribute("data-download-path") || "";
+        if (viewer) viewer(scriptView.getAttribute("data-id"), scriptView.getAttribute("data-name"), path);
+        else if (path) window.open(path + (path.includes("?") ? "&" : "?") + "download=0", "_blank", "noopener");
+        return;
+      }
       const themeBtn = e.target.closest(".crm-theme-toggle");
       if (themeBtn && themeBtn.closest(".lucky-studio-nav")) {
         e.preventDefault();
@@ -821,3 +831,4 @@
 /* cache-bust desk316: Creators page photo tiles (exclude Lucky) */
 /* cache-bust desk316: stop Creator Studio shell flicker (hash/live-sync) */
 /* cache-bust desk316: per-creator Scripts + Recording Submissions (read-only) */
+/* cache-bust desk323: Scripts line + View (shared viewer) in Lucky Studio */
