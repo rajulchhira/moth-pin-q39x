@@ -460,7 +460,8 @@ export async function detachRawQueueItem(env, creatorEmail, recordingId, actorEm
     const idx = items.findIndex((x) => x.raw && x.raw.recordingId === recordingId && x.creatorEmail === mail);
     if (idx < 0) return { error: "none", status: 200, code: "none" };
     const item = items[idx];
-    if (!item.versions || !item.versions.length) {
+    // desk344: gone from the creator = gone from the queue, unless it already reached their review.
+    if (!item.versions || !item.versions.length || item.status === "under_review" || item.status === "editing") {
       items.splice(idx, 1);
     } else {
       items[idx] = { ...item, raw: { ...item.raw, deleted: true }, updatedAt: new Date().toISOString() };
@@ -605,9 +606,35 @@ export async function backfillRawQueue(env, recordingsByCreator, actorEmail) {
         fresh.push(item);
       }
     }
-    if (!fresh.length) return { error: "nothing", status: 200, code: "nothing" };
+    // desk344: the queue mirrors the creator's real Recording Submissions. A raw item whose
+    // recording is gone (deleted by the creator, or a delete whose queue update failed) leaves
+    // the queue — unless it already reached the creator's review or was published.
+    // Only for creators whose recordings list was read for sure (g.authoritative).
+    const sure = new Map();
+    for (const g of groups) {
+      if (g && g.authoritative) sure.set(normEmail(g.creatorEmail), new Set((g.recordings || []).map((r) => r && r.id).filter(Boolean)));
+    }
+    const kept = items.filter((x) => {
+      const ids = x && x.raw ? sure.get(x.creatorEmail) : null;
+      if (!ids) return true;
+      if (x.status === "client_review" || x.status === "completed") return true;
+      return !x.raw.deleted && ids.has(x.raw.recordingId);
+    });
+    const removed = items.length - kept.length;
+    if (!fresh.length && !removed) return { error: "nothing", status: 200, code: "nothing" };
     added = fresh.length;
-    return fresh.concat(items);
+    return fresh.concat(kept);
   });
   return result.saved ? added : 0;
+}
+
+/**
+ * desk344: what Control's Approval & Review and the creator's Editing Queue list — one row per
+ * video the creator uploaded. A final Lucky uploaded that matches no recording stays in Lucky's
+ * own CRM until it is linked; once it reaches Client Review / Completed it shows everywhere.
+ */
+export function isCreatorVideoRow(item) {
+  if (!item) return false;
+  if (item.raw) return !item.raw.deleted || item.status === "client_review" || item.status === "completed";
+  return item.status === "client_review" || item.status === "completed";
 }
