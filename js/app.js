@@ -1129,7 +1129,7 @@ async function mediaRemoteReady() {
   }
 }
 
-function xhrPutMedia(url, blob, headers, onProgress) {
+function xhrPutMedia(url, blob, headers, onProgress, signal) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", url);
@@ -1149,7 +1149,16 @@ function xhrPutMedia(url, blob, headers, onProgress) {
       reject(err);
     };
     xhr.onerror = () => reject(new Error("Media upload failed. Check the network and try again."));
-    xhr.onabort = () => reject(new Error("Media upload cancelled"));
+    xhr.onabort = () => {
+      const err = new Error("Media upload cancelled");
+      err.code = "MEDIA_CANCELLED";
+      reject(err);
+    };
+    // desk339: callers may cancel with an AbortSignal.
+    if (signal) {
+      if (signal.aborted) { xhr.onabort(); return; }
+      signal.addEventListener("abort", () => xhr.abort(), { once: true });
+    }
     if (xhr.upload && onProgress) {
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable) onProgress(e.loaded / e.total);
@@ -1163,7 +1172,14 @@ function xhrPutMedia(url, blob, headers, onProgress) {
  * Upload a lesson blob to R2 via /api/media (multipart when larger than ~90MB).
  * Returns { key, src }.
  */
-async function putMediaRemote(key, blob, onProgress) {
+async function putMediaRemote(key, blob, onProgress, opts) {
+  const signal = opts && opts.signal ? opts.signal : null;
+  const cancelled = () => {
+    const err = new Error("Media upload cancelled");
+    err.code = "MEDIA_CANCELLED";
+    return err;
+  };
+  if (signal && signal.aborted) throw cancelled();
   const k = String(key || "").trim();
   if (!k) throw new Error("Missing media key");
   const typed = blob instanceof Blob
@@ -1176,7 +1192,7 @@ async function putMediaRemote(key, blob, onProgress) {
   const CHUNK = 8 * 1024 * 1024;
 
   if (size <= SINGLE_MAX) {
-    const data = await xhrPutMedia(url, typed, mediaStaffHeaders(contentType), onProgress);
+    const data = await xhrPutMedia(url, typed, mediaStaffHeaders(contentType), onProgress, signal);
     return { key: k, src: data.src || url };
   }
 
@@ -1198,6 +1214,7 @@ async function putMediaRemote(key, blob, onProgress) {
   let partNumber = 1;
   try {
     while (offset < size) {
+      if (signal && signal.aborted) throw cancelled();
       const end = Math.min(offset + CHUNK, size);
       const slice = typed.slice(offset, end);
       const partUrl = url + "?action=part&uploadId=" + encodeURIComponent(uploadId) + "&partNumber=" + partNumber;
@@ -1205,7 +1222,7 @@ async function putMediaRemote(key, blob, onProgress) {
         if (!onProgress) return;
         const done = offset + (end - offset) * frac;
         onProgress(done / size);
-      });
+      }, signal);
       parts.push({ partNumber, etag: partData.etag });
       offset = end;
       partNumber += 1;
@@ -13738,3 +13755,4 @@ else setTimeout(startPublicBootThenReveal, 0);
 /* cache-bust desk316: remove editor create form from Control > Admins */
 
 /* cache-bust desk316: Lucky Yadav Creator Studio (Lucky-only desk) */
+/* cache-bust desk339: putMediaRemote accepts { signal } to cancel an upload */

@@ -859,3 +859,8 @@ body.lucky-studio-body .lucky-queue-group + .lucky-queue-group { margin-top: 18p
 body.lucky-studio-body .lucky-queue-group h4 { margin: 0 0 8px; font-size: 0.98rem; display: flex; align-items: center; gap: 8px; }
 body.lucky-studio-body .lucky-queue-row .lucky-file-actions { flex-wrap: wrap; }
 body.lucky-studio-body .lucky-final-link { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; }
+/* desk339: cancel button inside each upload row */
+body.lucky-studio-body .lucky-upload-progress .crm-upload-progress-head span { display: inline-flex; align-items: center; gap: 8px; }
+body.lucky-studio-body .lucky-upload-cancel,
+body.lucky-studio-body [data-lucky-upload-clear] { padding: 3px 10px; font-size: 0.74rem; min-height: 0; }
+body.lucky-studio-body .crm-upload-row.is-cancelled { opacity: 0.6; }
