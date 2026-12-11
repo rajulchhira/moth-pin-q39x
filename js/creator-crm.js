@@ -214,7 +214,14 @@
     return v;
   }
 
+  // desk335: /img/* is cached for a year; a new version string makes browsers fetch DPs fresh.
   function creatorAvatar(s) {
+    const v = String(creatorAvatarRaw(s) || "");
+    if (!/^\/img\/[^?#]+\.(jpe?g|png|webp|svg)/i.test(v)) return v;
+    return v.split("?")[0] + "?v=desk335";
+  }
+
+  function creatorAvatarRaw(s) {
     const linked = linkedControlStaff(s) || s;
     const fromStaff = pickStaffPhoto(linked?.photo);
     if (fromStaff) return fromStaff;
@@ -5454,3 +5461,4 @@
 /* cache-bust desk330: per-file upload progress for recordings + scripts */
 /* cache-bust desk331: scripts upload straight away (no Post script step) */
 /* cache-bust desk332: owner desk keeps its section across Control repaints */
+/* cache-bust desk335: fresh /img DP URLs */

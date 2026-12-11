@@ -806,3 +806,15 @@ html[data-crm-theme="light"] body.lucky-studio-body .lucky-file-btn-danger { col
 body.lucky-studio-body .lucky-file-meta .ed-status { margin-left: 2px; }
 
 /* cache-bust desk333 */
+
+/* desk335: studio data error note */
+body.lucky-studio-body .lucky-studio-error {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  background: rgba(127, 29, 29, 0.28);
+  color: #fecaca;
+  font-size: 0.86rem;
+}
+html[data-crm-theme="light"] body.lucky-studio-body .lucky-studio-error { background: #fef2f2; color: #991b1b; }

@@ -57,6 +57,7 @@
       view === "upload-detail" ? currentUploadEmail() : "",
       pack ? `${(pack.scripts || []).length}:${(pack.recordings || []).length}:${pack.loaded ? 1 : 0}:${pack.error || ""}` : "",
       cache.loaded ? "1" : "0",
+      cache.error || "",
       (cache.items || []).length,
       (cache.creators || []).length,
       d.totalCreators || stats.totalCreators || "",
@@ -123,10 +124,10 @@
 
   // desk334: stock instructor photos are cached for a year; a browser that once kept a cut-off
   // copy showed a mostly empty DP. A new version string makes every browser fetch them fresh.
-  const STOCK_PHOTO_VERSION = "desk334";
+  const STOCK_PHOTO_VERSION = "desk335";
   function freshStockPhoto(url) {
     const v = String(url || "");
-    if (!/^\/img\/instructors\/[^?#]+\.(jpe?g|png|webp)/i.test(v)) return v;
+    if (!/^\/img\/[^?#]+\.(jpe?g|png|webp|svg)/i.test(v)) return v;
     return v.split("?")[0] + "?v=" + STOCK_PHOTO_VERSION;
   }
 
@@ -581,15 +582,43 @@
     return data;
   }
 
+  /** desk335: public roster as a fallback creator list when the workflow API can't be reached. */
+  async function rosterCreators() {
+    try {
+      const res = await fetch("/api/catalog/staff", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+      const data = await res.json().catch(() => ({}));
+      const rows = Array.isArray(data.roster) ? data.roster : [];
+      return rows
+        .filter((r) => {
+          const role = String(r.role || "").toLowerCase();
+          const status = String(r.status || "active").toLowerCase();
+          return r.email && r.creatorEnabled && role !== "owner" && role !== "superadmin" && role !== "editor"
+            && status !== "suspended" && status !== "inactive";
+        })
+        .map((r) => ({ email: String(r.email).toLowerCase(), name: String(r.name || ""), photo: String(r.photo || "") }));
+    } catch {
+      return [];
+    }
+  }
+
   async function refreshData() {
-    const data = await api("GET");
+    let data;
+    try {
+      data = await api("GET");
+    } catch (err) {
+      data = { ok: false, status: 0, error: "Network error — check your internet and try again." };
+    }
     if (!data.ok) {
+      // Keep the creator tiles usable (public roster) and say what went wrong instead of
+      // claiming the roster is empty.
+      const fallback = (cache.creators && cache.creators.length) ? cache.creators : await rosterCreators();
       cache.loaded = true;
-      if (data.status === 401 || data.status === 403) {
-        throw new Error(data.error || "Not authorized");
-      }
-      cache.items = [];
-      cache.creators = [];
+      cache.error = data.status === 401 || data.status === 403
+        ? "Your session has expired — please log out and sign in again to see videos and statuses."
+        : (data.error || "Could not load the studio data. Please refresh.");
+      cache.creators = fallback;
+      if (data.status === 401 || data.status === 403) return cache;
+      cache.items = cache.items || [];
       cache.stats = {
         totalCreators: 0,
         pendingEditing: 0,
@@ -607,6 +636,10 @@
       loaded: true
     };
     return cache;
+  }
+
+  function studioErrorHTML() {
+    return cache.error ? `<p class="lucky-studio-error" role="alert">${esc(cache.error)}</p>` : "";
   }
 
   function statusBadge(st) {
@@ -701,6 +734,7 @@
       <div class="ed-panel lucky-creators-panel">
         <h3>Creators</h3>
         <p class="ed-lead">Open a creator for scripts and recording submissions.</p>
+        ${studioErrorHTML()}
         <div class="lucky-creator-grid" role="list">${tiles}</div>
       </div>
     </div>`;
@@ -753,6 +787,7 @@
       <div class="ed-panel lucky-creators-panel">
         <h3>Final Video Uploads</h3>
         <p class="ed-lead">Pick a creator to upload their final edited videos.</p>
+        ${studioErrorHTML()}
         <div class="lucky-creator-grid" role="list">${creatorTilesHTML("data-lucky-open-upload")}</div>
       </div>
     </div>`;
@@ -1336,3 +1371,4 @@
 /* cache-bust desk327: creator detail Scripts / Recording Submissions tabs + search + video preview */
 /* cache-bust desk333: Final Video Uploads — creator tiles, direct upload, view/download/delete */
 /* cache-bust desk334: creator DPs from the live staff doc + fresh stock photo URLs */
+/* cache-bust desk335: fresh /img DP URLs + roster fallback and error note when studio data fails */
