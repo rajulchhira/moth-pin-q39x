@@ -681,25 +681,34 @@
     </div>`;
   }
 
+  /* desk356: five status cards — icon, big count, label and one line on what it means. No snapshot panel. */
+  const STAT_ICONS = {
+    eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+    cut: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/></svg>',
+    inbox: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z"/></svg>',
+    user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="m16 11 2 2 4-4"/></svg>',
+    done: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/></svg>'
+  };
+  const STAT_CARDS = [
+    { key: "underReview", label: "Under Review", hint: "Main Admin is checking the raw video", icon: "eye", tone: "amber" },
+    { key: "editing", label: "Editing", hint: "Yours to edit now", icon: "cut", tone: "sky" },
+    { key: "postReview", label: "Post Review", hint: "Your edit is with the Main Admin", icon: "inbox", tone: "rose" },
+    { key: "clientReview", label: "Client Review", hint: "The creator is checking it", icon: "user", tone: "violet" },
+    { key: "completed", label: "Completed", hint: "In the creator's Content Library", icon: "done", tone: "emerald" }
+  ];
+
   function renderDashboard() {
-    // desk336: one card per main status, counted from the live editing queue.
     const st = cache.stats || {};
     const d = st.display || {};
-    const val = (k) => d[k] || padStat(st[k]);
+    const val = (k) => (cache.loaded ? d[k] || padStat(st[k]) : "··");
+    const cards = STAT_CARDS.map((c) => `<button type="button" class="lucky-stat lucky-stat-${c.tone}" data-lucky-nav="review" title="Open Approval & Review">
+        <span class="lucky-stat-top"><span class="lucky-stat-ico" aria-hidden="true">${STAT_ICONS[c.icon]}</span><span class="lucky-stat-label">${esc(c.label)}</span></span>
+        <span class="lucky-stat-num">${esc(val(c.key))}</span>
+        <span class="lucky-stat-hint">${esc(c.hint)}</span>
+      </button>`).join("");
     return `<div class="crm-panel-view lucky-studio-view">
-      <div class="ed-stat-grid" aria-label="Studio stats">
-        <article class="ed-stat-card lavender"><b>${esc(val("underReview"))}</b><span>Under Review</span></article>
-        <article class="ed-stat-card peach"><b>${esc(val("editing"))}</b><span>Editing</span></article>
-        <article class="ed-stat-card lavender"><b>${esc(val("postReview"))}</b><span>Post Review</span></article>
-        <article class="ed-stat-card blue"><b>${esc(val("clientReview"))}</b><span>Client Review</span></article>
-        <article class="ed-stat-card green"><b>${esc(val("completed"))}</b><span>Completed</span></article>
-      </div>
-      <div class="ed-panel">
-        <h3>Workflow snapshot</h3>
-        <p class="ed-lead">Under Review: the Main Admin is checking the raw video. Editing: it's yours to edit. Post Review: your edit is with the Main Admin. Client Review: the creator is checking it. Completed: in the creator's Content Library.</p>
-        ${studioErrorHTML()}
-        <p class="muted" style="margin:0;color:var(--crm-muted)">${cache.loaded ? `${cache.items.length} video${cache.items.length === 1 ? "" : "s"} across ${(cache.creators || []).length} creator${(cache.creators || []).length === 1 ? "" : "s"}` : "Loading…"}</p>
-      </div>
+      <div class="lucky-stat-grid" aria-label="Studio stats">${cards}</div>
+      ${studioErrorHTML()}
     </div>`;
   }
 
@@ -1545,3 +1554,4 @@
 /* cache-bust desk348: saved edits list, no Clear */
 /* cache-bust desk350: no intro line / creator heading in Editing Queue */
 /* cache-bust desk355: Deny without a reason */
+/* cache-bust desk356: new dashboard cards, no snapshot */
