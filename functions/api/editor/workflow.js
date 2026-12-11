@@ -451,13 +451,22 @@ async function handler(event) {
         if (onlyLatest) {
           const latest = latestVersion(item);
           if (!latest) return { error: "No final video to remove", status: 409, code: "bad_state" };
-          if (item.status !== "editing" && item.status !== "post_review") return { error: "This cut is already with the creator and can't be removed", status: 409, code: "bad_state" };
+          // desk347: the Main Admin may remove Lucky's edit at any stage (Approval & Review → Delete on the edit row).
+          if (!actor.isOwner && item.status !== "editing" && item.status !== "post_review") return { error: "This cut is already with the creator and can't be removed", status: 409, code: "bad_state" };
           if (!actor.isOwner && latest.uploadedBy && latest.uploadedBy !== actor.email) return { error: "Forbidden", status: 403, code: "forbidden" };
           if (!actor.isOwner && !actor.isLucky && !actor.isEditor) return { error: "Forbidden", status: 403, code: "forbidden" };
           item.versions = item.versions.slice(0, -1);
           const prev = latestVersion(item);
           item.videoUrl = prev ? prev.videoUrl : "";
           item.status = "editing"; // desk342: Lucky withdrew the cut; still his to edit
+          item.creatorApproval = null;
+          item.creatorDenial = null;
+          if (!item.raw && !item.versions.length) {
+            // desk347: Lucky's own upload with nothing left — the row goes away.
+            removedUrls = [latest.videoUrl];
+            items.splice(idx, 1);
+            return items;
+          }
           item.updatedAt = new Date().toISOString();
           logEvent(item, actor, "final_removed", { version: latest.n });
           items[idx] = item;

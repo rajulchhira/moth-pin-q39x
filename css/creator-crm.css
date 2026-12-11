@@ -2668,3 +2668,10 @@ body.crm-body {
   font: inherit; font-weight: 800; cursor: pointer; border: 0; border-radius: 999px; padding: 8px 14px;
   background: linear-gradient(135deg, #7c3aed, #e11d74); color: #fff;
 }
+
+/* desk347: Lucky's edit is its own row in Approval & Review */
+.ad-ap-tag {
+  display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; vertical-align: middle;
+  font-size: 0.7rem; font-weight: 800; letter-spacing: 0.02em;
+  background: rgba(225, 29, 116, 0.12); color: #be185d; border: 1px solid rgba(225, 29, 116, 0.28);
+}
