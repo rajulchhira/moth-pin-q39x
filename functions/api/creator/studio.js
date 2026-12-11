@@ -28,6 +28,8 @@ import {
   withDownloadPaths
 } from "../../_shared/creator-studio.js";
 import { normEmail } from "../../_shared/staff-auth.js";
+import { readStaffDoc } from "../../_shared/catalog.js";
+import { detachRawQueueItem, upsertRawQueueItem } from "../../_shared/editor-workflow.js";
 import { parseJsonBody, socialCors, socialJson } from "../../_shared/social-auth.js";
 
 function kindList(doc, kind) {
@@ -197,10 +199,30 @@ async function handler(event) {
         return doc;
       });
       const payload = withDownloadPaths(saved, creatorEmail);
+      // desk336: every raw recording goes straight into the editing queue as "Under Review".
+      let queueItemId = "";
+      let queueError = "";
+      if (kind === "recordings") {
+        try {
+          const staffRes = await readStaffDoc(event.env).catch(() => null);
+          const row = ((staffRes && staffRes.doc && staffRes.doc.staff) || []).find((r) => r && normEmail(r.email) === creatorEmail);
+          const queued = await upsertRawQueueItem(event.env, {
+            creatorEmail,
+            creatorName: row ? String(row.name || "") : "",
+            recording: item,
+            actorEmail: actor.email
+          });
+          queueItemId = queued ? queued.id : "";
+        } catch (err) {
+          queueError = String((err && err.message) || err || "queue error");
+        }
+      }
       return socialJson(event, {
         ok: true,
         creatorEmail,
         item: payload[kind].find((r) => r.id === item.id) || null,
+        queueItemId,
+        queueError,
         ...payload
       });
     }
@@ -227,6 +249,8 @@ async function handler(event) {
       }
       const saved = result.saved;
       await deleteStudioMedia(event.env, item.mediaKey);
+      // desk336: a deleted raw recording leaves the queue too (kept as a record if a cut exists).
+      if (kind === "recordings") await detachRawQueueItem(event.env, creatorEmail, id, actor.email).catch(() => {});
       return socialJson(event, {
         ok: true,
         creatorEmail,

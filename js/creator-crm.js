@@ -24,7 +24,7 @@
   const PROFILE_KEY = "crmCreatorProfileV1";
   const ACTIVE_DAYS = 14;
   const DEFAULT_PERIOD = 30;
-  const EDIT_STATUSES = ["Under Review", "Editing", "Revision", "Completed"];
+  const EDIT_STATUSES = ["Under Review", "Editing", "Client Review", "Completed"];
   const VIDEO_ACCEPT = "video/*,.mp4,.webm,.mov,.m4v,.avi,.mkv";
   const STUDY_ACCEPT = ".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.png,.jpg,.jpeg,.webp,.gif,image/*,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
   /** Owner/Control script posts — PDF or Word only. */
@@ -782,10 +782,11 @@
    * They now read /api/editor/workflow (the same items Lucky / editors move through review),
    * scoped to this creator. */
   const workflowCache = new Map(); // email -> { items, loaded, error }
+  // desk336: the only four main statuses. "Changes required" is feedback on the item, not a status.
   const WORKFLOW_STATUS_LABEL = {
-    pending_editing: "Editing",
     under_review: "Under Review",
-    changes_requested: "Revision",
+    editing: "Editing",
+    client_review: "Client Review",
     completed: "Completed"
   };
 
@@ -815,30 +816,41 @@
     return pack;
   }
 
+  function latestCut(x) {
+    const v = Array.isArray(x && x.versions) ? x.versions : [];
+    return v[v.length - 1] || null;
+  }
+
   function studioQueue(email) {
     const wf = workflowCached(email);
     if (!wf.loaded) return [];
     return wf.items.map((x) => ({
-      id: x.id,
-      title: x.title,
+      ...x,
+      statusKey: x.status,
       status: WORKFLOW_STATUS_LABEL[x.status] || "Under Review",
-      reviewNote: x.reviewNote || "",
+      cut: latestCut(x),
       updatedAt: x.updatedAt || x.createdAt || ""
     }));
   }
 
+  /** Content Library: only videos the Main Admin marked Completed, with their final file + metadata. */
   function studioLibrary(email) {
     const wf = workflowCached(email);
     if (!wf.loaded) return [];
     return wf.items
       .filter((x) => x.status === "completed")
-      .map((x) => ({
-        id: x.id,
-        title: x.title,
-        caption: x.note || "",
-        videoUrl: x.videoUrl || "",
-        updatedAt: x.updatedAt || x.createdAt || ""
-      }));
+      .map((x) => {
+        const cut = latestCut(x);
+        const meta = x.meta || {};
+        return {
+          id: x.id,
+          title: meta.title || x.title,
+          caption: meta.description || x.note || "",
+          hashtags: Array.isArray(meta.hashtags) ? meta.hashtags : [],
+          videoUrl: (cut && cut.videoUrl) || x.videoUrl || "",
+          updatedAt: x.completedAt || x.updatedAt || x.createdAt || ""
+        };
+      });
   }
 
   function isSameOriginMedia(url) {
@@ -866,6 +878,12 @@
     if (anyUploadRunning()) return true;
     if (pendingScriptFiles.length) return true;
     if (document.getElementById("crmScriptViewer")) return true;
+    // desk336: never repaint the Editing Queue under someone typing feedback or watching a preview.
+    if (document.querySelector(".crm-eq-table details[open], .crm-eq-meta")) {
+      const a = document.activeElement;
+      if (document.querySelector(".crm-eq-table details[open]")) return true;
+      if (a && a.closest && a.closest(".crm-eq-meta")) return true;
+    }
     return false;
   }
 
@@ -1286,30 +1304,191 @@
       });
   }
 
+  /* ---------- desk336: Editing Queue actions (Main Admin in Control, creator in their CRM) ---------- */
+  function adminQueueMode() {
+    return isOwnerDesk() && ownerHasFullEdit();
+  }
+
+  function withInline(url) {
+    return url + (url.includes("?") ? "&" : "?") + "download=0";
+  }
+
+  function rawRecordingUrl(r, download) {
+    if (!r.raw || r.raw.deleted || !r.raw.recordingId) return "";
+    return `/api/creator/studio?action=download&kind=recordings&id=${encodeURIComponent(r.raw.recordingId)}&creatorEmail=${encodeURIComponent(r.creatorEmail || "")}${download ? "" : "&download=0"}`;
+  }
+
+  function eqPreviewHTML(url, label) {
+    if (!url) return "";
+    const same = isSameOriginMedia(url);
+    if (!same) return `<a class="crm-btn crm-btn-ghost crm-btn-sm" href="${esc(url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">${esc(label)}</a>`;
+    return `<details class="crm-eq-more crm-eq-preview">
+      <summary class="crm-btn crm-btn-ghost crm-btn-sm">${esc(label)}</summary>
+      <video src="${esc(withInline(url))}" controls preload="metadata" playsinline></video>
+    </details>`;
+  }
+
+  function eqFeedbackFormHTML(r, action, label, placeholder) {
+    return `<details class="crm-eq-more">
+      <summary class="crm-btn crm-btn-ghost crm-btn-sm">${esc(label)}</summary>
+      <form class="crm-eq-form" data-eq-form="${esc(action)}" data-eq-id="${esc(r.id)}">
+        <textarea name="note" rows="3" required maxlength="2000" placeholder="${esc(placeholder)}"></textarea>
+        <button type="submit" class="crm-btn crm-btn-primary crm-btn-sm">Send</button>
+      </form>
+    </details>`;
+  }
+
+  function eqMetaFormHTML(r) {
+    const m = r.meta || {};
+    return `<form class="crm-eq-form crm-eq-meta" data-eq-form="complete" data-eq-id="${esc(r.id)}">
+      <label>Video title<input name="title" required maxlength="200" value="${esc(m.title || r.title || "")}"></label>
+      <label>Video description<textarea name="description" rows="3" required maxlength="5000">${esc(m.description || "")}</textarea></label>
+      <label>Hashtags<input name="hashtags" required placeholder="#trading #stocks" value="${esc((m.hashtags || []).join(" "))}"></label>
+      <button type="submit" class="crm-btn crm-btn-primary crm-btn-sm">Mark Completed</button>
+    </form>`;
+  }
+
+  function eqNotesHTML(r) {
+    const bits = [];
+    if (r.raw) bits.push(r.raw.deleted ? "Raw video deleted" : `Raw: ${r.raw.name || "recording"}`);
+    if (r.cut) bits.push(`Cut v${r.cut.n}`);
+    let html = bits.length ? `<small class="crm-eq-sub">${esc(bits.join(" · "))}</small>` : "";
+    if (r.feedback && r.feedback.note) {
+      const who = r.feedback.from === "creator" ? "Creator" : "Admin";
+      html += `<small class="crm-eq-note"><b>Changes required · from ${who}:</b> ${esc(r.feedback.note)}</small>`;
+    }
+    if (r.statusKey === "client_review" && r.creatorApproval) {
+      html += `<small class="crm-eq-ok">Approved by the creator${r.creatorApproval.at ? " · " + esc(new Date(r.creatorApproval.at).toLocaleDateString("en-IN")) : ""}</small>`;
+    }
+    if (r.statusKey === "completed" && r.meta && r.meta.title) {
+      html += `<small class="crm-eq-sub">Published as “${esc(r.meta.title)}”</small>`;
+    }
+    return html;
+  }
+
+  function eqAdminActionsHTML(r) {
+    const cutUrl = r.cut ? r.cut.videoUrl : "";
+    const out = [];
+    const rawUrl = rawRecordingUrl(r, false);
+    if (rawUrl) out.push(eqPreviewHTML(rawUrl, "Raw video"));
+    if (cutUrl) out.push(eqPreviewHTML(cutUrl, r.statusKey === "editing" ? "Preview final" : "Final video"));
+    if (r.statusKey === "editing") {
+      out.push(`<button type="button" class="crm-btn crm-btn-primary crm-btn-sm" data-eq-action="send_to_client" data-eq-id="${esc(r.id)}">Send to Client Review</button>`);
+      out.push(eqFeedbackFormHTML(r, "admin_feedback", "Send feedback to Lucky", "What should Lucky change?"));
+    } else if (r.statusKey === "client_review") {
+      if (r.creatorApproval) out.push(eqMetaFormHTML(r));
+      else out.push(`<span class="crm-eq-wait">Waiting for the creator</span>`);
+      out.push(eqFeedbackFormHTML(r, "admin_feedback", "Send feedback to Lucky", "What should Lucky change?"));
+    } else if (r.statusKey === "under_review") {
+      out.push(`<span class="crm-eq-wait">${r.feedback ? "Back with Lucky for changes" : "Waiting for Lucky's edit"}</span>`);
+    }
+    return out.join("");
+  }
+
+  function eqCreatorActionsHTML(r) {
+    const cutUrl = r.cut ? r.cut.videoUrl : "";
+    if (r.statusKey === "client_review") {
+      if (r.creatorApproval) return `${eqPreviewHTML(cutUrl, "Watch")}<span class="crm-eq-wait">You approved — Bizgarh will publish it</span>`;
+      return `${eqPreviewHTML(cutUrl, "Watch")}
+        <button type="button" class="crm-btn crm-btn-primary crm-btn-sm" data-eq-action="creator_approve" data-eq-id="${esc(r.id)}">Approve the Video</button>
+        ${eqFeedbackFormHTML(r, "creator_request_changes", "Request Changes", "What should be changed?")}`;
+    }
+    if (r.statusKey === "completed") return eqPreviewHTML(cutUrl, "Watch");
+    return "—";
+  }
+
+  async function eqSend(id, action, note, meta) {
+    const res = await fetch("/api/editor/workflow", {
+      method: "PATCH",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ id, action, note: note || "", meta: meta || undefined })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || "Could not update the video");
+    return data;
+  }
+
+  async function eqRun(el, id, action, note, meta) {
+    const s = session();
+    if (!s || !id) return;
+    const buttons = el ? Array.from(el.querySelectorAll ? el.querySelectorAll("button") : []) : [];
+    if (el && el.tagName === "BUTTON") buttons.push(el);
+    buttons.forEach((b) => { b.disabled = true; });
+    try {
+      await eqSend(id, action, note, meta);
+      await fetchWorkflowFor(s.email).catch(() => {});
+      if (session()?.email === s.email) renderView(currentView());
+    } catch (err) {
+      buttons.forEach((b) => { b.disabled = false; });
+      alert(err.message || "Could not update the video");
+    }
+  }
+
+  let eqHandlersBound = false;
+  function bindEditingQueueHandlers() {
+    if (eqHandlersBound) return;
+    eqHandlersBound = true;
+    document.addEventListener("click", (e) => {
+      const btn = e.target && e.target.closest ? e.target.closest("[data-eq-action]") : null;
+      if (!btn) return;
+      e.preventDefault();
+      const action = btn.getAttribute("data-eq-action");
+      const id = btn.getAttribute("data-eq-id");
+      if (action === "send_to_client" && !confirm("Send this edited video to the creator for approval?")) return;
+      if (action === "creator_approve" && !confirm("Approve this video? Bizgarh will then publish it to your Content Library.")) return;
+      eqRun(btn, id, action);
+    });
+    document.addEventListener("submit", (e) => {
+      const form = e.target && e.target.closest ? e.target.closest("form[data-eq-form]") : null;
+      if (!form) return;
+      e.preventDefault();
+      const action = form.getAttribute("data-eq-form");
+      const id = form.getAttribute("data-eq-id");
+      const fd = new FormData(form);
+      if (action === "complete") {
+        const meta = {
+          title: String(fd.get("title") || "").trim(),
+          description: String(fd.get("description") || "").trim(),
+          hashtags: String(fd.get("hashtags") || "").trim()
+        };
+        if (!confirm(`Mark "${meta.title}" Completed? It moves to the creator's Content Library.`)) return;
+        eqRun(form, id, action, "", meta);
+        return;
+      }
+      eqRun(form, id, action, String(fd.get("note") || "").trim());
+    });
+  }
+
   function renderEditingQueue(root, s) {
+    bindEditingQueueHandlers();
     const loaded = workflowCached(s.email).loaded;
     const rows = studioQueue(s.email);
+    const admin = adminQueueMode();
     const body = !loaded
-      ? `<tr><td colspan="2" class="crm-sheet-empty">Loading editing queue…</td></tr>`
+      ? `<tr><td colspan="3" class="crm-sheet-empty">Loading editing queue…</td></tr>`
       : rows.length
         ? rows.map((r) => `<tr data-eq-id="${esc(r.id)}">
-          <td class="crm-eq-title">${esc(r.title)}${r.status === "Revision" && r.reviewNote ? `<small class="crm-eq-note">${esc(r.reviewNote)}</small>` : ""}</td>
+          <td class="crm-eq-title">${esc(r.title)}${eqNotesHTML(r)}</td>
           <td>${editingStatusBadge(r.status)}</td>
+          <td class="crm-eq-actions">${admin ? eqAdminActionsHTML(r) : eqCreatorActionsHTML(r)}</td>
         </tr>`).join("")
-        : `<tr><td colspan="2" class="crm-sheet-empty">No videos in the editing queue</td></tr>`;
+        : `<tr><td colspan="3" class="crm-sheet-empty">No videos in the editing queue</td></tr>`;
     ensureWorkflowLoaded(root, s, currentView() === "review-approval" ? "review-approval" : "editing-queue", renderEditingQueue);
     root.innerHTML = `<div class="crm-panel-view crm-studio">
       <section class="crm-section">
         <div class="crm-section-head">
           <div>
             <h3>Editing Queue</h3>
-            <p>Status is set by the Bizgarh team — Under Review → Editing → Revision → Completed.</p>
+            <p>${admin
+              ? "Review Lucky's edits: send them to the creator, or send feedback back to Lucky. Mark Completed after the creator approves."
+              : "Under Review → Editing → Client Review → Completed. Approve or request changes when a video reaches Client Review."}</p>
           </div>
           <span class="crm-studio-count">${loaded ? rows.length : "…"} video${rows.length === 1 ? "" : "s"}</span>
         </div>
         <div class="crm-sheet-scroll crm-studio-sheet">
           <table class="crm-sheet-table crm-eq-table">
-            <thead><tr><th>Video Title</th><th>Status</th></tr></thead>
+            <thead><tr><th>Video Title</th><th>Status</th><th>Actions</th></tr></thead>
             <tbody>${body}</tbody>
           </table>
         </div>
@@ -1341,10 +1520,11 @@
           const dl = url && sameOrigin
             ? `<a class="crm-btn crm-btn-ghost crm-btn-sm" href="${esc(url)}" download="${esc((r.title || "video") + ".mp4")}" rel="noopener" style="text-decoration:none">Download</a>`
             : "";
+          const tags = r.hashtags.length ? `<small class="crm-lib-tags">${esc(r.hashtags.join(" "))}</small>` : "";
           return `<tr data-lib-id="${esc(r.id)}">
           <td class="crm-lib-preview-cell">${libraryThumbHTML(r)}</td>
           <td class="crm-lib-title">${esc(r.title)}</td>
-          <td class="crm-lib-caption" title="${esc(r.caption || "")}"><span class="crm-lib-caption-text">${esc(r.caption || "—")}</span></td>
+          <td class="crm-lib-caption" title="${esc(r.caption || "")}"><span class="crm-lib-caption-text">${esc(r.caption || "—")}</span>${tags}</td>
           <td>—</td>
           <td class="crm-lib-actions">${watch}${dl}${!watch && !dl ? "—" : ""}</td>
         </tr>`;
@@ -1356,7 +1536,7 @@
         <div class="crm-section-head">
           <div>
             <h3>Content Library</h3>
-            <p>Approved cuts with preview, caption, and PDF attachment.</p>
+            <p>Completed videos with their final file, title, description, and hashtags.</p>
           </div>
           <span class="crm-studio-count">${loaded ? rows.length : "…"} item${rows.length === 1 ? "" : "s"}</span>
         </div>
@@ -5462,3 +5642,4 @@
 /* cache-bust desk331: scripts upload straight away (no Post script step) */
 /* cache-bust desk332: owner desk keeps its section across Control repaints */
 /* cache-bust desk335: fresh /img DP URLs */
+/* cache-bust desk336: video editing workflow (Under Review → Editing → Client Review → Completed) */

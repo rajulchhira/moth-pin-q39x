@@ -1,7 +1,14 @@
 /**
- * Editor CRM workflow items in SALES KV.
- * Statuses map 1:1 to Editor dashboard cards (pending editing / under review / completed)
- * plus "changes_requested" for the review loop.
+ * Video editing workflow (desk336) — one item per raw recording a creator uploads.
+ *
+ *   Under Review  → raw video waiting for Lucky (also where feedback sends it back)
+ *   Editing       → Lucky uploaded a final cut; waiting for the Main Admin
+ *   Client Review → the admin sent it to the creator for approval
+ *   Completed     → creator approved + admin added title / description / hashtags
+ *
+ * "Changes required" is a feedback record on the item (from admin or creator), never a status.
+ * Every final cut is kept in `versions`; every action is kept in `history`.
+ * Stored in R2 (etag-conditional writes) with SALES KV as fallback / mirror.
  */
 
 import { readStaffDoc, salesKv } from "./catalog.js";
@@ -13,15 +20,22 @@ import { readStaffSessionToken } from "./session.js";
 export const EDITOR_WORKFLOW_KV_KEY = "editor:workflow:v1";
 
 export const EDITOR_STATUSES = Object.freeze([
-  "pending_editing",
   "under_review",
-  "changes_requested",
+  "editing",
+  "client_review",
   "completed"
 ]);
 
+export const STATUS_LABELS = Object.freeze({
+  under_review: "Under Review",
+  editing: "Editing",
+  client_review: "Client Review",
+  completed: "Completed"
+});
+
 export function emptyWorkflowDoc() {
   return {
-    version: 1,
+    version: 2,
     updatedAt: "",
     updatedBy: "",
     items: []
@@ -29,43 +43,159 @@ export function emptyWorkflowDoc() {
 }
 
 export function normalizeStatus(raw) {
-  const s = String(raw || "").trim().toLowerCase().replace(/\s+/g, "_");
-  if (s === "approved" || s === "complete" || s === "done") return "completed";
-  if (s === "pending" || s === "editing" || s === "in_editing") return "pending_editing";
-  if (s === "review" || s === "awaiting_approval") return "under_review";
-  if (s === "revision" || s === "changes" || s === "change_requested") return "changes_requested";
+  const s = String(raw || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
   return EDITOR_STATUSES.includes(s) ? s : "";
+}
+
+/** Items saved before desk336 used other status names; map them onto the four statuses. */
+function legacyStatus(raw) {
+  const s = String(raw.status || "").trim().toLowerCase();
+  if (s === "completed" || s === "approved" || s === "complete" || s === "done") return "completed";
+  if (s === "changes_requested" || s === "revision") return "under_review";
+  if (s === "under_review" || s === "review") return "editing"; // a final cut waiting for review
+  return String(raw.videoUrl || "").trim() ? "editing" : "under_review";
 }
 
 function uid(prefix) {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+const str = (v, max) => String(v == null ? "" : v).trim().slice(0, max);
+
+function normalizeRaw(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const recordingId = str(raw.recordingId, 120);
+  if (!recordingId) return null;
+  return {
+    recordingId,
+    name: str(raw.name, 200),
+    mediaKey: str(raw.mediaKey, 600),
+    size: Math.max(0, Math.floor(Number(raw.size) || 0)),
+    mime: str(raw.mime, 120),
+    uploadedAt: str(raw.uploadedAt, 40),
+    deleted: !!raw.deleted
+  };
+}
+
+function normalizeVersion(v, i) {
+  if (!v || typeof v !== "object") return null;
+  const videoUrl = str(v.videoUrl, 2000);
+  if (!videoUrl) return null;
+  return {
+    n: Math.max(1, Math.floor(Number(v.n) || i + 1)),
+    videoUrl,
+    name: str(v.name, 200),
+    note: str(v.note, 2000),
+    uploadedAt: str(v.uploadedAt, 40),
+    uploadedBy: normEmail(v.uploadedBy)
+  };
+}
+
+function normalizeFeedback(f) {
+  if (!f || typeof f !== "object") return null;
+  const note = str(f.note, 2000);
+  const from = f.from === "creator" ? "creator" : "admin";
+  if (!note) return null;
+  return { from, note, at: str(f.at, 40), by: normEmail(f.by), version: Math.max(0, Math.floor(Number(f.version) || 0)) };
+}
+
+export function normalizeHashtags(raw) {
+  const list = Array.isArray(raw) ? raw : String(raw || "").split(/[\s,]+/);
+  const out = [];
+  for (const t of list) {
+    const tag = String(t || "").trim().replace(/^#+/, "").replace(/[^\p{L}\p{N}_]/gu, "").slice(0, 60);
+    if (tag && !out.includes("#" + tag)) out.push("#" + tag);
+    if (out.length >= 30) break;
+  }
+  return out;
+}
+
+function normalizeMeta(m) {
+  if (!m || typeof m !== "object") return null;
+  const meta = { title: str(m.title, 200), description: str(m.description, 5000), hashtags: normalizeHashtags(m.hashtags) };
+  return meta.title || meta.description || meta.hashtags.length ? meta : null;
+}
+
+function normalizeHistory(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((h) => h && typeof h === "object" && h.action)
+    .map((h) => ({
+      at: str(h.at, 40),
+      by: normEmail(h.by),
+      role: str(h.role, 20),
+      action: str(h.action, 40),
+      status: normalizeStatus(h.status),
+      note: str(h.note, 2000),
+      version: Math.max(0, Math.floor(Number(h.version) || 0))
+    }))
+    .slice(-200);
+}
+
 export function normalizeItem(raw) {
   if (!raw || typeof raw !== "object") return null;
-  const status = normalizeStatus(raw.status) || "pending_editing";
+  const flow2 = Number(raw.flow) === 2;
   const creatorEmail = normEmail(raw.creatorEmail);
-  const title = String(raw.title || "").trim().slice(0, 200);
-  const videoUrl = String(raw.videoUrl || "").trim().slice(0, 2000);
-  const note = String(raw.note || "").trim().slice(0, 2000);
-  const reviewNote = String(raw.reviewNote || "").trim().slice(0, 2000);
-  const editorEmail = normEmail(raw.editorEmail);
-  const id = String(raw.id || "").trim() || uid("edv");
+  const title = str(raw.title, 200);
   if (!creatorEmail || !creatorEmail.includes("@")) return null;
   if (!title) return null;
+  const status = (flow2 && normalizeStatus(raw.status)) || legacyStatus(raw);
+  let versions = (Array.isArray(raw.versions) ? raw.versions : []).map(normalizeVersion).filter(Boolean).slice(-30);
+  const legacyUrl = str(raw.videoUrl, 2000);
+  if (!versions.length && legacyUrl) {
+    versions = [{ n: 1, videoUrl: legacyUrl, name: "", note: str(raw.note, 2000), uploadedAt: str(raw.updatedAt || raw.createdAt, 40), uploadedBy: normEmail(raw.editorEmail) }];
+  }
+  let feedback = normalizeFeedback(raw.feedback);
+  if (!flow2 && !feedback && String(raw.status || "") === "changes_requested" && raw.reviewNote) {
+    feedback = normalizeFeedback({ from: "admin", note: raw.reviewNote, at: raw.updatedAt });
+  }
+  const approval = raw.creatorApproval && typeof raw.creatorApproval === "object"
+    ? { at: str(raw.creatorApproval.at, 40), by: normEmail(raw.creatorApproval.by), version: Math.max(0, Math.floor(Number(raw.creatorApproval.version) || 0)) }
+    : null;
+  const latest = versions[versions.length - 1] || null;
   return {
-    id,
+    id: str(raw.id, 120) || uid("edv"),
+    flow: 2,
     creatorEmail,
-    creatorName: String(raw.creatorName || "").trim().slice(0, 120),
+    creatorName: str(raw.creatorName, 120),
     title,
-    videoUrl,
-    note,
-    reviewNote,
+    raw: normalizeRaw(raw.raw),
+    versions,
+    videoUrl: latest ? latest.videoUrl : "",
     status,
-    editorEmail,
-    createdAt: String(raw.createdAt || new Date().toISOString()),
-    updatedAt: String(raw.updatedAt || new Date().toISOString())
+    feedback: status === "under_review" ? feedback : null,
+    creatorApproval: status === "client_review" || status === "completed" ? approval : null,
+    meta: normalizeMeta(raw.meta),
+    note: str(raw.note, 2000),
+    editorEmail: normEmail(raw.editorEmail),
+    history: normalizeHistory(raw.history),
+    completedAt: status === "completed" ? str(raw.completedAt || raw.updatedAt, 40) : "",
+    completedBy: status === "completed" ? normEmail(raw.completedBy) : "",
+    createdAt: str(raw.createdAt, 40) || new Date().toISOString(),
+    updatedAt: str(raw.updatedAt, 40) || new Date().toISOString()
   };
+}
+
+export function latestVersion(item) {
+  const v = item && Array.isArray(item.versions) ? item.versions : [];
+  return v[v.length - 1] || null;
+}
+
+/** Append an approval / action record (kept on the item forever, capped at 200). */
+export function logEvent(item, actor, action, extra) {
+  const e = extra || {};
+  const role = actor ? (actor.isOwner ? "admin" : (actor.isLucky || actor.isEditor ? "editor" : "creator")) : "system";
+  const hist = Array.isArray(item.history) ? item.history.slice(-199) : [];
+  hist.push({
+    at: new Date().toISOString(),
+    by: actor ? normEmail(actor.email) : "",
+    role,
+    action,
+    status: item.status,
+    note: str(e.note, 2000),
+    version: Math.max(0, Math.floor(Number(e.version) || 0))
+  });
+  item.history = hist;
+  return item;
 }
 
 export function normalizeWorkflowDoc(body, actorEmail) {
@@ -75,7 +205,7 @@ export function normalizeWorkflowDoc(body, actorEmail) {
     .filter(Boolean)
     .slice(0, 2000);
   return {
-    version: 1,
+    version: 2,
     updatedAt: new Date().toISOString(),
     updatedBy: normEmail(actorEmail),
     items
@@ -208,11 +338,88 @@ export function workflowStats(items) {
   const list = Array.isArray(items) ? items : [];
   const count = (st) => list.filter((x) => x && x.status === st).length;
   return {
-    pendingEditing: count("pending_editing") + count("changes_requested"),
     underReview: count("under_review"),
+    editing: count("editing"),
+    clientReview: count("client_review"),
     completed: count("completed"),
-    changesRequested: count("changes_requested"),
     totalItems: list.length
+  };
+}
+
+/** desk336: a creator's raw recording lands in the queue as "Under Review" (one item per recording). */
+export async function upsertRawQueueItem(env, { creatorEmail, creatorName, recording, actorEmail }) {
+  const mail = normEmail(creatorEmail);
+  const rec = recording || {};
+  if (!mail || !rec.id) return null;
+  let item = null;
+  await updateWorkflowDoc(env, actorEmail, (items) => {
+    const found = items.find((x) => x.raw && x.raw.recordingId === rec.id && x.creatorEmail === mail);
+    if (found) {
+      item = found;
+      return { error: "exists", status: 200, code: "exists" }; // nothing to write
+    }
+    const now = new Date().toISOString();
+    const title = String(rec.name || "Recording").replace(/\.[a-z0-9]{2,5}$/i, "").trim() || "Recording";
+    item = normalizeItem({
+      id: `wq_${rec.id}`.slice(0, 120),
+      flow: 2,
+      creatorEmail: mail,
+      creatorName: creatorName || "",
+      title,
+      status: "under_review",
+      raw: { recordingId: rec.id, name: rec.name, mediaKey: rec.mediaKey, size: rec.size, mime: rec.mime, uploadedAt: rec.uploadedAt || now },
+      createdAt: now,
+      updatedAt: now
+    });
+    logEvent(item, { email: actorEmail, isOwner: false }, "raw_uploaded", { note: rec.name || "" });
+    items.unshift(item);
+    return items;
+  });
+  return item;
+}
+
+/** Creator deleted a raw recording: drop its queue item if Lucky never uploaded a cut, else keep the record. */
+export async function detachRawQueueItem(env, creatorEmail, recordingId, actorEmail) {
+  const mail = normEmail(creatorEmail);
+  if (!mail || !recordingId) return;
+  await updateWorkflowDoc(env, actorEmail, (items) => {
+    const idx = items.findIndex((x) => x.raw && x.raw.recordingId === recordingId && x.creatorEmail === mail);
+    if (idx < 0) return { error: "none", status: 200, code: "none" };
+    const item = items[idx];
+    if (!item.versions || !item.versions.length) {
+      items.splice(idx, 1);
+    } else {
+      items[idx] = { ...item, raw: { ...item.raw, deleted: true }, updatedAt: new Date().toISOString() };
+      logEvent(items[idx], { email: actorEmail }, "raw_deleted", {});
+    }
+    return items;
+  });
+}
+
+/**
+ * What a creator may see of their own item: the final cut only once the admin has sent it
+ * (Client Review / Completed), and none of the internal admin → editor feedback.
+ */
+export function creatorSafeItem(item) {
+  const visible = item.status === "client_review" || item.status === "completed";
+  const latest = latestVersion(item);
+  return {
+    id: item.id,
+    flow: 2,
+    creatorEmail: item.creatorEmail,
+    creatorName: item.creatorName,
+    title: item.title,
+    raw: item.raw,
+    status: item.status,
+    videoUrl: visible && latest ? latest.videoUrl : "",
+    versions: visible && latest ? [latest] : [],
+    feedback: item.feedback && item.feedback.from === "creator" ? item.feedback : null,
+    creatorApproval: item.creatorApproval,
+    meta: item.status === "completed" ? item.meta : null,
+    history: (item.history || []).filter((h) => h.role === "creator"),
+    completedAt: item.completedAt,
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt
   };
 }
 
@@ -279,11 +486,12 @@ export function canMutateEditorUpload(actor, item) {
   return false;
 }
 
-export function canReviewItem(actor, item) {
-  if (!actor || !item) return false;
-  if (actor.isOwner) return true;
-  // Lucky's Approval & Review desk can approve / request changes across the pool.
-  if (actor.isLucky) return true;
-  if (actor.isCreator && item.creatorEmail === actor.email) return true;
-  return false;
+/** desk336: only the Main Admin (Control owner / super admin) reviews cuts and sends them to creators. */
+export function canAdminReview(actor) {
+  return !!(actor && actor.isOwner);
+}
+
+/** Only the creator the video belongs to approves it or asks for changes. */
+export function canCreatorDecide(actor, item) {
+  return !!(actor && item && actor.email && normEmail(item.creatorEmail) === normEmail(actor.email));
 }
