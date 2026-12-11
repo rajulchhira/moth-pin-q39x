@@ -2736,3 +2736,22 @@ body.crm-body {
   .crm-lib-viewer-desc { max-height: none; overflow: visible; }
 }
 /* cache-bust desk357 */
+
+/* desk361: Cancel on upload rows */
+.crm-upload-cancel {
+  flex-shrink: 0;
+  margin-left: 10px;
+  padding: 3px 10px;
+  border: 1px solid rgba(220, 38, 38, 0.35);
+  border-radius: 999px;
+  background: rgba(220, 38, 38, 0.06);
+  color: #dc2626;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.crm-upload-cancel:hover { background: rgba(220, 38, 38, 0.14); }
+.crm-upload-row.is-cancelled { opacity: 0.6; }
+.crm-upload-row.is-cancelled .crm-upload-progress-head span { color: #b45309; }
+/* cache-bust desk361 */

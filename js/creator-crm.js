@@ -1161,7 +1161,7 @@
     return !!(uploads.recordings || uploads.scripts);
   }
 
-  function uploadRowHTML(f) {
+  function uploadRowHTML(f, kind, i) {
     const pct = f.state === "done" || f.state === "saving"
       ? 100
       : (f.size ? Math.min(100, Math.floor((f.loaded / f.size) * 100)) : 0);
@@ -1169,12 +1169,19 @@
       : f.state === "saving" ? "Saving…"
         : f.state === "done" ? "Done"
           : f.state === "error" ? "Failed"
-            : `${pct}%`;
+            : f.state === "cancelled" ? "Cancelled"
+              : `${pct}%`;
     const meta = f.state === "error"
       ? esc(f.error || "Upload failed")
-      : `${esc(fmtBytes(Math.min(f.loaded, f.size)))} of ${esc(fmtBytes(f.size))}`;
+      : f.state === "cancelled"
+        ? "Upload cancelled — this video was not saved."
+        : `${esc(fmtBytes(Math.min(f.loaded, f.size)))} of ${esc(fmtBytes(f.size))}`;
+    // desk361: a video can be cancelled while it waits or uploads (not once it is being saved).
+    const cancel = f.ctrl && (f.state === "queued" || f.state === "uploading")
+      ? `<button type="button" class="crm-upload-cancel" data-upload-cancel="${esc(kind)}" data-upload-index="${i}" aria-label="Cancel uploading ${esc(f.name)}">Cancel</button>`
+      : "";
     return `<li class="crm-upload-row is-${esc(f.state)}">
-      <div class="crm-upload-progress-head"><b title="${esc(f.name)}">${esc(f.name)}</b><span>${esc(status)}</span></div>
+      <div class="crm-upload-progress-head"><b title="${esc(f.name)}">${esc(f.name)}</b><span>${esc(status)}</span>${cancel}</div>
       <div class="crm-upload-bar" role="progressbar" aria-label="${esc(f.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>
       <div class="crm-upload-progress-meta">${meta}</div>
     </li>`;
@@ -1186,9 +1193,13 @@
     const [one, many] = UPLOAD_NOUN[kind];
     const total = u.files.length;
     const done = u.files.filter((f) => f.state === "done").length;
+    const open = u.files.filter((f) => f.ctrl && (f.state === "queued" || f.state === "uploading")).length;
+    const cancelAll = open > 1
+      ? `<button type="button" class="crm-upload-cancel" data-upload-cancel="${esc(kind)}" data-upload-index="all">Cancel all</button>`
+      : "";
     return `<div class="crm-upload-progress">
-      <div class="crm-upload-progress-head"><b>Uploading ${total} ${total === 1 ? one : many}</b><span>${done} of ${total} done</span></div>
-      <ul class="crm-upload-rows">${u.files.map(uploadRowHTML).join("")}</ul>
+      <div class="crm-upload-progress-head"><b>Uploading ${total} ${total === 1 ? one : many}</b><span>${done} of ${total} done</span>${cancelAll}</div>
+      <ul class="crm-upload-rows">${u.files.map((f, i) => uploadRowHTML(f, kind, i)).join("")}</ul>
       <p class="crm-upload-progress-note">Keep this page open until the upload finishes.</p>
     </div>`;
   }
@@ -1196,6 +1207,33 @@
   function paintUpload(kind) {
     const box = document.getElementById(UPLOAD_BOX[kind]);
     if (box) box.innerHTML = uploadPanelHTML(kind);
+  }
+
+  /* desk361: Cancel (one video) / Cancel all on the upload rows. */
+  let uploadCancelBound = false;
+  function bindUploadCancel() {
+    if (uploadCancelBound) return;
+    uploadCancelBound = true;
+    document.addEventListener("click", (e) => {
+      const btn = e.target && e.target.closest ? e.target.closest("[data-upload-cancel]") : null;
+      if (!btn) return;
+      e.preventDefault();
+      const kind = btn.getAttribute("data-upload-cancel");
+      const u = uploads[kind];
+      if (!u) return;
+      const which = btn.getAttribute("data-upload-index");
+      const targets = which === "all" ? u.files : [u.files[Number(which)]].filter(Boolean);
+      const open = targets.filter((f) => f.ctrl && (f.state === "queued" || f.state === "uploading"));
+      if (!open.length) return;
+      const msg = open.length === 1 ? `Cancel uploading “${open[0].name}”?` : `Cancel uploading ${open.length} videos?`;
+      if (!confirm(msg)) return;
+      for (const f of open) {
+        if (!(f.state === "queued" || f.state === "uploading")) continue; // finished while the confirm was open
+        if (f.state === "queued") f.state = "cancelled";
+        f.ctrl.abort();
+      }
+      paintUpload(kind);
+    });
   }
 
   function warnLeaveDuringUpload(e) {
@@ -1208,10 +1246,15 @@
    * Upload `files` with `concurrency` workers. `work(file, entry, onProgress)` does the upload +
    * register for one file. Returns the entries (each ends "done" or "error").
    */
-  async function runUploads(kind, files, work, concurrency) {
+  async function runUploads(kind, files, work, concurrency, opts) {
+    const cancellable = !!(opts && opts.cancellable) && typeof AbortController === "function";
     uploads[kind] = {
-      files: files.map((f) => ({ name: f.name || "file", size: Number(f.size) || 0, loaded: 0, state: "queued", error: "" }))
+      files: files.map((f) => ({
+        name: f.name || "file", size: Number(f.size) || 0, loaded: 0, state: "queued", error: "",
+        ctrl: cancellable ? new AbortController() : null
+      }))
     };
+    bindUploadCancel();
     window.addEventListener("beforeunload", warnLeaveDuringUpload);
     paintUpload(kind);
     // Throttled repaint with a trailing paint, so the last progress update is never dropped.
@@ -1233,10 +1276,12 @@
       while (next < files.length) {
         const i = next++;
         const entry = entries[i];
+        if (entry.state === "cancelled") continue; // cancelled while waiting
         entry.state = "uploading";
         tick(true);
         try {
           await work(files[i], entry, (frac) => {
+            if (entry.state === "cancelled") return;
             entry.loaded = Math.round(entry.size * Math.max(0, Math.min(1, frac)));
             if (frac >= 1) entry.state = "saving";
             tick(frac >= 1);
@@ -1244,8 +1289,12 @@
           entry.loaded = entry.size;
           entry.state = "done";
         } catch (err) {
-          entry.state = "error";
-          entry.error = String(err && err.message || "Upload failed");
+          if (entry.ctrl && entry.ctrl.signal.aborted) {
+            entry.state = "cancelled";
+          } else {
+            entry.state = "error";
+            entry.error = String(err && err.message || "Upload failed");
+          }
         }
         tick(true);
       }
@@ -2156,7 +2205,10 @@
         const id = studioUid("rec");
         const mediaKey = studioMediaKey(id, f.name || "take.mp4");
         const typed = f.type ? f : new File([f], f.name || "take.mp4", { type: "video/mp4" });
-        await putMediaRemote(mediaKey, typed, onProgress);
+        const signal = entry.ctrl ? entry.ctrl.signal : undefined;
+        await putMediaRemote(mediaKey, typed, onProgress, { signal });
+        // Cancelled right as the file finished: don't add it to Recording Submissions.
+        if (signal && signal.aborted) throw new Error("Media upload cancelled");
         entry.state = "saving";
         await registerRemoteStudioItem("recordings", staff.email, {
           id,
@@ -2167,7 +2219,7 @@
         });
         // Show each finished video in the list right away; the rows stay above it.
         paintStudioList("recordings", staff);
-      }, 2);
+      }, 2, { cancellable: true });
       // Parallel saves can answer out of order — re-read the final list once.
       await fetchRemoteStudio(staff.email).catch(() => {});
       // Only repaint if the creator is still on this view (they may have navigated away).
@@ -6153,3 +6205,4 @@
 /* cache-bust desk357: Content Library View popup */
 /* cache-bust desk359: Delete removes the raw recording too */
 /* cache-bust desk360: Approval & Review never stuck on Loading */
+/* cache-bust desk361: Cancel a raw video upload */
