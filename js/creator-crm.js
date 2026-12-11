@@ -1856,9 +1856,84 @@
     return `<div class="crm-lib-thumb crm-lib-thumb-ph" aria-hidden="true">${icon("clapper")}</div>`;
   }
 
+  /* desk357: Content Library → View opens a large popup: the video, the title and the full
+   * description (any length, line breaks kept) with Copy buttons — easy to read and to post. */
+  const libRowsById = new Map();
+
+  function closeLibraryViewer() {
+    const el = document.getElementById("crmLibViewer");
+    if (el) el.remove();
+    document.removeEventListener("keydown", onLibraryViewerKey);
+  }
+
+  function onLibraryViewerKey(e) {
+    if (e.key === "Escape") closeLibraryViewer();
+  }
+
+  function openLibraryViewer(id) {
+    const r = libRowsById.get(id);
+    if (!r) return;
+    closeLibraryViewer();
+    const url = r.videoUrl || "";
+    const same = isSameOriginMedia(url);
+    const playUrl = same ? url + (url.includes("?") ? "&" : "?") + "download=0" : url;
+    const video = !url ? `<div class="crm-lib-viewer-novideo">No video file</div>`
+      : same ? `<video src="${esc(playUrl)}" controls preload="metadata" playsinline></video>`
+        : `<a class="crm-btn crm-btn-ghost crm-btn-sm" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open video link</a>`;
+    const dl = url && same
+      ? `<a class="crm-btn crm-btn-ghost crm-btn-sm" href="${esc(url)}" download="${esc((r.title || "video") + ".mp4")}" rel="noopener" style="text-decoration:none">Download video</a>`
+      : "";
+    const tags = r.hashtags.length ? `<p class="crm-lib-viewer-tags">${esc(r.hashtags.join(" "))}</p>` : "";
+    const overlay = document.createElement("div");
+    overlay.id = "crmLibViewer";
+    overlay.className = "crm-course-overlay crm-script-viewer-overlay";
+    overlay.innerHTML = `
+      <div class="crm-course-popup crm-lib-viewer" role="dialog" aria-modal="true" aria-label="${esc(r.title)}">
+        <header class="crm-lib-viewer-head">
+          <h2>${esc(r.title)}</h2>
+          <div class="crm-file-actions">${dl}<button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-lib-close>Close</button></div>
+        </header>
+        <div class="crm-lib-viewer-body">
+          <div class="crm-lib-viewer-video">${video}</div>
+          <div class="crm-lib-viewer-text">
+            <section>
+              <div class="crm-lib-viewer-label"><span>Title</span><button type="button" class="crm-lib-copy" data-lib-copy="title">Copy</button></div>
+              <p class="crm-lib-viewer-title">${esc(r.title)}</p>
+            </section>
+            <section class="crm-lib-viewer-desc-wrap">
+              <div class="crm-lib-viewer-label"><span>Description</span><button type="button" class="crm-lib-copy" data-lib-copy="caption">Copy</button></div>
+              <div class="crm-lib-viewer-desc">${esc(r.caption || "No description.")}</div>
+              ${tags}
+            </section>
+          </div>
+        </div>
+      </div>`;
+    overlay.addEventListener("click", (e) => {
+      const t = e.target instanceof Element ? e.target : null;
+      if (e.target === overlay || (t && t.closest("[data-lib-close]"))) { closeLibraryViewer(); return; }
+      const copy = t && t.closest("[data-lib-copy]");
+      if (copy) {
+        const text = copy.getAttribute("data-lib-copy") === "title" ? r.title : [r.caption, r.hashtags.join(" ")].filter(Boolean).join("\n\n");
+        const done = () => { copy.textContent = "Copied"; setTimeout(() => { copy.textContent = "Copy"; }, 1500); };
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => {});
+      }
+    });
+    document.body.appendChild(overlay);
+    document.addEventListener("keydown", onLibraryViewerKey);
+  }
+
+  document.addEventListener("click", (e) => {
+    const btn = e.target instanceof Element ? e.target.closest("[data-lib-view]") : null;
+    if (!btn) return;
+    e.preventDefault();
+    openLibraryViewer(btn.getAttribute("data-lib-view"));
+  });
+
   function renderContentLibrary(root, s) {
     const loaded = workflowCached(s.email).loaded;
     const rows = studioLibrary(s.email);
+    libRowsById.clear();
+    rows.forEach((r) => libRowsById.set(r.id, r));
     const body = !loaded
       ? `<tr><td colspan="5" class="crm-sheet-empty">Loading content library…</td></tr>`
       : rows.length
@@ -1866,7 +1941,7 @@
           const url = r.videoUrl || "";
           const sameOrigin = isSameOriginMedia(url);
           const watch = url
-            ? `<a class="crm-btn crm-btn-ghost crm-btn-sm" href="${esc(sameOrigin ? url + (url.includes("?") ? "&" : "?") + "download=0" : url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">View</a>`
+            ? `<button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-lib-view="${esc(r.id)}">View</button>`
             : "";
           const dl = url && sameOrigin
             ? `<a class="crm-btn crm-btn-ghost crm-btn-sm" href="${esc(url)}" download="${esc((r.title || "video") + ".mp4")}" rel="noopener" style="text-decoration:none">Download</a>`
@@ -6046,3 +6121,4 @@
 /* cache-bust desk353: Completed form + client decision beside Actions */
 /* cache-bust desk354: Client column in Approval & Review */
 /* cache-bust desk355: Deny without a reason */
+/* cache-bust desk357: Content Library View popup */
