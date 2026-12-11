@@ -1018,6 +1018,37 @@
     }
   }
 
+  /* ---------- Recording upload progress (desk328) ---------- */
+  // Survives re-renders (e.g. switching views and back) while an upload is running.
+  let recUpload = null; // { index, count, name, fileLoaded, fileSize, doneBytes, totalBytes }
+
+  function recUploadHTML() {
+    if (!recUpload) return "";
+    const u = recUpload;
+    const loaded = Math.min(u.totalBytes, u.doneBytes + u.fileLoaded);
+    const pct = u.totalBytes ? Math.min(100, Math.floor((loaded / u.totalBytes) * 100)) : 0;
+    const label = u.saving
+      ? "Saving…"
+      : `Uploading ${u.count > 1 ? `${u.index + 1} of ${u.count}` : "video"}`;
+    return `<div class="crm-upload-progress">
+      <div class="crm-upload-progress-head"><b>${esc(label)}</b><span>${pct}%</span></div>
+      <div class="crm-upload-bar" role="progressbar" aria-label="Upload progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>
+      <div class="crm-upload-progress-meta" title="${esc(u.name)}">${esc(u.name)} · ${esc(fmtBytes(Math.min(u.fileLoaded, u.fileSize)))} of ${esc(fmtBytes(u.fileSize))}</div>
+      <p class="crm-upload-progress-note">Keep this page open until the upload finishes.</p>
+    </div>`;
+  }
+
+  function paintRecUpload() {
+    const box = $("#crmStudioRecUpload");
+    if (box) box.innerHTML = recUploadHTML();
+  }
+
+  function warnLeaveDuringUpload(e) {
+    if (!recUpload) return;
+    e.preventDefault();
+    e.returnValue = "";
+  }
+
   function renderRecordings(root, s) {
     const cached = remoteStudioCached(s.email);
     const rows = studioRecordings(s.email);
@@ -1031,6 +1062,7 @@
           <span class="crm-studio-count">${cached.loaded ? rows.length : "…"} file${rows.length === 1 ? "" : "s"}</span>
         </div>
         ${dropzoneHTML("recordings", VIDEO_ACCEPT, "Accepts mp4, webm, mov, and other video files")}
+        <div id="crmStudioRecUpload" aria-live="polite">${recUploadHTML()}</div>
         <div class="crm-file-panel" id="crmStudioRecordingsList">${cached.loaded ? fileListHTML("recordings", rows) : `<div class="crm-file-empty">Loading recordings…</div>`}</div>
       </section>
     </div>`;
@@ -1239,22 +1271,38 @@
         return;
       }
       if (rejected) alert(`${rejected} file(s) skipped — video formats only.`);
-      const root = $("#crmView");
-      if (root) {
-        const panel = $("#crmStudioRecordingsList");
-        if (panel) panel.innerHTML = `<div class="crm-file-empty">Uploading ${accepted.length} recording${accepted.length === 1 ? "" : "s"}…</div>`;
+      if (recUpload) {
+        alert("An upload is already in progress. Please wait for it to finish.");
+        return;
       }
+      const totalBytes = accepted.reduce((n, f) => n + (Number(f.size) || 0), 0);
+      recUpload = { index: 0, count: accepted.length, name: accepted[0].name || "video", fileLoaded: 0, fileSize: Number(accepted[0].size) || 0, doneBytes: 0, totalBytes, saving: false };
+      window.addEventListener("beforeunload", warnLeaveDuringUpload);
+      paintRecUpload();
+      let lastPaint = 0;
       try {
         if (typeof mediaRemoteReady !== "function" || typeof putMediaRemote !== "function") {
           throw new Error("Media upload is not available in this build");
         }
         const ready = await mediaRemoteReady();
         if (!ready) throw new Error(RECORDINGS_MEDIA_MISSING_MSG);
-        for (const f of accepted) {
+        for (let i = 0; i < accepted.length; i += 1) {
+          const f = accepted[i];
+          const size = Number(f.size) || 0;
+          Object.assign(recUpload, { index: i, name: f.name || "video", fileLoaded: 0, fileSize: size, saving: false });
+          paintRecUpload();
           const id = studioUid("rec");
           const mediaKey = studioMediaKey(id, f.name || "take.mp4");
           const typed = f.type ? f : new File([f], f.name || "take.mp4", { type: "video/mp4" });
-          await putMediaRemote(mediaKey, typed);
+          await putMediaRemote(mediaKey, typed, (frac) => {
+            if (!recUpload) return;
+            recUpload.fileLoaded = Math.round(size * Math.max(0, Math.min(1, frac)));
+            const now = Date.now();
+            if (now - lastPaint > 120 || frac >= 1) { lastPaint = now; paintRecUpload(); }
+          });
+          recUpload.fileLoaded = size;
+          recUpload.saving = true;
+          paintRecUpload();
           await registerRemoteStudioItem("recordings", staff.email, {
             id,
             name: f.name || "take.mp4",
@@ -1262,6 +1310,16 @@
             mime: typed.type || "video/mp4",
             mediaKey
           });
+          recUpload.doneBytes += size;
+          recUpload.fileLoaded = 0;
+          // Show each finished video in the list right away; the bar stays above it.
+          const list = $("#crmStudioRecordingsList");
+          if (list) {
+            const rows = studioRecordings(staff.email);
+            list.innerHTML = fileListHTML("recordings", rows);
+            const count = list.closest(".crm-section")?.querySelector(".crm-studio-count");
+            if (count) count.textContent = `${rows.length} file${rows.length === 1 ? "" : "s"}`;
+          }
         }
       } catch (err) {
         const raw = String(err && err.message || "");
@@ -1269,8 +1327,12 @@
           ? RECORDINGS_MEDIA_MISSING_MSG
           : (raw || "Upload failed");
         alert(msg);
+      } finally {
+        recUpload = null;
+        window.removeEventListener("beforeunload", warnLeaveDuringUpload);
       }
-      renderRecordings($("#crmView"), staff);
+      // Only repaint if the creator is still on this view (they may have navigated away).
+      if (currentView() === "recording-submissions") renderRecordings(rootForStudio(), staff);
       return;
     }
     if (kind === "study") {
@@ -5143,3 +5205,4 @@
 /* cache-bust desk321: single Scripts lead line + View (PDF/DOCX) for scripts */
 /* cache-bust desk323: expose openScriptViewer for Lucky Studio */
 /* cache-bust desk324: Scripts line inside the card for every sub-admin CRM */
+/* cache-bust desk328: recording upload progress bar */

@@ -1600,6 +1600,50 @@ body.crm-body {
 .crm-file-panel {
   margin-top: 14px;
 }
+/* desk328: Recording Submissions upload progress */
+.crm-upload-progress {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--crm-line);
+  border-radius: 12px;
+  background: var(--crm-panel);
+}
+.crm-upload-progress-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 0.9rem;
+}
+.crm-upload-progress-head span { font-weight: 800; font-variant-numeric: tabular-nums; }
+.crm-upload-bar {
+  margin-top: 10px;
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(148, 163, 184, 0.25);
+}
+.crm-upload-bar > span {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--crm-blue), #7c6cf0);
+  transition: width 0.2s ease;
+}
+.crm-upload-progress-meta {
+  margin-top: 8px;
+  font-size: 0.8rem;
+  color: var(--crm-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.crm-upload-progress-note {
+  margin: 4px 0 0;
+  font-size: 0.76rem;
+  color: var(--crm-muted);
+}
 .crm-file-empty {
   padding: 22px 12px;
   text-align: center;

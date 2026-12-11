@@ -24,8 +24,8 @@ import {
   readStudioMediaObject,
   resolveStudioActor,
   resolveStudioDownloadType,
-  withDownloadPaths,
-  writeStudioDoc
+  updateStudioDoc,
+  withDownloadPaths
 } from "../../_shared/creator-studio.js";
 import { normEmail } from "../../_shared/staff-auth.js";
 import { parseJsonBody, socialCors, socialJson } from "../../_shared/social-auth.js";
@@ -186,14 +186,16 @@ async function handler(event) {
         return socialJson(event, { ok: false, error: "Invalid studio item (mediaKey must be creator-studio/...)", code: "bad_input" }, 400);
       }
 
-      const current = await readStudioDoc(event.env, creatorEmail);
-      const doc = current.doc || emptyStudioDoc();
-      const list = kindList(doc, kind).slice();
-      const idx = list.findIndex((r) => r.id === item.id);
-      if (idx >= 0) list[idx] = item;
-      else list.unshift(item);
-      setKindList(doc, kind, list);
-      const saved = await writeStudioDoc(event.env, creatorEmail, doc, actor.email);
+      // desk328: conditional read-modify-write so concurrent uploads never drop each other.
+      const { saved } = await updateStudioDoc(event.env, creatorEmail, actor.email, (current) => {
+        const doc = { ...current };
+        const list = kindList(doc, kind).slice();
+        const idx = list.findIndex((r) => r.id === item.id);
+        if (idx >= 0) list[idx] = item;
+        else list.unshift(item);
+        setKindList(doc, kind, list);
+        return doc;
+      });
       const payload = withDownloadPaths(saved, creatorEmail);
       return socialJson(event, {
         ok: true,
@@ -209,17 +211,21 @@ async function handler(event) {
       const creatorEmail = normEmail(body.creatorEmail || qs.creatorEmail || actor.email);
       const id = String(body.id || qs.id || "").trim();
       if (!id) return socialJson(event, { ok: false, error: "Missing id", code: "bad_input" }, 400);
-      const current = await readStudioDoc(event.env, creatorEmail);
-      const list = kindList(current.doc, kind);
-      const item = list.find((r) => r.id === id);
-      if (!item) return socialJson(event, { ok: false, error: "Not found", code: "not_found" }, 404);
-      if (!canDeleteStudioItem(actor, creatorEmail, item)) {
-        return socialJson(event, { ok: false, error: "Forbidden", code: "forbidden" }, 403);
+      // desk328: remove exactly this id from a fresh copy (retry on concurrent edits).
+      let item = null;
+      const result = await updateStudioDoc(event.env, creatorEmail, actor.email, (current) => {
+        const list = kindList(current, kind);
+        item = list.find((r) => r.id === id) || null;
+        if (!item) return { error: "Not found", code: "not_found", status: 404 };
+        if (!canDeleteStudioItem(actor, creatorEmail, item)) return { error: "Forbidden", code: "forbidden", status: 403 };
+        const doc = { ...current };
+        setKindList(doc, kind, list.filter((r) => r.id !== id));
+        return doc;
+      });
+      if (result.stop) {
+        return socialJson(event, { ok: false, error: result.stop.error, code: result.stop.code }, result.stop.status);
       }
-      const next = list.filter((r) => r.id !== id);
-      const doc = { ...current.doc };
-      setKindList(doc, kind, next);
-      const saved = await writeStudioDoc(event.env, creatorEmail, doc, actor.email);
+      const saved = result.saved;
       await deleteStudioMedia(event.env, item.mediaKey);
       return socialJson(event, {
         ok: true,
