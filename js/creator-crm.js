@@ -843,8 +843,13 @@
     return "other";
   }
 
+  function onScriptViewerKey(e) {
+    if (e.key === "Escape") closeScriptViewer();
+  }
+
   function closeScriptViewer() {
     $("#crmScriptViewer")?.remove();
+    document.removeEventListener("keydown", onScriptViewerKey);
     if (scriptViewerUrl) {
       URL.revokeObjectURL(scriptViewerUrl);
       scriptViewerUrl = "";
@@ -861,13 +866,16 @@
     const overlay = document.createElement("div");
     overlay.id = "crmScriptViewer";
     overlay.className = "crm-course-overlay crm-script-viewer-overlay";
-    const dlAttr = downloadPath ? ` data-download-path="${esc(downloadPath)}"` : "";
+    // A plain link works on every page (Lucky Studio doesn't bind the CRM click handlers).
+    const dlBtn = downloadPath
+      ? `<a class="crm-btn crm-btn-ghost crm-btn-sm" href="${esc(downloadPath)}" download="${esc(name || "script")}" rel="noopener" style="text-decoration:none">Download</a>`
+      : `<button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-studio-dl="scripts" data-id="${esc(id)}" data-name="${esc(name)}">Download</button>`;
     overlay.innerHTML = `
       <div class="crm-course-popup crm-script-viewer" role="dialog" aria-modal="true" aria-label="${esc(name || "Script")}">
         <header class="crm-course-popup-head">
           <h2 title="${esc(name)}">${esc(name || "Script")}</h2>
           <div class="crm-file-actions">
-            <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-studio-dl="scripts" data-id="${esc(id)}" data-name="${esc(name)}"${dlAttr}>Download</button>
+            ${dlBtn}
             <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-script-viewer-close>Close</button>
           </div>
         </header>
@@ -877,6 +885,7 @@
       if (e.target === overlay || (e.target instanceof Element && e.target.closest("[data-script-viewer-close]"))) closeScriptViewer();
     });
     document.body.appendChild(overlay);
+    document.addEventListener("keydown", onScriptViewerKey);
     try {
       const blob = await fetchScriptBlob(id, downloadPath);
       if (!$("#crmScriptViewer")) return;
@@ -5114,7 +5123,9 @@
     isOwnerMounted: () => isOwnerDesk(),
     ownerHasFullEdit,
     usesLuckyStudio,
-    renderShell
+    renderShell,
+    openScriptViewer,
+    SCRIPTS_LEAD
   };
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
@@ -5129,3 +5140,4 @@
 /* cache-bust desk318: owner Scripts reuse crm-dropzone + Post/Cancel */
 /* cache-bust desk319: script uploads fall back to SALES KV when MEDIA unbound */
 /* cache-bust desk321: single Scripts lead line + View (PDF/DOCX) for scripts */
+/* cache-bust desk323: expose openScriptViewer for Lucky Studio */
