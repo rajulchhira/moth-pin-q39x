@@ -864,3 +864,38 @@ body.lucky-studio-body .lucky-upload-progress .crm-upload-progress-head span { d
 body.lucky-studio-body .lucky-upload-cancel,
 body.lucky-studio-body [data-lucky-upload-clear] { padding: 3px 10px; font-size: 0.74rem; min-height: 0; }
 body.lucky-studio-body .crm-upload-row.is-cancelled { opacity: 0.6; }
+
+/* desk340: status pill in the editing queue — solid colours, readable in dark and light */
+body.lucky-studio-body .lucky-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  opacity: 1;
+  border: 1px solid transparent;
+}
+body.lucky-studio-body .lucky-status::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+/* Under Review — amber */
+body.lucky-studio-body .lucky-status-under_review { background: rgba(245, 158, 11, 0.2); border-color: rgba(251, 191, 36, 0.6); color: #fcd34d; }
+/* Editing — sky blue */
+body.lucky-studio-body .lucky-status-editing { background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.6); color: #7dd3fc; }
+/* Client Review — violet */
+body.lucky-studio-body .lucky-status-client_review { background: rgba(139, 92, 246, 0.22); border-color: rgba(167, 139, 250, 0.65); color: #c4b5fd; }
+/* Completed — green */
+body.lucky-studio-body .lucky-status-completed { background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.6); color: #6ee7b7; }
+html[data-crm-theme="light"] body.lucky-studio-body .lucky-status-under_review { background: #fef3c7; border-color: #f59e0b; color: #92400e; }
+html[data-crm-theme="light"] body.lucky-studio-body .lucky-status-editing { background: #e0f2fe; border-color: #0ea5e9; color: #075985; }
+html[data-crm-theme="light"] body.lucky-studio-body .lucky-status-client_review { background: #ede9fe; border-color: #8b5cf6; color: #5b21b6; }
+html[data-crm-theme="light"] body.lucky-studio-body .lucky-status-completed { background: #d1fae5; border-color: #10b981; color: #065f46; }
+body.lucky-studio-body .lucky-queue-row .lucky-file-actions { align-items: center; }
