@@ -1474,7 +1474,7 @@
    * Both rows read the same queue item: the raw row is "Editing" once the admin approved it,
    * the edit row exists once Lucky's edit is in Post Review or later. */
   const RAW_MENU = ["under_review", "editing"];
-  const EDIT_MENU = ["post_review", "client_review"];
+  const EDIT_MENU = ["post_review", "client_review", "completed"]; // desk353: + Completed (title / description form)
   const EDIT_STAGES = ["post_review", "client_review", "completed"];
 
   function approvalCreatorName(st, x) {
@@ -1504,7 +1504,7 @@
   /** Under the edit row's status: what the creator decided in Client Review (desk345). */
   function approvalClientDecisionHTML(row) {
     const x = row.x;
-    if (row.kind !== "edit" || x.status !== "client_review") return "";
+    if (row.kind !== "edit" || (x.status !== "client_review" && x.status !== "completed")) return "";
     const v = row.cut ? row.cut.n : 0;
     if (x.creatorApproval && x.creatorApproval.version === v) {
       return `<span class="ad-ap-decision ad-ap-decision-ok">Client: Approved</span>`;
@@ -1516,7 +1516,7 @@
   }
 
   function approvalStatusSelectHTML(row) {
-    const menu = row.kind === "raw" ? RAW_MENU : (EDIT_MENU.includes(row.status) ? EDIT_MENU : [row.status]);
+    const menu = row.kind === "raw" ? RAW_MENU : EDIT_MENU;
     const opts = menu.map((k) => `<option value="${k}"${k === row.status ? " selected" : ""}>${esc(WORKFLOW_STATUS_LABEL[k] || k)}</option>`).join("");
     return `<select class="ad-ap-status ad-ap-status-${esc(row.status)}" data-ap-status aria-label="Status of ${esc(row.title)}">${opts}</select>`;
   }
@@ -1555,6 +1555,18 @@
     return `<div class="ad-ap-panel ad-ap-view">${body}<button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-ap-close>Close</button></div>`;
   }
 
+  /** desk353: Completed → title + description; the edit then goes to the creator's Content Library. */
+  function approvalCompleteFormHTML(row) {
+    const m = row.x.meta || {};
+    return `<form class="ad-ap-panel crm-eq-form" data-ap-form="completed" data-key="${esc(row.key)}">
+      <p class="ad-ap-panel-title">Mark Completed — the video, title and description go to the creator's Content Library</p>
+      <label>Video title<input name="title" required maxlength="200" value="${esc(m.title || row.title || "")}"></label>
+      <label>Video description<textarea name="description" rows="4" required maxlength="5000">${esc(m.description || "")}</textarea></label>
+      <div class="ad-ap-panel-actions"><button type="submit" class="crm-btn crm-btn-primary crm-btn-sm">Mark Completed</button>
+      <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-ap-close>Cancel</button></div>
+    </form>`;
+  }
+
   function paintAdminApproval() {
     const st = adminApproval;
     if (!st || !st.host || !st.host.isConnected) return;
@@ -1572,17 +1584,18 @@
     const chip = (k, label) => `<button type="button" class="ad-ap-chip${st.filter === k ? " on" : ""}${k !== "all" ? " ad-ap-chip-" + k : ""}" data-ap-filter="${k}">${esc(label)} <b>${counts[k] || 0}</b></button>`;
     const rows = list.map((row) => {
       const name = approvalCreatorName(st, row.x);
-      const open = st.open && st.open.key === row.key;
+      const open = st.open && st.open.key === row.key ? st.open.kind || "view" : "";
       return `<tr data-key="${esc(row.key)}"${open ? ' class="is-open"' : ""}>
           <td class="ad-ap-creator"><span class="ad-ap-avatar" aria-hidden="true">${esc(String(name).trim().charAt(0).toUpperCase() || "?")}</span><b>${esc(name)}</b></td>
           <td class="crm-eq-title"><b>${esc(row.title)}</b>${approvalNotesHTML(row)}</td>
-          <td class="ad-ap-status-cell">${approvalStatusSelectHTML(row)}${approvalClientDecisionHTML(row)}</td>
+          <td class="ad-ap-status-cell">${approvalStatusSelectHTML(row)}</td>
           <td class="ad-ap-actions">
-            <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm${open ? " on" : ""}" data-ap-view>View</button>
+            <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm${open === "view" ? " on" : ""}" data-ap-view>View</button>
             ${approvalDownloadHTML(row)}
             <button type="button" class="crm-btn crm-btn-sm ad-ap-delete" data-ap-delete>Delete</button>
+            ${approvalClientDecisionHTML(row)}
           </td>
-        </tr>${open ? `<tr class="ad-ap-panel-row"><td colspan="4">${approvalViewHTML(row)}</td></tr>` : ""}`;
+        </tr>${open ? `<tr class="ad-ap-panel-row"><td colspan="4">${open === "complete" ? approvalCompleteFormHTML(row) : approvalViewHTML(row)}</td></tr>` : ""}`;
     }).join("");
     st.host.innerHTML = `<div class="ad-approval">
       <div class="ad-ap-chips" role="toolbar" aria-label="Filter by status">
@@ -1664,7 +1677,7 @@
       const row = tr ? approvalRowByKey(tr.getAttribute("data-key")) : null;
       if (!row) return;
       if (t.closest("[data-ap-view]")) {
-        st.open = st.open && st.open.key === row.key ? null : { key: row.key };
+        st.open = st.open && st.open.key === row.key && st.open.kind === "view" ? null : { key: row.key, kind: "view" };
         paintAdminApproval();
         return;
       }
@@ -1691,10 +1704,34 @@
         if (to === "editing" && x.status !== "under_review") return; // already past Under Review
         if (to === "under_review" && !confirm(`Move “${row.title}” back to Under Review? Lucky won't see it until you move it to Editing again.${latestCut(x) && x.status !== "editing" ? "\n\nLucky's edit row is hidden until then." : ""}`)) return;
       } else {
+        if (to === "completed") {
+          const cut = latestCut(x);
+          if (!cut || !x.creatorApproval || x.creatorApproval.version !== cut.n) {
+            alert(`The creator hasn't approved “${row.title}” yet.\n\nIt can be marked Completed once the creator presses Approve in Client Review.`);
+            return;
+          }
+          adminApproval.open = { key: row.key, kind: "complete" };
+          paintAdminApproval();
+          adminApproval.host.querySelector('[data-ap-form="completed"] textarea[name="description"]')?.focus();
+          return;
+        }
         if (to === "client_review" && !confirm(`Send Lucky's edit “${row.title}” to the creator for review?`)) return;
         if (to === "post_review" && !confirm(`Move Lucky's edit “${row.title}” back to Post Review? The creator stops seeing it.`)) return;
       }
       approvalSend("PATCH", { id: x.id, action: "set_status", status: to }, "Could not change the status");
+    });
+    host.addEventListener("submit", (e) => {
+      const form = e.target instanceof Element ? e.target.closest('form[data-ap-form="completed"]') : null;
+      if (!form) return;
+      e.preventDefault();
+      const row = approvalRowByKey(form.getAttribute("data-key"));
+      if (!row) return;
+      const fd = new FormData(form);
+      const title = String(fd.get("title") || "").trim();
+      const description = String(fd.get("description") || "").trim();
+      if (!title || !description) return;
+      form.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+      approvalSend("PATCH", { id: row.x.id, action: "set_status", status: "completed", meta: { title, description } }, "Could not mark the video Completed");
     });
   }
 
@@ -1834,7 +1871,7 @@
           const url = r.videoUrl || "";
           const sameOrigin = isSameOriginMedia(url);
           const watch = url
-            ? `<a class="crm-btn crm-btn-ghost crm-btn-sm" href="${esc(sameOrigin ? url + (url.includes("?") ? "&" : "?") + "download=0" : url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">Watch</a>`
+            ? `<a class="crm-btn crm-btn-ghost crm-btn-sm" href="${esc(sameOrigin ? url + (url.includes("?") ? "&" : "?") + "download=0" : url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">View</a>`
             : "";
           const dl = url && sameOrigin
             ? `<a class="crm-btn crm-btn-ghost crm-btn-sm" href="${esc(url)}" download="${esc((r.title || "video") + ".mp4")}" rel="noopener" style="text-decoration:none">Download</a>`
@@ -6011,3 +6048,4 @@
 /* cache-bust desk347: creator row + Lucky's edit row */
 /* cache-bust desk351: no lead line / Lucky's edit tag in Approval & Review */
 /* cache-bust desk352: desk351 URL was cached with the old file */
+/* cache-bust desk353: Completed form + client decision beside Actions */

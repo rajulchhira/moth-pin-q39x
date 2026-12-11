@@ -339,10 +339,9 @@ async function handler(event) {
             const meta = body.meta && typeof body.meta === "object" ? body.meta : {};
             const title = String(meta.title || "").trim().slice(0, 200);
             const description = String(meta.description || "").trim().slice(0, 5000);
-            const hashtags = normalizeHashtags(meta.hashtags);
+            const hashtags = normalizeHashtags(meta.hashtags); // desk353: optional — Control asks only title + description
             if (!title) return { error: "Add a video title", status: 400, code: "bad_input" };
             if (!description) return { error: "Add a video description", status: 400, code: "bad_input" };
-            if (!hashtags.length) return { error: "Add at least one hashtag", status: 400, code: "bad_input" };
             item.meta = { title, description, hashtags };
             item.completedAt = now;
             item.completedBy = actor.email;
@@ -412,7 +411,6 @@ async function handler(event) {
           const hashtags = normalizeHashtags(meta.hashtags);
           if (!title) return { error: "Add a video title", status: 400, code: "bad_input" };
           if (!description) return { error: "Add a video description", status: 400, code: "bad_input" };
-          if (!hashtags.length) return { error: "Add at least one hashtag", status: 400, code: "bad_input" };
           item.meta = { title, description, hashtags };
           item.status = "completed";
           item.completedAt = now;

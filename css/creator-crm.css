@@ -2675,3 +2675,12 @@ body.crm-body {
   font-size: 0.7rem; font-weight: 800; letter-spacing: 0.02em;
   background: rgba(225, 29, 116, 0.12); color: #be185d; border: 1px solid rgba(225, 29, 116, 0.28);
 }
+
+/* desk353: the creator's decision sits beside the Actions buttons */
+.ad-ap-actions .ad-ap-decision {
+  display: inline-flex; align-items: center; gap: 6px; vertical-align: middle;
+  font-size: 0.78rem; font-weight: 800; border-radius: 999px; padding: 5px 11px; border: 1px solid;
+}
+.ad-ap-actions .ad-ap-decision::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.ad-ap-actions .ad-ap-decision-note { display: block; margin-top: 6px; white-space: normal; max-width: 260px; }
+/* cache-bust desk353 */
