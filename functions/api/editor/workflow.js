@@ -28,6 +28,7 @@ import {
   creatorSafeItem,
   editorCanSee,
   findRawMatch,
+  isCreatorVideoRow,
   EDITOR_STATUSES,
   emptyWorkflowDoc,
   latestVersion,
@@ -78,11 +79,12 @@ function creatorDirectory(staffRows) {
 function scopedItems(actor, items) {
   const list = Array.isArray(items) ? items : [];
   if (!actor) return [];
-  if (actor.isOwner) return list;
+  // desk344: one row per video the creator uploaded (see isCreatorVideoRow).
+  if (actor.isOwner) return list.filter(isCreatorVideoRow);
   // Lucky / editors: every creator, but only videos the Main Admin moved past Under Review (desk342).
   if (actor.isEditor || actor.isLucky) return list.filter(editorCanSee);
   // desk336: creators see their own items only, without unsent cuts or internal admin feedback.
-  if (actor.isCreator) return list.filter((x) => x.creatorEmail === actor.email).map(creatorSafeItem);
+  if (actor.isCreator) return list.filter((x) => x.creatorEmail === actor.email && isCreatorVideoRow(x)).map(creatorSafeItem);
   return [];
 }
 
@@ -120,16 +122,25 @@ async function handler(event) {
     }
 
     if (event.httpMethod === "GET") {
-      // desk337: Lucky / the admin also see raw recordings uploaded before the queue existed.
-      if (actor.isOwner || actor.isLucky || actor.isEditor) {
+      // desk337 + desk344: every load syncs the queue with the creators' real Recording Submissions —
+      // missing recordings are added, recordings the creator no longer has leave the queue.
+      // The admin / Lucky sync every creator; a creator syncs their own.
+      if (actor.isOwner || actor.isLucky || actor.isEditor || actor.isCreator) {
         try {
           const staffNow = await readStaffDoc(event.env).catch(() => null);
-          const roster = creatorDirectory(staffNow && staffNow.doc && staffNow.doc.staff);
+          const roster = creatorDirectory(staffNow && staffNow.doc && staffNow.doc.staff)
+            .filter((c) => actor.isOwner || actor.isLucky || actor.isEditor || c.email === actor.email);
           const groups = await Promise.all(roster.map(async (c) => {
             const res = await readStudioDoc(event.env, c.email).catch(() => null);
-            return { creatorEmail: c.email, creatorName: c.name, recordings: (res && res.doc && res.doc.recordings) || [] };
+            return {
+              creatorEmail: c.email,
+              creatorName: c.name,
+              recordings: (res && res.doc && res.doc.recordings) || [],
+              // Only an index actually found in storage may remove rows (never on a read error).
+              authoritative: !!(res && res.ok && res.missing === null && res.doc && Array.isArray(res.doc.recordings))
+            };
           }));
-          if (groups.some((g) => g.recordings.length)) await backfillRawQueue(event.env, groups, actor.email);
+          if (groups.some((g) => g.recordings.length || g.authoritative)) await backfillRawQueue(event.env, groups, actor.email);
         } catch { /* the queue still loads; the next visit retries */ }
       }
       const wf = await readWorkflowDoc(event.env);
@@ -147,7 +158,7 @@ async function handler(event) {
       const creators = creatorDirectory(staffRes && staffRes.doc && staffRes.doc.staff);
       const items = scopedItems(actor, wf.doc.items);
       // desk342: Lucky's Under Review card still counts videos waiting for the admin (not in his list).
-      const itemStats = workflowStats(actor.isOwner || actor.isLucky || actor.isEditor ? wf.doc.items : items);
+      const itemStats = workflowStats(actor.isLucky || actor.isEditor ? wf.doc.items.filter(isCreatorVideoRow) : items);
       // desk336: one count per main status (Under Review / Editing / Client Review / Completed).
       const stats = {
         totalCreators: creators.length,
