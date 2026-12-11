@@ -5,6 +5,7 @@
  */
 
 import { readStaffDoc, salesKv } from "./catalog.js";
+import { mediaBucket } from "./media.js";
 import { isLuckyYadavStaff } from "./lucky-yadav.js";
 import { OWNER_EMAILS, normEmail } from "./staff-auth.js";
 import { readStaffSessionToken } from "./session.js";
@@ -81,33 +82,126 @@ export function normalizeWorkflowDoc(body, actorEmail) {
   };
 }
 
-export async function readWorkflowDoc(env) {
+/**
+ * desk333: like the Creator Studio index (desk328), the workflow doc lives in R2 when MEDIA
+ * is bound. SALES KV is eventually consistent, so read-modify-write on a stale copy could drop
+ * items (e.g. a delete right after several uploads). R2 is strongly consistent and supports
+ * etag-conditional writes; KV stays as the fallback (no MEDIA) and as a mirror.
+ * The key starts with "_" so /api/media can never serve it.
+ */
+export const EDITOR_WORKFLOW_R2_KEY = "_private/editor-workflow/v1.json";
+
+async function r2ObjectText(obj) {
+  if (!obj) return "";
+  if (typeof obj.text === "function") return obj.text();
+  const body = obj.body;
+  if (body == null) return "";
+  if (typeof body === "string") return body;
+  if (ArrayBuffer.isView(body) || body instanceof ArrayBuffer) return new TextDecoder().decode(body);
+  if (typeof body.arrayBuffer === "function") return new TextDecoder().decode(await body.arrayBuffer());
+  return String(body);
+}
+
+function parseWorkflowDoc(raw) {
+  const parsed = JSON.parse(raw);
+  const doc = normalizeWorkflowDoc(parsed, parsed?.updatedBy || "");
+  if (parsed?.updatedAt) doc.updatedAt = parsed.updatedAt;
+  if (parsed?.updatedBy) doc.updatedBy = String(parsed.updatedBy);
+  return doc;
+}
+
+async function readWorkflowDocFromKv(env) {
   const kv = salesKv(env);
   if (!kv) return { ok: false, missing: "kv", doc: emptyWorkflowDoc() };
   try {
     const raw = await kv.get(EDITOR_WORKFLOW_KV_KEY);
     if (!raw) return { ok: true, missing: "empty", doc: emptyWorkflowDoc() };
-    const parsed = JSON.parse(raw);
-    const doc = normalizeWorkflowDoc(parsed, parsed?.updatedBy || "");
-    if (parsed?.updatedAt) doc.updatedAt = parsed.updatedAt;
-    if (parsed?.updatedBy) doc.updatedBy = String(parsed.updatedBy);
-    return { ok: true, missing: null, doc };
+    return { ok: true, missing: null, doc: parseWorkflowDoc(raw) };
   } catch (err) {
     return { ok: false, missing: "parse", error: String(err?.message || err), doc: emptyWorkflowDoc() };
   }
 }
 
-export async function writeWorkflowDoc(env, body, actorEmail) {
+/** Returns { ok, missing, doc, etag } — etag is set when the doc came from R2. */
+export async function readWorkflowDoc(env) {
+  const bucket = mediaBucket(env);
+  if (bucket) {
+    try {
+      const obj = await bucket.get(EDITOR_WORKFLOW_R2_KEY);
+      if (obj) {
+        return { ok: true, missing: null, doc: parseWorkflowDoc(await r2ObjectText(obj)), etag: obj.etag || "" };
+      }
+    } catch (err) {
+      return { ok: false, missing: "parse", error: String(err?.message || err), doc: emptyWorkflowDoc() };
+    }
+    // Not migrated yet: start from the KV copy; the next write moves it to R2.
+    const legacy = await readWorkflowDocFromKv(env);
+    return { ...legacy, ok: legacy.ok || legacy.missing === "kv", missing: legacy.missing === "kv" ? "empty" : legacy.missing, etag: "" };
+  }
+  return readWorkflowDocFromKv(env);
+}
+
+/** With R2 and an etag, only lands if nobody changed the doc since it was read (else 409 conflict). */
+export async function writeWorkflowDoc(env, body, actorEmail, opts) {
   const kv = salesKv(env);
-  if (!kv) {
+  const bucket = mediaBucket(env);
+  if (!bucket && !kv) {
     const err = new Error("SALES KV binding missing");
     err.status = 503;
     err.code = "kv_missing";
     throw err;
   }
   const doc = normalizeWorkflowDoc(body, actorEmail);
-  await kv.put(EDITOR_WORKFLOW_KV_KEY, JSON.stringify(doc));
+  const json = JSON.stringify(doc);
+  if (bucket) {
+    const etag = opts && opts.etag;
+    const put = await bucket.put(EDITOR_WORKFLOW_R2_KEY, json, {
+      httpMetadata: { contentType: "application/json" },
+      ...(etag ? { onlyIf: { etagMatches: etag } } : {})
+    });
+    if (put === null) {
+      const err = new Error("Workflow changed while saving — please retry");
+      err.status = 409;
+      err.code = "conflict";
+      throw err;
+    }
+  }
+  if (kv) {
+    try { await kv.put(EDITOR_WORKFLOW_KV_KEY, json); } catch (err) {
+      if (!bucket) throw err; // KV is the only store — surface the failure
+    }
+  }
   return doc;
+}
+
+/**
+ * Read → change → write with retries on concurrent edits. `change(items, doc)` returns the next
+ * items array, or { error, status, code } to stop without writing.
+ */
+export async function updateWorkflowDoc(env, actorEmail, change, attempts = 6) {
+  let lastErr = null;
+  for (let i = 0; i < attempts; i += 1) {
+    // Small random back-off after a conflict so simultaneous writers don't collide again.
+    if (i > 0) await new Promise((r) => setTimeout(r, 20 + Math.floor(Math.random() * 60 * i)));
+    const current = await readWorkflowDoc(env);
+    if (!current.ok) {
+      const err = new Error(current.missing === "kv" ? "SALES KV binding missing" : (current.error || "Workflow is unreadable"));
+      err.status = current.missing === "kv" ? 503 : 500;
+      err.code = current.missing === "kv" ? "kv_missing" : "parse";
+      throw err;
+    }
+    const items = Array.isArray(current.doc.items) ? current.doc.items.slice() : [];
+    const next = await change(items, current.doc);
+    if (next && !Array.isArray(next) && next.error) return { stop: next };
+    try {
+      const saved = await writeWorkflowDoc(env, { items: next }, actorEmail, { etag: current.etag });
+      return { saved };
+    } catch (err) {
+      if (err.code !== "conflict") throw err;
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error("Could not save workflow changes");
 }
 
 export function workflowStats(items) {

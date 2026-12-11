@@ -54,6 +54,7 @@
     return [
       view || "",
       detailEmail,
+      view === "upload-detail" ? currentUploadEmail() : "",
       pack ? `${(pack.scripts || []).length}:${(pack.recordings || []).length}:${pack.loaded ? 1 : 0}:${pack.error || ""}` : "",
       cache.loaded ? "1" : "0",
       (cache.items || []).length,
@@ -187,9 +188,31 @@
     try { return decodeURIComponent(m[1]).trim().toLowerCase(); } catch { return String(m[1] || "").trim().toLowerCase(); }
   }
 
+  // desk333: #uploads/<email> = Final Video Uploads for one creator.
+  function parseUploadHash(raw) {
+    const h = String(raw || "").replace(/^#/, "").trim();
+    const m = h.match(/^uploads\/(.+)$/i);
+    if (!m) return "";
+    try { return decodeURIComponent(m[1]).trim().toLowerCase(); } catch { return String(m[1] || "").trim().toLowerCase(); }
+  }
+
+  function currentUploadEmail() {
+    return parseUploadHash(location.hash);
+  }
+
+  function openUploadCreator(email) {
+    const mail = String(email || "").trim().toLowerCase();
+    if (!mail) return;
+    withHashRenderLock(() => {
+      location.hash = "uploads/" + encodeURIComponent(mail);
+      renderShell({ force: true });
+    });
+  }
+
   function currentView() {
     const h = String(location.hash || "").replace(/^#/, "").trim();
     if (parseCreatorHash(h)) return "creator-detail";
+    if (parseUploadHash(h)) return "upload-detail";
     if (NAV.some((n) => n.id === h && n.id !== "theme")) return h;
     return "dashboard";
   }
@@ -634,9 +657,10 @@
     </div>`;
   }
 
-  function renderCreators() {
+  /** Photo tiles for every creator; `openAttr` is the click hook (creator files vs final uploads). */
+  function creatorTilesHTML(openAttr) {
     const rows = creatorsForTiles();
-    const tiles = rows.length
+    return rows.length
       ? rows.map((c) => {
           const name = c.name || "Creator";
           const photo = resolveCreatorPhoto(c);
@@ -644,7 +668,7 @@
           const face = photo
             ? `<img class="lucky-creator-photo" src="${esc(photo)}" alt="" loading="lazy" onerror="this.remove()">`
             : "";
-          return `<button type="button" class="lucky-creator-tile" data-lucky-open-creator="${esc(c.email || "")}" role="listitem">
+          return `<button type="button" class="lucky-creator-tile" ${openAttr}="${esc(c.email || "")}" role="listitem">
             <div class="lucky-creator-avatar" aria-hidden="true">
               <span class="lucky-creator-initials">${esc(initials)}</span>
               ${face}
@@ -653,6 +677,10 @@
           </button>`;
         }).join("")
       : `<p class="ed-empty lucky-creator-empty">No creators in the staff roster yet.</p>`;
+  }
+
+  function renderCreators() {
+    const tiles = creatorTilesHTML("data-lucky-open-creator");
     return `<div class="crm-panel-view lucky-studio-view">
       <div class="ed-panel lucky-creators-panel">
         <h3>Creators</h3>
@@ -662,59 +690,266 @@
     </div>`;
   }
 
+  /* ---------- Final Video Uploads: creator tiles → per-creator upload + list (desk333) ---------- */
+  let finalUpload = null; // { email, files: [{ name, size, loaded, state, error }] }
+  const FINAL_VIDEO_EXT = /\.(mp4|m4v|mov|webm|mkv|avi|wmv|mpe?g|3gp)$/i;
+
+  function isFinalVideoFile(f) {
+    return !!f && (String(f.type || "").startsWith("video/") || FINAL_VIDEO_EXT.test(String(f.name || "")));
+  }
+
+  function finalUid() {
+    return `edv_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  }
+
+  function finalMediaKey(email, id, filename) {
+    const who = String(email || "creator").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(0, 80) || "creator";
+    const base = String(filename || "video.mp4").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/-+/g, "-").replace(/^\.+/, "").slice(0, 80) || "video.mp4";
+    return `creator-studio/final/${who}/${id}/${base}`;
+  }
+
+  function mediaUrlFor(key) {
+    return "/api/media/" + key.split("/").map(encodeURIComponent).join("/");
+  }
+
+  function isOwnMedia(url) {
+    return /^\/api\/media\//.test(String(url || ""));
+  }
+
+  function titleFromFile(name) {
+    return String(name || "Final video").replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").trim().slice(0, 200) || "Final video";
+  }
+
+  function creatorItems(email) {
+    const mail = String(email || "").toLowerCase();
+    return (cache.items || [])
+      .filter((it) => String(it.creatorEmail || "").toLowerCase() === mail)
+      .sort((a, b) => String(b.createdAt || b.updatedAt || "").localeCompare(String(a.createdAt || a.updatedAt || "")));
+  }
+
+  function canDeleteItem(it) {
+    const me = String((cache.actor && cache.actor.email) || (session() && session().email) || "").toLowerCase();
+    return !it.editorEmail || String(it.editorEmail).toLowerCase() === me;
+  }
+
   function renderUploads() {
-    const creators = cache.creators || [];
-    const options = creators.map((c) => `<option value="${esc(c.email)}">${esc(c.name || c.email)}</option>`).join("");
-    const mine = (cache.items || []).slice().sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
-    const rows = mine.length
-      ? mine.map((it) => `<tr>
-          <td><strong>${esc(it.title)}</strong><div class="muted" style="color:var(--crm-muted)">${esc(it.creatorName || it.creatorEmail)}</div></td>
-          <td>${it.videoUrl ? `<a href="${esc(it.videoUrl)}" target="_blank" rel="noopener">Open link</a>` : "—"}</td>
-          <td>${statusBadge(it.status)}</td>
-          <td class="ed-actions">
-            ${it.status === "pending_editing" || it.status === "changes_requested"
-              ? `<button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-lucky-submit="${esc(it.id)}">Submit for review</button>`
-              : ""}
-          </td>
-        </tr>`).join("")
-      : `<tr><td colspan="4" class="ed-empty">No final videos yet. Add a URL below.</td></tr>`;
     return `<div class="crm-panel-view lucky-studio-view">
-      <div class="ed-panel">
+      <div class="ed-panel lucky-creators-panel">
         <h3>Final Video Uploads</h3>
-        <p class="ed-lead">Store a final edited video as a URL plus title and note (no file hosting in v1).</p>
-        <form id="luckyUploadForm" class="ed-form-grid" action="#" method="post" onsubmit="return false">
-          <label>Creator
-            <select name="creatorEmail" required>
-              <option value="">Select creator</option>
-              ${options || `<option value="" disabled>No creators yet</option>`}
-            </select>
-          </label>
-          <label>Title
-            <input name="title" required maxlength="200" placeholder="Episode / cut title">
-          </label>
-          <label class="wide">Video URL
-            <input name="videoUrl" type="url" required maxlength="2000" placeholder="https://…">
-          </label>
-          <label class="wide">Note
-            <textarea name="note" rows="2" maxlength="2000" placeholder="Optional note for reviewers"></textarea>
-          </label>
-          <div class="wide ed-actions">
-            <button type="submit" class="crm-btn crm-btn-primary">Save &amp; submit for review</button>
-            <button type="button" class="crm-btn crm-btn-ghost" id="luckySaveDraft">Save as pending editing</button>
-          </div>
-          <p id="luckyUploadMsg" class="crm-err wide" role="alert"></p>
-        </form>
-      </div>
-      <div class="ed-panel">
-        <h3>Uploaded items</h3>
-        <div style="overflow:auto">
-          <table class="ed-table">
-            <thead><tr><th>Title</th><th>Video</th><th>Status</th><th></th></tr></thead>
-            <tbody>${rows}</tbody>
-          </table>
-        </div>
+        <p class="ed-lead">Pick a creator to upload their final edited videos.</p>
+        <div class="lucky-creator-grid" role="list">${creatorTilesHTML("data-lucky-open-upload")}</div>
       </div>
     </div>`;
+  }
+
+  function finalUploadRowHTML(f) {
+    const pct = f.state === "done" || f.state === "saving" ? 100 : (f.size ? Math.min(100, Math.floor((f.loaded / f.size) * 100)) : 0);
+    const label = f.state === "queued" ? "Waiting" : f.state === "saving" ? "Saving…" : f.state === "done" ? "Done" : f.state === "error" ? "Failed" : `${pct}%`;
+    const meta = f.state === "error" ? esc(f.error || "Upload failed") : `${esc(fmtBytes(Math.min(f.loaded, f.size)))} of ${esc(fmtBytes(f.size))}`;
+    return `<li class="crm-upload-row is-${esc(f.state)}">
+      <div class="crm-upload-progress-head"><b title="${esc(f.name)}">${esc(f.name)}</b><span>${esc(label)}</span></div>
+      <div class="crm-upload-bar" role="progressbar" aria-label="${esc(f.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div>
+      <div class="crm-upload-progress-meta">${meta}</div>
+    </li>`;
+  }
+
+  function finalUploadHTML(email) {
+    if (!finalUpload || finalUpload.email !== email) return "";
+    const total = finalUpload.files.length;
+    const done = finalUpload.files.filter((f) => f.state === "done").length;
+    return `<div class="crm-upload-progress lucky-upload-progress">
+      <div class="crm-upload-progress-head"><b>Uploading ${total} video${total === 1 ? "" : "s"}</b><span>${done} of ${total} done</span></div>
+      <ul class="crm-upload-rows">${finalUpload.files.map(finalUploadRowHTML).join("")}</ul>
+      <p class="crm-upload-progress-note">Keep this page open until the upload finishes.</p>
+    </div>`;
+  }
+
+  function paintFinalUpload() {
+    const box = document.getElementById("luckyFinalUpload");
+    if (box && finalUpload) box.innerHTML = finalUploadHTML(finalUpload.email);
+    else if (box) box.innerHTML = "";
+  }
+
+  function finalItemRowHTML(it) {
+    const url = it.videoUrl || "";
+    const own = isOwnMedia(url);
+    const view = url
+      ? (own
+        ? `<button type="button" class="lucky-file-btn" data-lucky-video-view data-name="${esc(it.title)}" data-src="${esc(withQuery(url, "download=0"))}">View</button>`
+        : `<a class="lucky-file-btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">View</a>`)
+      : "";
+    const dl = url && own
+      ? `<a class="lucky-file-btn" href="${esc(url)}" download="${esc(it.title || "video")}" rel="noopener">Download</a>`
+      : "";
+    const del = canDeleteItem(it)
+      ? `<button type="button" class="lucky-file-btn lucky-file-btn-danger" data-lucky-final-delete="${esc(it.id)}" data-title="${esc(it.title)}">Delete</button>`
+      : "";
+    return `<li class="lucky-file-row">
+        <div class="lucky-file-meta">
+          <b title="${esc(it.title)}">${esc(it.title)}</b>
+          <span>${esc(fmtWhen(it.createdAt || it.updatedAt))} · ${statusBadge(it.status)}</span>
+        </div>
+        <div class="lucky-file-actions">${view}${dl}${del}</div>
+      </li>`;
+  }
+
+  function renderUploadDetail() {
+    const email = currentUploadEmail();
+    const creator = (cache.creators || []).find((c) => String(c.email || "").toLowerCase() === email) || { email, name: email };
+    const name = creator.name || email || "Creator";
+    const photo = resolveCreatorPhoto(creator);
+    const face = photo ? `<img class="lucky-creator-photo" src="${esc(photo)}" alt="" loading="lazy" onerror="this.remove()">` : "";
+    const items = creatorItems(email);
+    const list = !cache.loaded
+      ? `<p class="muted" style="color:var(--crm-muted)">Loading videos…</p>`
+      : items.length
+        ? `<ul class="lucky-file-list">${items.map(finalItemRowHTML).join("")}</ul>`
+        : `<p class="ed-empty lucky-creator-empty">No final videos for ${esc(name)} yet.</p>`;
+    return `<div class="crm-panel-view lucky-studio-view lucky-creator-detail">
+      <div class="lucky-creator-detail-head">
+        <button type="button" class="lucky-back-btn" data-lucky-nav="uploads">← Final Video Uploads</button>
+        <div class="lucky-creator-detail-who">
+          <div class="lucky-creator-avatar" aria-hidden="true">
+            <span class="lucky-creator-initials">${esc(creatorInitials(name))}</span>
+            ${face}
+          </div>
+          <div>
+            <h3>${esc(name)}</h3>
+            <p class="ed-lead" style="margin:0">${esc(email)}</p>
+          </div>
+        </div>
+      </div>
+      <section class="ed-panel lucky-creator-section">
+        <label class="lucky-final-drop" data-lucky-final-drop>
+          <input type="file" accept="video/*" multiple hidden data-lucky-final-input>
+          <span class="lucky-final-drop-ico" aria-hidden="true">${navIcon("upload")}</span>
+          <strong>Drag &amp; drop final videos here</strong>
+          <span>or click to browse — they upload straight to ${esc(name)} and go to Approval &amp; Review</span>
+        </label>
+        <div id="luckyFinalUpload" aria-live="polite">${finalUploadHTML(email)}</div>
+      </section>
+      <section class="ed-panel lucky-creator-section">
+        <h3>Final videos <span class="lucky-tab-count">${items.length.toLocaleString("en-IN")}</span></h3>
+        ${list}
+      </section>
+    </div>`;
+  }
+
+  function warnLeaveFinalUpload(e) {
+    if (!finalUpload) return;
+    e.preventDefault();
+    e.returnValue = "";
+  }
+
+  async function uploadFinalVideos(email, fileList) {
+    const mail = String(email || "").toLowerCase();
+    if (!mail) return;
+    const all = Array.from(fileList || []);
+    const files = all.filter(isFinalVideoFile);
+    if (!files.length) {
+      alert("Final Video Uploads accept video files only.");
+      return;
+    }
+    if (finalUpload) {
+      alert("Videos are already uploading. Please wait for them to finish.");
+      return;
+    }
+    if (typeof putMediaRemote !== "function" || typeof mediaRemoteReady !== "function" || !(await mediaRemoteReady().catch(() => false))) {
+      alert("Video storage is not available right now. Please try again later.");
+      return;
+    }
+    const creator = (cache.creators || []).find((c) => String(c.email || "").toLowerCase() === mail);
+    finalUpload = {
+      email: mail,
+      files: files.map((f) => ({ name: f.name || "video", size: Number(f.size) || 0, loaded: 0, state: "queued", error: "" }))
+    };
+    window.addEventListener("beforeunload", warnLeaveFinalUpload);
+    paintFinalUpload();
+    let lastPaint = 0;
+    let trailing = null;
+    const tick = (force) => {
+      const now = Date.now();
+      if (force || now - lastPaint > 150) {
+        lastPaint = now;
+        if (trailing) { clearTimeout(trailing); trailing = null; }
+        paintFinalUpload();
+      } else if (!trailing) {
+        trailing = setTimeout(() => { trailing = null; lastPaint = Date.now(); paintFinalUpload(); }, 150);
+      }
+    };
+    const entries = finalUpload.files;
+    let saveChain = Promise.resolve();
+    let next = 0;
+    const worker = async () => {
+      while (next < files.length) {
+        const i = next++;
+        const f = files[i];
+        const entry = entries[i];
+        entry.state = "uploading";
+        tick(true);
+        try {
+          const id = finalUid();
+          const key = finalMediaKey(mail, id, f.name);
+          const typed = f.type ? f : new File([f], f.name || "video.mp4", { type: "video/mp4" });
+          await putMediaRemote(key, typed, (frac) => {
+            entry.loaded = Math.round(entry.size * Math.max(0, Math.min(1, frac)));
+            if (frac >= 1) entry.state = "saving";
+            tick(frac >= 1);
+          });
+          entry.state = "saving";
+          tick(true);
+          // Uploads run two at a time, but saves go one by one so they never race each other.
+          const save = saveChain.then(() => api("POST", {
+            id,
+            creatorEmail: mail,
+            creatorName: creator ? creator.name : "",
+            title: titleFromFile(f.name),
+            videoUrl: mediaUrlFor(key),
+            note: "",
+            submitForReview: true
+          }));
+          saveChain = save.catch(() => {});
+          const res = await save;
+          if (!res.ok) throw new Error(res.error || "Could not save the video");
+          if (Array.isArray(res.items)) cache.items = res.items;
+          entry.loaded = entry.size;
+          entry.state = "done";
+        } catch (err) {
+          entry.state = "error";
+          entry.error = String((err && err.message) || "Upload failed");
+        }
+        tick(true);
+      }
+    };
+    try {
+      await Promise.all(Array.from({ length: Math.min(2, files.length) }, worker));
+    } finally {
+      if (trailing) clearTimeout(trailing);
+      finalUpload = null;
+      window.removeEventListener("beforeunload", warnLeaveFinalUpload);
+    }
+    await refreshData().catch(() => {});
+    if (active && currentUploadEmail() === mail) renderShell({ force: true });
+    const failed = entries.filter((e) => e.state === "error");
+    const skipped = all.length - files.length;
+    if (failed.length || skipped) {
+      const lines = failed.map((e) => `• ${e.name}: ${e.error}`);
+      if (skipped) lines.push(`• ${skipped} file(s) skipped — video files only`);
+      alert(`Some files were not uploaded:\n${lines.join("\n")}`);
+    }
+  }
+
+  async function deleteFinalVideo(id, title) {
+    if (!id) return;
+    if (!window.confirm(`Delete "${title || "this video"}"?\n\nThe video file will be removed for everyone and this can't be undone.`)) return;
+    const res = await api("DELETE", { id });
+    if (!res.ok) {
+      alert(res.error || "Delete failed");
+      return;
+    }
+    if (Array.isArray(res.items)) cache.items = res.items;
+    await refreshData().catch(() => {});
+    renderShell({ force: true });
   }
 
   function renderReview() {
@@ -837,11 +1072,16 @@
     const detailCreator = detailEmail
       ? ((cache.creators || []).find((c) => String(c.email || "").toLowerCase() === detailEmail) || { name: detailEmail })
       : null;
+    const uploadEmail = currentUploadEmail();
+    const uploadCreator = uploadEmail
+      ? ((cache.creators || []).find((c) => String(c.email || "").toLowerCase() === uploadEmail) || { name: uploadEmail })
+      : null;
     const titles = {
       dashboard: ["Bizgarh Creator Studio", "EDITOR WORKSPACE · DASHBOARD"],
       creators: ["Creators", "Creators you work with"],
       "creator-detail": [detailCreator?.name || "Creator", "Scripts · Recording submissions"],
-      uploads: ["Final Video Uploads", "Link final edited videos"],
+      uploads: ["Final Video Uploads", "Pick a creator to upload final videos"],
+      "upload-detail": [uploadCreator?.name || "Final Video Uploads", "Final video uploads"],
       review: ["Approval & Review", "Statuses across the edit → review loop"]
     };
     const meta = titles[view] || titles.dashboard;
@@ -863,10 +1103,11 @@
         : whoInitials;
       who.innerHTML = `${whoFace}<span><b>${esc(whoName)}</b><small>${esc(s.email || "")}</small></span>`;
     }
-    renderNav(view === "creator-detail" ? "creators" : view);
+    renderNav(view === "creator-detail" ? "creators" : view === "upload-detail" ? "uploads" : view);
     const root = $("#crmView");
     if (!root) return;
     if (view === "creator-detail") root.innerHTML = renderCreatorDetail();
+    else if (view === "upload-detail") root.innerHTML = renderUploadDetail();
     else if (view === "creators") root.innerHTML = renderCreators();
     else if (view === "uploads") root.innerHTML = renderUploads();
     else if (view === "review") root.innerHTML = renderReview();
@@ -896,6 +1137,18 @@
         let next = opt ? opt.getAttribute("data-val") : null;
         if (!next) next = themeBtn.getAttribute("data-theme") === "light" ? "dark" : "light";
         applyTheme(next);
+        return;
+      }
+      const openUpload = e.target.closest("[data-lucky-open-upload]");
+      if (openUpload) {
+        e.preventDefault();
+        openUploadCreator(openUpload.getAttribute("data-lucky-open-upload"));
+        return;
+      }
+      const finalDelete = e.target.closest("[data-lucky-final-delete]");
+      if (finalDelete) {
+        e.preventDefault();
+        deleteFinalVideo(finalDelete.getAttribute("data-lucky-final-delete"), finalDelete.getAttribute("data-title"));
         return;
       }
       const openCreator = e.target.closest("[data-lucky-open-creator]");
@@ -950,6 +1203,33 @@
         const note = window.prompt("What should the editor change?", "") || "";
         patchItem(changes.getAttribute("data-lucky-changes"), "request_changes", note);
       }
+    });
+    document.addEventListener("change", (e) => {
+      if (!active) return;
+      const input = e.target instanceof Element ? e.target.closest("[data-lucky-final-input]") : null;
+      if (!input) return;
+      const files = Array.from(input.files || []);
+      input.value = "";
+      if (files.length) uploadFinalVideos(currentUploadEmail(), files);
+    });
+    const dropZoneFrom = (e) => (active && e.target instanceof Element ? e.target.closest("[data-lucky-final-drop]") : null);
+    document.addEventListener("dragover", (e) => {
+      const zone = dropZoneFrom(e);
+      if (!zone) return;
+      e.preventDefault();
+      zone.classList.add("is-over");
+    });
+    document.addEventListener("dragleave", (e) => {
+      const zone = dropZoneFrom(e);
+      if (zone && !zone.contains(e.relatedTarget)) zone.classList.remove("is-over");
+    });
+    document.addEventListener("drop", (e) => {
+      const zone = dropZoneFrom(e);
+      if (!zone) return;
+      e.preventDefault();
+      zone.classList.remove("is-over");
+      const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+      if (files.length) uploadFinalVideos(currentUploadEmail(), files);
     });
     document.addEventListener("input", (e) => {
       if (!active) return;
@@ -1038,3 +1318,4 @@
 /* cache-bust desk323: Scripts line + View (shared viewer) in Lucky Studio */
 /* cache-bust desk325: Lucky DP in the header chip */
 /* cache-bust desk327: creator detail Scripts / Recording Submissions tabs + search + video preview */
+/* cache-bust desk333: Final Video Uploads — creator tiles, direct upload, view/download/delete */

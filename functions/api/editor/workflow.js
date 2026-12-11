@@ -17,11 +17,12 @@ import {
   normalizeItem,
   normalizeStatus,
   readWorkflowDoc,
+  updateWorkflowDoc,
   resolveEditorActor,
-  workflowStats,
-  writeWorkflowDoc
+  workflowStats
 } from "../../_shared/editor-workflow.js";
 import { normEmail } from "../../_shared/staff-auth.js";
+import { deleteStudioMedia } from "../../_shared/creator-studio.js";
 import { parseJsonBody, socialCors, socialJson } from "../../_shared/social-auth.js";
 
 function creatorDirectory(staffRows) {
@@ -54,6 +55,17 @@ function scopedItems(actor, items) {
   if (actor.isOwner || actor.isEditor || actor.isLucky) return list;
   if (actor.isCreator) return list.filter((x) => x.creatorEmail === actor.email);
   return [];
+}
+
+/** Only files Lucky uploaded through Final Video Uploads are removed with the item. */
+function finalVideoMediaKey(videoUrl) {
+  const m = /^\/api\/media\/(creator-studio\/final\/[^?#]+)/.exec(String(videoUrl || ""));
+  if (!m) return "";
+  try {
+    return m[1].split("/").map(decodeURIComponent).join("/");
+  } catch {
+    return "";
+  }
 }
 
 function padStat(n) {
@@ -129,41 +141,54 @@ async function handler(event) {
       if (!actor.isEditor && !actor.isOwner && !actor.isLucky) {
         return socialJson(event, { ok: false, error: "Only editors can upload final videos", code: "forbidden" }, 403);
       }
-      const body = parseJsonBody(event);
-      const wf = await readWorkflowDoc(event.env);
-      const items = Array.isArray(wf.doc.items) ? wf.doc.items.slice() : [];
-      const incoming = normalizeItem({
-        ...(body || {}),
-        editorEmail: (body && body.editorEmail) || actor.email,
-        status: (body && body.status) || "pending_editing"
-      });
-      if (!incoming) {
-        return socialJson(event, { ok: false, error: "Need a creator email and title", code: "bad_input" }, 400);
-      }
-      if (!canMutateEditorUpload(actor, incoming)) {
-        return socialJson(event, { ok: false, error: "Forbidden", code: "forbidden" }, 403);
-      }
-      // Submitting a video URL moves work into review unless the editor keeps it as draft/editing.
-      if (incoming.videoUrl && (!body.status || body.submitForReview)) {
-        incoming.status = "under_review";
-      }
-      const idx = items.findIndex((x) => x.id === incoming.id);
-      const now = new Date().toISOString();
-      if (idx >= 0) {
-        if (!canMutateEditorUpload(actor, items[idx])) {
+      const body = parseJsonBody(event) || {};
+      // desk333: { batch: [...] } saves several final videos in one write (Lucky's multi-file upload).
+      const rawList = Array.isArray(body.batch) ? body.batch.slice(0, 50) : [body];
+      const incomingList = [];
+      for (const raw of rawList) {
+        const src = raw && typeof raw === "object" ? raw : {};
+        const incoming = normalizeItem({
+          ...src,
+          editorEmail: src.editorEmail || actor.email,
+          status: src.status || "pending_editing"
+        });
+        if (!incoming) {
+          return socialJson(event, { ok: false, error: "Need a creator email and title", code: "bad_input" }, 400);
+        }
+        if (!canMutateEditorUpload(actor, incoming)) {
           return socialJson(event, { ok: false, error: "Forbidden", code: "forbidden" }, 403);
         }
-        items[idx] = {
-          ...items[idx],
-          ...incoming,
-          createdAt: items[idx].createdAt || now,
-          updatedAt: now
-        };
-      } else {
-        items.unshift({ ...incoming, createdAt: now, updatedAt: now });
+        // Submitting a video URL moves work into review unless the editor keeps it as draft/editing.
+        if (incoming.videoUrl && (!src.status || src.submitForReview)) {
+          incoming.status = "under_review";
+        }
+        incomingList.push(incoming);
       }
-      const doc = await writeWorkflowDoc(event.env, { items }, actor.email);
-      return socialJson(event, { ok: true, item: items.find((x) => x.id === incoming.id) || incoming, items: scopedItems(actor, doc.items) });
+      if (!incomingList.length) {
+        return socialJson(event, { ok: false, error: "Nothing to save", code: "bad_input" }, 400);
+      }
+      const result = await updateWorkflowDoc(event.env, actor.email, (items) => {
+        const now = new Date().toISOString();
+        for (const incoming of incomingList) {
+          const idx = items.findIndex((x) => x.id === incoming.id);
+          if (idx >= 0) {
+            if (!canMutateEditorUpload(actor, items[idx])) {
+              return { error: "Forbidden", status: 403, code: "forbidden" };
+            }
+            items[idx] = { ...items[idx], ...incoming, createdAt: items[idx].createdAt || now, updatedAt: now };
+          } else {
+            items.unshift({ ...incoming, createdAt: now, updatedAt: now });
+          }
+        }
+        return items;
+      });
+      if (result.stop) {
+        return socialJson(event, { ok: false, error: result.stop.error, code: result.stop.code }, result.stop.status || 400);
+      }
+      const savedItems = result.saved.items;
+      const ids = new Set(incomingList.map((x) => x.id));
+      const saved = savedItems.filter((x) => ids.has(x.id));
+      return socialJson(event, { ok: true, item: saved[0] || incomingList[0], saved, items: scopedItems(actor, savedItems) });
     }
 
     if (event.httpMethod === "PATCH") {
@@ -173,49 +198,67 @@ async function handler(event) {
       const nextStatus = normalizeStatus(body && body.status);
       if (!id) return socialJson(event, { ok: false, error: "Missing item id", code: "bad_input" }, 400);
 
-      const wf = await readWorkflowDoc(event.env);
-      const items = Array.isArray(wf.doc.items) ? wf.doc.items.slice() : [];
-      const idx = items.findIndex((x) => x.id === id);
-      if (idx < 0) return socialJson(event, { ok: false, error: "Item not found", code: "not_found" }, 404);
-      const item = items[idx];
-
-      let status = item.status;
-      let reviewNote = item.reviewNote || "";
-
-      if (action === "approve" || nextStatus === "completed") {
-        if (!canReviewItem(actor, item)) {
-          return socialJson(event, { ok: false, error: "Only the owner or assigned creator can approve", code: "forbidden" }, 403);
+      let changed = null;
+      const result = await updateWorkflowDoc(event.env, actor.email, (items) => {
+        const idx = items.findIndex((x) => x.id === id);
+        if (idx < 0) return { error: "Item not found", status: 404, code: "not_found" };
+        const item = items[idx];
+        let status = item.status;
+        let reviewNote = item.reviewNote || "";
+        if (action === "approve" || nextStatus === "completed") {
+          if (!canReviewItem(actor, item)) {
+            return { error: "Only the owner or assigned creator can approve", status: 403, code: "forbidden" };
+          }
+          status = "completed";
+          reviewNote = String((body && body.reviewNote) || reviewNote || "").trim().slice(0, 2000);
+        } else if (action === "request_changes" || nextStatus === "changes_requested") {
+          if (!canReviewItem(actor, item)) {
+            return { error: "Only the owner or assigned creator can request changes", status: 403, code: "forbidden" };
+          }
+          status = "changes_requested";
+          reviewNote = String((body && body.reviewNote) || "").trim().slice(0, 2000);
+        } else if (action === "submit_review" || nextStatus === "under_review") {
+          if (!canMutateEditorUpload(actor, item)) return { error: "Forbidden", status: 403, code: "forbidden" };
+          status = "under_review";
+        } else if (action === "resume_editing" || nextStatus === "pending_editing") {
+          if (!canMutateEditorUpload(actor, item) && !canReviewItem(actor, item)) {
+            return { error: "Forbidden", status: 403, code: "forbidden" };
+          }
+          status = "pending_editing";
+        } else {
+          return { error: "Unknown review action", status: 400, code: "bad_input" };
         }
-        status = "completed";
-        reviewNote = String((body && body.reviewNote) || reviewNote || "").trim().slice(0, 2000);
-      } else if (action === "request_changes" || nextStatus === "changes_requested") {
-        if (!canReviewItem(actor, item)) {
-          return socialJson(event, { ok: false, error: "Only the owner or assigned creator can request changes", code: "forbidden" }, 403);
-        }
-        status = "changes_requested";
-        reviewNote = String((body && body.reviewNote) || "").trim().slice(0, 2000);
-      } else if (action === "submit_review" || nextStatus === "under_review") {
-        if (!canMutateEditorUpload(actor, item)) {
-          return socialJson(event, { ok: false, error: "Forbidden", code: "forbidden" }, 403);
-        }
-        status = "under_review";
-      } else if (action === "resume_editing" || nextStatus === "pending_editing") {
-        if (!canMutateEditorUpload(actor, item) && !canReviewItem(actor, item)) {
-          return socialJson(event, { ok: false, error: "Forbidden", code: "forbidden" }, 403);
-        }
-        status = "pending_editing";
-      } else {
-        return socialJson(event, { ok: false, error: "Unknown review action", code: "bad_input" }, 400);
+        changed = { ...item, status, reviewNote, updatedAt: new Date().toISOString() };
+        items[idx] = changed;
+        return items;
+      });
+      if (result.stop) {
+        return socialJson(event, { ok: false, error: result.stop.error, code: result.stop.code }, result.stop.status || 400);
       }
+      return socialJson(event, { ok: true, item: changed, items: scopedItems(actor, result.saved.items) });
+    }
 
-      items[idx] = {
-        ...item,
-        status,
-        reviewNote,
-        updatedAt: new Date().toISOString()
-      };
-      const doc = await writeWorkflowDoc(event.env, { items }, actor.email);
-      return socialJson(event, { ok: true, item: items[idx], items: scopedItems(actor, doc.items) });
+    // desk333: Lucky / editors / owner can remove a final video they may edit (and its uploaded file).
+    if (event.httpMethod === "DELETE") {
+      const body = parseJsonBody(event) || {};
+      const qs = event.queryStringParameters || {};
+      const id = String(body.id || qs.id || "").trim();
+      if (!id) return socialJson(event, { ok: false, error: "Missing item id", code: "bad_input" }, 400);
+      let removed = null;
+      const result = await updateWorkflowDoc(event.env, actor.email, (items) => {
+        const idx = items.findIndex((x) => x.id === id);
+        if (idx < 0) return { error: "Item not found", status: 404, code: "not_found" };
+        if (!canMutateEditorUpload(actor, items[idx])) return { error: "Forbidden", status: 403, code: "forbidden" };
+        removed = items[idx];
+        items.splice(idx, 1);
+        return items;
+      });
+      if (result.stop) {
+        return socialJson(event, { ok: false, error: result.stop.error, code: result.stop.code }, result.stop.status || 400);
+      }
+      const mediaKey = finalVideoMediaKey(removed && removed.videoUrl);
+      if (mediaKey) await deleteStudioMedia(event.env, mediaKey).catch(() => false);
+      return socialJson(event, { ok: true, deleted: id, items: scopedItems(actor, result.saved.items) });
     }
 
     return socialJson(event, { ok: false, error: "Method not allowed", code: "method" }, 405);
