@@ -1677,7 +1677,7 @@
       }
       if (t.closest("[data-ap-delete]")) {
         if (row.kind === "raw") {
-          if (!confirm(`Delete “${row.title}” from Approval & Review?${latestCut(row.x) ? "\n\nLucky's edit for it is deleted too." : ""}\n\nThe creator's own recording stays in their Recording Submissions. This can't be undone.`)) return;
+          if (!confirm(`Delete “${row.title}” everywhere?\n\nIt is removed from Approval & Review, Lucky's CRM and the creator's CRM${latestCut(row.x) ? ", with Lucky's edits" : ""} — including the creator's raw recording in Recording Submissions.\n\nThis can't be undone.`)) return;
           approvalSend("DELETE", { id: row.x.id }, "Could not delete the video");
         } else {
           if (!confirm(`Delete Lucky's edit “${row.title}”?\n\nThe creator's video goes back to Editing so Lucky can upload a new edit. This can't be undone.`)) return;
@@ -6122,3 +6122,4 @@
 /* cache-bust desk354: Client column in Approval & Review */
 /* cache-bust desk355: Deny without a reason */
 /* cache-bust desk357: Content Library View popup */
+/* cache-bust desk359: Delete removes the raw recording too */

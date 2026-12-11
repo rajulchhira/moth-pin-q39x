@@ -43,7 +43,7 @@ import {
   workflowStats
 } from "../../_shared/editor-workflow.js";
 import { normEmail } from "../../_shared/staff-auth.js";
-import { deleteStudioMedia, readStudioDoc } from "../../_shared/creator-studio.js";
+import { deleteStudioMedia, readStudioDoc, updateStudioDoc } from "../../_shared/creator-studio.js";
 import { parseJsonBody, socialCors, socialJson } from "../../_shared/social-auth.js";
 
 function creatorPhoto(raw) {
@@ -441,8 +441,10 @@ async function handler(event) {
       const onlyLatest = String(body.version || qs.version || "") === "latest";
       if (!id) return socialJson(event, { ok: false, error: "Missing item id", code: "bad_input" }, 400);
       let removedUrls = [];
+      let rawToRemove = null; // desk359
       const result = await updateWorkflowDoc(event.env, actor.email, (items, doc) => {
         removedUrls = [];
+        rawToRemove = null;
         const idx = items.findIndex((x) => x.id === id);
         if (idx < 0) return { error: "Item not found", status: 404, code: "not_found" };
         const item = { ...items[idx] };
@@ -477,6 +479,9 @@ async function handler(event) {
         removedUrls = (item.versions || []).map((v) => v.videoUrl);
         // Keep the backfill from bringing a deleted raw recording back.
         if (item.raw && item.raw.recordingId) doc.skipRaw = (doc.skipRaw || []).concat(item.raw.recordingId);
+        rawToRemove = actor.isOwner && item.raw && item.raw.recordingId
+          ? { creatorEmail: item.creatorEmail, recordingId: item.raw.recordingId }
+          : null;
         items.splice(idx, 1);
         return items;
       });
@@ -487,7 +492,27 @@ async function handler(event) {
         const mediaKey = finalVideoMediaKey(url);
         if (mediaKey) await deleteStudioMedia(event.env, mediaKey).catch(() => false);
       }
-      return socialJson(event, { ok: true, deleted: id, items: scopedItems(actor, result.saved.items) });
+      // desk359: the Main Admin's Delete removes the video everywhere — also the creator's own raw
+      // recording (their Recording Submissions list and the file in storage).
+      let rawRemoved = false;
+      if (rawToRemove) {
+        try {
+          let rec = null;
+          const studio = await updateStudioDoc(event.env, rawToRemove.creatorEmail, actor.email, (current) => {
+            const list = Array.isArray(current.recordings) ? current.recordings : [];
+            rec = list.find((r) => r && r.id === rawToRemove.recordingId) || null;
+            if (!rec) return { error: "gone", status: 404, code: "not_found" }; // already deleted by the creator
+            return { ...current, recordings: list.filter((r) => r.id !== rawToRemove.recordingId) };
+          });
+          if (!studio.stop && rec) {
+            if (rec.mediaKey) await deleteStudioMedia(event.env, rec.mediaKey).catch(() => false);
+            rawRemoved = true;
+          }
+        } catch (err) {
+          console.warn("[editor/workflow] raw recording not removed", rawToRemove.recordingId, err && err.message);
+        }
+      }
+      return socialJson(event, { ok: true, deleted: id, rawRemoved, items: scopedItems(actor, result.saved.items) });
     }
 
     return socialJson(event, { ok: false, error: "Method not allowed", code: "method" }, 405);
