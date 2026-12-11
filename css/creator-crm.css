@@ -1639,6 +1639,37 @@ body.crm-body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.crm-upload-rows {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+.crm-upload-row {
+  padding: 10px 12px;
+  border: 1px solid var(--crm-line);
+  border-radius: 10px;
+  background: var(--crm-panel-2);
+}
+.crm-upload-row .crm-upload-progress-head b {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 0.86rem;
+}
+.crm-upload-row .crm-upload-progress-head span { flex-shrink: 0; font-size: 0.82rem; }
+.crm-upload-row .crm-upload-bar { margin-top: 8px; height: 8px; }
+.crm-upload-row.is-queued { opacity: 0.7; }
+.crm-upload-row.is-done .crm-upload-bar > span { background: #16a34a; }
+.crm-upload-row.is-done .crm-upload-progress-head span { color: #16a34a; }
+.crm-upload-row.is-error .crm-upload-bar > span { background: #dc2626; }
+.crm-upload-row.is-error .crm-upload-progress-head span,
+.crm-upload-row.is-error .crm-upload-progress-meta { color: #dc2626; white-space: normal; }
+
 .crm-upload-progress-note {
   margin: 4px 0 0;
   font-size: 0.76rem;
