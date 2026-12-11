@@ -4,9 +4,12 @@
  * GET    — queue items + creators + counts (creators see only their own, creator-safe view)
  * POST   — { id, videoUrl, name?, note? } editor attaches a final cut → "Editing"
  * PATCH  — { id, action, note?, meta? }
- *            admin:   send_to_client → "Client Review", admin_feedback → back to "Under Review",
+ *            admin:   set_status (desk342: the Approval & Review status menu), send_to_client → "Client Review",
+ *                     admin_feedback → back to "Editing",
  *                     complete (needs creator approval + title/description/hashtags) → "Completed"
- *            creator: creator_approve, creator_request_changes → back to "Under Review"
+ *            creator: creator_approve, creator_request_changes → back to "Editing"
+ *          desk342: "Under Review" = the admin checks the creator's raw video; Lucky sees a video
+ *          only after the admin moves it to "Editing".
  * DELETE — { id, version: "latest" } editor withdraws an unreviewed cut; { id } owner removes the item
  *
  * Raw items are created by /api/creator/studio when a creator uploads a recording.
@@ -23,6 +26,8 @@ import {
   canCreatorDecide,
   canMutateEditorUpload,
   creatorSafeItem,
+  editorCanSee,
+  EDITOR_STATUSES,
   emptyWorkflowDoc,
   latestVersion,
   logEvent,
@@ -72,8 +77,9 @@ function creatorDirectory(staffRows) {
 function scopedItems(actor, items) {
   const list = Array.isArray(items) ? items : [];
   if (!actor) return [];
-  // Lucky's Creator Studio mirrors the Editor desk — full workflow pool, not creator-scoped.
-  if (actor.isOwner || actor.isEditor || actor.isLucky) return list;
+  if (actor.isOwner) return list;
+  // Lucky / editors: every creator, but only videos the Main Admin moved past Under Review (desk342).
+  if (actor.isEditor || actor.isLucky) return list.filter(editorCanSee);
   // desk336: creators see their own items only, without unsent cuts or internal admin feedback.
   if (actor.isCreator) return list.filter((x) => x.creatorEmail === actor.email).map(creatorSafeItem);
   return [];
@@ -139,7 +145,8 @@ async function handler(event) {
       const staffRes = await readStaffDoc(event.env).catch(() => null);
       const creators = creatorDirectory(staffRes && staffRes.doc && staffRes.doc.staff);
       const items = scopedItems(actor, wf.doc.items);
-      const itemStats = workflowStats(items);
+      // desk342: Lucky's Under Review card still counts videos waiting for the admin (not in his list).
+      const itemStats = workflowStats(actor.isOwner || actor.isLucky || actor.isEditor ? wf.doc.items : items);
       // desk336: one count per main status (Under Review / Editing / Client Review / Completed).
       const stats = {
         totalCreators: creators.length,
@@ -216,6 +223,10 @@ async function handler(event) {
         if (idx < 0) return { error: "This queue item no longer exists", status: 404, code: "not_found" };
         const item = { ...items[idx] };
         if (!canMutateEditorUpload(actor, item)) return { error: "Forbidden", status: 403, code: "forbidden" };
+        // desk342: Lucky edits only once the admin moved the raw video to Editing.
+        if (!actor.isOwner && item.status === "under_review") {
+          return { error: "The Main Admin hasn't moved this video to Editing yet", status: 409, code: "bad_state" };
+        }
         if (item.status !== "under_review" && item.status !== "editing") {
           return { error: `A final cut can't be uploaded while the video is in ${STATUS_LABELS[item.status] || item.status}`, status: 409, code: "bad_state" };
         }
@@ -267,7 +278,45 @@ async function handler(event) {
         const deny = (msg) => ({ error: msg, status: 403, code: "forbidden" });
         const wrong = (msg) => ({ error: msg, status: 409, code: "bad_state" });
 
-        if (action === "send_to_client") {
+        if (action === "set_status") {
+          // desk342: the status menu on Control → Approval & Review.
+          if (!canAdminReview(actor)) return deny("Only the Main Admin can change the status");
+          const to = String(body.status || "").trim().toLowerCase();
+          if (!EDITOR_STATUSES.includes(to)) return { error: "Pick a status", status: 400, code: "bad_input" };
+          if (to === item.status) return wrong(`This video is already in ${STATUS_LABELS[to]}`);
+          if (to === "client_review" && !latest) return wrong("Lucky hasn't uploaded the edited video yet");
+          if (to === "completed") {
+            if (!latest) return wrong("Lucky hasn't uploaded the edited video yet");
+            if (!item.creatorApproval || item.creatorApproval.version !== latest.n) {
+              return wrong("The creator has not approved this video yet");
+            }
+            const meta = body.meta && typeof body.meta === "object" ? body.meta : {};
+            const title = String(meta.title || "").trim().slice(0, 200);
+            const description = String(meta.description || "").trim().slice(0, 5000);
+            const hashtags = normalizeHashtags(meta.hashtags);
+            if (!title) return { error: "Add a video title", status: 400, code: "bad_input" };
+            if (!description) return { error: "Add a video description", status: 400, code: "bad_input" };
+            if (!hashtags.length) return { error: "Add at least one hashtag", status: 400, code: "bad_input" };
+            item.meta = { title, description, hashtags };
+            item.completedAt = now;
+            item.completedBy = actor.email;
+          } else {
+            item.completedAt = "";
+            item.completedBy = "";
+          }
+          if (to === "under_review" || to === "editing") item.creatorApproval = null;
+          // Under Review is the admin's own check of the raw video — no open feedback for Lucky there.
+          if (to === "under_review") item.feedback = null;
+          if (to === "client_review") {
+            if (item.status !== "completed") item.creatorApproval = null;
+            if (item.feedback && item.feedback.from === "admin") item.feedback = null;
+          }
+          // Going back to Lucky with a note = feedback on the edit.
+          if (to === "editing" && note) item.feedback = { from: "admin", note, at: now, by: actor.email, version: latest ? latest.n : 0 };
+          const from = item.status;
+          item.status = to;
+          logEvent(item, actor, "status_changed", { version: latest ? latest.n : 0, note: `${STATUS_LABELS[from] || from} → ${STATUS_LABELS[to]}${note ? `: ${note}` : ""}` });
+        } else if (action === "send_to_client") {
           if (!canAdminReview(actor)) return deny("Only the Main Admin can send a video to the creator");
           if (item.status !== "editing" || !latest) return wrong("Only an edited video waiting for admin review can be sent to the creator");
           item.status = "client_review";
@@ -277,7 +326,7 @@ async function handler(event) {
           if (!canAdminReview(actor)) return deny("Only the Main Admin can send feedback to the editor");
           if (item.status !== "editing" && item.status !== "client_review") return wrong("Feedback can be sent only on an edited video");
           if (!note) return { error: "Write what needs to change", status: 400, code: "bad_input" };
-          item.status = "under_review";
+          item.status = "editing"; // desk342: back with Lucky
           item.feedback = { from: "admin", note, at: now, by: actor.email, version: latest ? latest.n : 0 };
           item.creatorApproval = null;
           logEvent(item, actor, "changes_required", { version: latest ? latest.n : 0, note });
@@ -292,7 +341,7 @@ async function handler(event) {
           if (item.status !== "client_review" || !latest) return wrong("This video is not waiting for your approval");
           if (item.creatorApproval && item.creatorApproval.version === latest.n) return wrong("You already approved this video");
           if (!note) return { error: "Write what needs to change", status: 400, code: "bad_input" };
-          item.status = "under_review";
+          item.status = "editing"; // desk342: back with Lucky
           item.feedback = { from: "creator", note, at: now, by: actor.email, version: latest.n };
           item.creatorApproval = null;
           logEvent(item, actor, "changes_required", { version: latest.n, note });
@@ -353,7 +402,7 @@ async function handler(event) {
           item.versions = item.versions.slice(0, -1);
           const prev = latestVersion(item);
           item.videoUrl = prev ? prev.videoUrl : "";
-          item.status = "under_review";
+          item.status = "editing"; // desk342: Lucky withdrew the cut; still his to edit
           item.updatedAt = new Date().toISOString();
           logEvent(item, actor, "final_removed", { version: latest.n });
           items[idx] = item;

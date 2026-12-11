@@ -1373,14 +1373,16 @@
     if (rawUrl) out.push(eqPreviewHTML(rawUrl, "Raw video"));
     if (cutUrl) out.push(eqPreviewHTML(cutUrl, r.statusKey === "editing" ? "Preview final" : "Final video"));
     if (r.statusKey === "editing") {
-      out.push(`<button type="button" class="crm-btn crm-btn-primary crm-btn-sm" data-eq-action="send_to_client" data-eq-id="${esc(r.id)}">Send to Client Review</button>`);
+      if (!r.cut) out.push(`<span class="crm-eq-wait">Lucky is editing</span>`);
+      else out.push(`<button type="button" class="crm-btn crm-btn-primary crm-btn-sm" data-eq-action="send_to_client" data-eq-id="${esc(r.id)}">Send to Client Review</button>`);
       out.push(eqFeedbackFormHTML(r, "admin_feedback", "Send feedback to Lucky", "What should Lucky change?"));
     } else if (r.statusKey === "client_review") {
       if (r.creatorApproval) out.push(eqMetaFormHTML(r));
       else out.push(`<span class="crm-eq-wait">Waiting for the creator</span>`);
       out.push(eqFeedbackFormHTML(r, "admin_feedback", "Send feedback to Lucky", "What should Lucky change?"));
     } else if (r.statusKey === "under_review") {
-      out.push(`<span class="crm-eq-wait">${r.feedback ? "Back with Lucky for changes" : "Waiting for Lucky's edit"}</span>`);
+      // desk342: Under Review = the admin checks the raw video; Lucky sees it only after "Move to Editing".
+      out.push(`<button type="button" class="crm-btn crm-btn-primary crm-btn-sm" data-eq-action="set_status" data-eq-status="editing" data-eq-id="${esc(r.id)}">Move to Editing</button>`);
     }
     return out.join("");
   }
@@ -1397,19 +1399,19 @@
     return "—";
   }
 
-  async function eqSend(id, action, note, meta) {
+  async function eqSend(id, action, note, meta, status) {
     const res = await fetch("/api/editor/workflow", {
       method: "PATCH",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ id, action, note: note || "", meta: meta || undefined })
+      body: JSON.stringify({ id, action, note: note || "", meta: meta || undefined, status: status || undefined })
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) throw new Error(data.error || "Could not update the video");
     return data;
   }
 
-  async function eqRun(el, id, action, note, meta) {
+  async function eqRun(el, id, action, note, meta, status) {
     if (!id) return;
     // desk341: actions on Control's Approval & Review page refresh that page, not a creator desk.
     const inApproval = !!(el && el.closest && el.closest("#adminApprovalHost"));
@@ -1419,7 +1421,7 @@
     if (el && el.tagName === "BUTTON") buttons.push(el);
     buttons.forEach((b) => { b.disabled = true; });
     try {
-      await eqSend(id, action, note, meta);
+      await eqSend(id, action, note, meta, status);
       if (inApproval) {
         await refreshAdminApproval();
         return;
@@ -1432,9 +1434,13 @@
     }
   }
 
-  /* ---------- desk341: Control → Approval & Review (every creator's videos, admin actions) ---------- */
-  let adminApproval = null; // { host, items, creators, loaded, error }
-  const APPROVAL_ORDER = { editing: 0, client_review: 1, under_review: 2, completed: 3 };
+  /* ---------- desk342: Control → Approval & Review — one table, status menu, View / Download / Delete ---------- */
+  // Flow: creator uploads → Under Review (admin checks the raw video) → admin moves it to Editing
+  // (Lucky now sees it) → Lucky uploads the edit → Client Review (creator) → Completed.
+  let adminApproval = null; // { host, items, creators, loaded, error, filter, open: {id, kind}, busy, timer }
+  const APPROVAL_ORDER = { under_review: 0, editing: 1, client_review: 2, completed: 3 };
+  const APPROVAL_STATUSES = ["under_review", "editing", "client_review", "completed"];
+  const APPROVAL_POLL_MS = 6000;
 
   async function loadAdminApproval() {
     const res = await fetch("/api/editor/workflow", {
@@ -1448,11 +1454,94 @@
     return { items: Array.isArray(data.items) ? data.items : [], creators: Array.isArray(data.creators) ? data.creators : [] };
   }
 
-  function approvalRowsFor(list) {
-    return list
-      .map((x) => ({ ...x, statusKey: x.status, status: WORKFLOW_STATUS_LABEL[x.status] || "Under Review", cut: latestCut(x) }))
-      .sort((a, b) => (APPROVAL_ORDER[a.statusKey] ?? 9) - (APPROVAL_ORDER[b.statusKey] ?? 9)
-        || String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+  function approvalNeedsAdmin(x) {
+    if (x.status === "under_review") return true;
+    const cut = latestCut(x);
+    if (x.status === "editing") return !!cut && !(x.feedback && x.feedback.note);
+    return x.status === "client_review" && !!x.creatorApproval && !!cut && x.creatorApproval.version === cut.n;
+  }
+
+  function approvalCreatorName(st, x) {
+    const c = st.creators.find((y) => studioEmailKey(y.email) === studioEmailKey(x.creatorEmail));
+    return (c && c.name) || x.creatorName || x.creatorEmail || "Creator";
+  }
+
+  function approvalStatusSelectHTML(x) {
+    const cut = latestCut(x);
+    const approved = !!(cut && x.creatorApproval && x.creatorApproval.version === cut.n);
+    const opts = APPROVAL_STATUSES.map((k) => {
+      let off = false;
+      let hint = "";
+      if (k === "client_review" && !cut) { off = true; hint = " (needs Lucky's edit)"; }
+      if (k === "completed" && !approved && x.status !== "completed") { off = true; hint = " (after creator approves)"; }
+      return `<option value="${k}"${k === x.status ? " selected" : ""}${off && k !== x.status ? " disabled" : ""}>${esc(WORKFLOW_STATUS_LABEL[k])}${esc(hint)}</option>`;
+    }).join("");
+    return `<select class="ad-ap-status ad-ap-status-${esc(x.status)}" data-ap-status data-id="${esc(x.id)}" aria-label="Status of ${esc(x.title)}">${opts}</select>`;
+  }
+
+  function approvalSubHTML(x) {
+    const cut = latestCut(x);
+    const bits = [];
+    if (x.raw) bits.push(x.raw.deleted ? "Raw video deleted by creator" : `Raw: ${x.raw.name || "recording"}`);
+    else bits.push("Uploaded by Lucky");
+    if (cut) bits.push(`Edit v${cut.n}`);
+    else if (x.status === "editing") bits.push("Lucky is editing");
+    let html = `<small class="crm-eq-sub">${esc(bits.join(" · "))}</small>`;
+    if (x.feedback && x.feedback.note) {
+      html += `<small class="crm-eq-note"><b>Changes · from ${x.feedback.from === "creator" ? "Creator" : "Admin"}:</b> ${esc(x.feedback.note)}</small>`;
+    }
+    if (x.status === "client_review" && x.creatorApproval) html += `<small class="crm-eq-ok">Approved by the creator — choose Completed to publish</small>`;
+    if (x.status === "completed" && x.meta && x.meta.title) html += `<small class="crm-eq-sub">Published as “${esc(x.meta.title)}”</small>`;
+    return html;
+  }
+
+  function approvalDownloadHTML(x) {
+    const cut = latestCut(x);
+    const rawUrl = rawRecordingUrl(x, true);
+    const links = [];
+    if (cut && cut.videoUrl) {
+      links.push(isSameOriginMedia(cut.videoUrl)
+        ? `<a href="${esc(cut.videoUrl)}" download="${esc(cut.name || x.title + ".mp4")}" rel="noopener">Edited video v${cut.n}</a>`
+        : `<a href="${esc(cut.videoUrl)}" target="_blank" rel="noopener noreferrer">Edited video v${cut.n}</a>`);
+    }
+    if (rawUrl) links.push(`<a href="${esc(rawUrl)}" download="${esc((x.raw && x.raw.name) || x.title)}" rel="noopener">Raw video</a>`);
+    if (!links.length) return `<button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" disabled>Download</button>`;
+    if (links.length === 1) return links[0].replace("<a ", `<a class="crm-btn crm-btn-ghost crm-btn-sm" style="text-decoration:none" `).replace(/>[^<]*<\/a>$/, ">Download</a>");
+    return `<details class="ad-ap-menu"><summary class="crm-btn crm-btn-ghost crm-btn-sm">Download</summary><div class="ad-ap-menu-list">${links.join("")}</div></details>`;
+  }
+
+  function approvalPanelHTML(x, kind) {
+    if (kind === "view") {
+      const cut = latestCut(x);
+      const rawUrl = rawRecordingUrl(x, false);
+      const tiles = [];
+      if (rawUrl) tiles.push(`<figure><figcaption>Raw video · from the creator</figcaption><video src="${esc(rawUrl)}" controls preload="metadata" playsinline></video></figure>`);
+      if (cut && cut.videoUrl) {
+        tiles.push(isSameOriginMedia(cut.videoUrl)
+          ? `<figure><figcaption>Edited video v${cut.n} · from Lucky</figcaption><video src="${esc(withInline(cut.videoUrl))}" controls preload="metadata" playsinline></video></figure>`
+          : `<figure><figcaption>Edited video v${cut.n} · from Lucky</figcaption><a class="crm-btn crm-btn-ghost crm-btn-sm" href="${esc(cut.videoUrl)}" target="_blank" rel="noopener noreferrer">Open link</a></figure>`);
+      }
+      return `<div class="ad-ap-panel ad-ap-view">${tiles.join("") || `<p class="muted">No video file to show.</p>`}
+        <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-ap-close>Close</button></div>`;
+    }
+    if (kind === "complete") {
+      const m = x.meta || {};
+      return `<form class="ad-ap-panel crm-eq-form" data-ap-form="completed" data-id="${esc(x.id)}">
+        <p class="ad-ap-panel-title">Publish details — the video then moves to the creator's Content Library</p>
+        <label>Video title<input name="title" required maxlength="200" value="${esc(m.title || x.title || "")}"></label>
+        <label>Video description<textarea name="description" rows="3" required maxlength="5000">${esc(m.description || "")}</textarea></label>
+        <label>Hashtags<input name="hashtags" required placeholder="#trading #stocks" value="${esc((m.hashtags || []).join(" "))}"></label>
+        <div class="ad-ap-panel-actions"><button type="submit" class="crm-btn crm-btn-primary crm-btn-sm">Mark Completed</button>
+        <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-ap-close>Cancel</button></div>
+      </form>`;
+    }
+    // kind === "editing": sending an edited / reviewed video back to Lucky
+    return `<form class="ad-ap-panel crm-eq-form" data-ap-form="editing" data-id="${esc(x.id)}">
+      <p class="ad-ap-panel-title">Back to Editing — Lucky will see this note</p>
+      <label>What should Lucky change? (optional)<textarea name="note" rows="3" maxlength="2000"></textarea></label>
+      <div class="ad-ap-panel-actions"><button type="submit" class="crm-btn crm-btn-primary crm-btn-sm">Move to Editing</button>
+      <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-ap-close>Cancel</button></div>
+    </form>`;
   }
 
   function paintAdminApproval() {
@@ -1462,63 +1551,216 @@
       st.host.innerHTML = `<div class="ad-card"><p class="muted">${st.error ? esc(st.error) : "Loading videos…"}</p></div>`;
       return;
     }
-    const groups = new Map();
-    for (const c of st.creators) groups.set(studioEmailKey(c.email), { name: c.name || c.email, items: [] });
-    for (const it of st.items) {
-      const key = studioEmailKey(it.creatorEmail);
-      if (!groups.has(key)) groups.set(key, { name: it.creatorName || it.creatorEmail, items: [] });
-      groups.get(key).items.push(it);
-    }
-    const waiting = st.items.filter((x) => x.status === "editing" || (x.status === "client_review" && x.creatorApproval)).length;
-    const sections = Array.from(groups.values())
-      .filter((g) => g.items.length)
-      .map((g) => {
-        const rows = approvalRowsFor(g.items);
-        return `<section class="crm-section ad-approval-group">
-          <div class="crm-section-head">
-            <div><h3>${esc(g.name)}</h3></div>
-            <span class="crm-studio-count">${rows.length} video${rows.length === 1 ? "" : "s"}</span>
-          </div>
-          <div class="crm-sheet-scroll crm-studio-sheet">
-            <table class="crm-sheet-table crm-eq-table">
-              <thead><tr><th>Video Title</th><th>Status</th><th>Actions</th></tr></thead>
-              <tbody>${rows.map((r) => `<tr data-eq-id="${esc(r.id)}">
-                <td class="crm-eq-title">${esc(r.title)}${eqNotesHTML(r)}</td>
-                <td>${editingStatusBadge(r.status)}</td>
-                <td class="crm-eq-actions">${eqAdminActionsHTML(r)}</td>
-              </tr>`).join("")}</tbody>
-            </table>
-          </div>
-        </section>`;
-      }).join("");
+    const counts = { all: st.items.length };
+    for (const k of APPROVAL_STATUSES) counts[k] = st.items.filter((x) => x.status === k).length;
+    const list = st.items
+      .filter((x) => st.filter === "all" || x.status === st.filter)
+      .slice()
+      .sort((a, b) => (APPROVAL_ORDER[a.status] ?? 9) - (APPROVAL_ORDER[b.status] ?? 9)
+        || String(b.updatedAt || b.createdAt || "").localeCompare(String(a.updatedAt || a.createdAt || "")));
+    const waiting = st.items.filter(approvalNeedsAdmin).length;
+    const chip = (k, label) => `<button type="button" class="ad-ap-chip${st.filter === k ? " on" : ""}${k !== "all" ? " ad-ap-chip-" + k : ""}" data-ap-filter="${k}">${esc(label)} <b>${counts[k] || 0}</b></button>`;
+    const rows = list.map((x) => {
+      const name = approvalCreatorName(st, x);
+      const open = st.open && st.open.id === x.id ? st.open.kind : "";
+      return `<tr data-id="${esc(x.id)}"${open ? ' class="is-open"' : ""}>
+          <td class="ad-ap-creator"><span class="ad-ap-avatar" aria-hidden="true">${esc(String(name).trim().charAt(0).toUpperCase() || "?")}</span><b>${esc(name)}</b></td>
+          <td class="crm-eq-title"><b>${esc(x.title)}</b>${approvalSubHTML(x)}</td>
+          <td>${approvalStatusSelectHTML(x)}</td>
+          <td class="ad-ap-actions">
+            <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm${open === "view" ? " on" : ""}" data-ap-view>View</button>
+            ${approvalDownloadHTML(x)}
+            <button type="button" class="crm-btn crm-btn-sm ad-ap-delete" data-ap-delete>Delete</button>
+          </td>
+        </tr>${open ? `<tr class="ad-ap-panel-row"><td colspan="4">${approvalPanelHTML(x, open)}</td></tr>` : ""}`;
+    }).join("");
     st.host.innerHTML = `<div class="ad-approval">
       <p class="ad-approval-lead">${waiting
-        ? `<b>${waiting}</b> video${waiting === 1 ? " needs" : "s need"} you — Editing ones to review, approved Client Review ones to complete.`
+        ? `<b>${waiting}</b> video${waiting === 1 ? " needs" : "s need"} you. View the raw video, then move it to <b>Editing</b> — Lucky gets it right away.`
         : "Nothing is waiting for you right now."}</p>
-      ${sections || `<div class="ad-card"><p class="muted">No videos yet. They appear here when creators upload recordings or Lucky uploads final videos.</p></div>`}
+      <div class="ad-ap-chips" role="toolbar" aria-label="Filter by status">
+        ${chip("all", "All")}${APPROVAL_STATUSES.map((k) => chip(k, WORKFLOW_STATUS_LABEL[k])).join("")}
+      </div>
+      <section class="crm-section ad-approval-group">
+        <div class="crm-sheet-scroll crm-studio-sheet">
+          <table class="crm-sheet-table ad-ap-table">
+            <thead><tr><th>Creator Name</th><th>Video Title</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>${rows || `<tr><td colspan="4" class="crm-sheet-empty">${st.items.length ? "No videos with this status." : "No videos yet. They appear here when creators upload recordings."}</td></tr>`}</tbody>
+          </table>
+        </div>
+      </section>
     </div>`;
   }
 
-  async function refreshAdminApproval() {
-    if (!adminApproval) return;
+  function approvalItem(id) {
+    return adminApproval ? adminApproval.items.find((x) => x.id === id) || null : null;
+  }
+
+  async function approvalRequest(method, body) {
+    const res = await fetch("/api/editor/workflow", {
+      method,
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || "Could not update the video");
+    if (adminApproval && Array.isArray(data.items)) adminApproval.items = data.items; // owner gets every item back
+    return data;
+  }
+
+  async function approvalSetStatus(id, status, extra) {
+    const st = adminApproval;
+    if (!st || st.busy) return;
+    st.busy = true;
+    try {
+      await approvalRequest("PATCH", { id, action: "set_status", status, ...(extra || {}) });
+      st.open = null;
+    } catch (err) {
+      alert(err.message || "Could not change the status");
+    } finally {
+      st.busy = false;
+      paintAdminApproval();
+    }
+  }
+
+  /** Someone is reading, typing or picking — a background refresh must not repaint under them. */
+  function approvalBusy() {
+    const st = adminApproval;
+    if (!st || st.busy || st.open) return true;
+    const a = document.activeElement;
+    if (a && st.host.contains(a) && a.matches("select, input, textarea")) return true;
+    return !!st.host.querySelector("details[open]");
+  }
+
+  function bindAdminApproval(host) {
+    if (host.__apBound) return;
+    host.__apBound = true;
+    host.addEventListener("click", (e) => {
+      const st = adminApproval;
+      const t = e.target instanceof Element ? e.target : null;
+      if (!st || !t) return;
+      const filter = t.closest("[data-ap-filter]");
+      if (filter) {
+        st.filter = filter.getAttribute("data-ap-filter") || "all";
+        st.open = null;
+        paintAdminApproval();
+        return;
+      }
+      if (t.closest("[data-ap-close]")) {
+        st.open = null;
+        paintAdminApproval();
+        return;
+      }
+      const row = t.closest("tr[data-id]");
+      const id = row ? row.getAttribute("data-id") : "";
+      if (t.closest("[data-ap-view]") && id) {
+        st.open = st.open && st.open.id === id && st.open.kind === "view" ? null : { id, kind: "view" };
+        paintAdminApproval();
+        return;
+      }
+      if (t.closest("[data-ap-delete]") && id) {
+        const x = approvalItem(id);
+        if (!x) return;
+        if (!confirm(`Delete “${x.title}” from Approval & Review?\n\nLucky's edited files for it are deleted too. The creator's own raw recording stays in their Recording Submissions. This can't be undone.`)) return;
+        st.busy = true;
+        approvalRequest("DELETE", { id })
+          .then(() => { if (st.open && st.open.id === id) st.open = null; })
+          .catch((err) => alert(err.message || "Could not delete the video"))
+          .finally(() => { st.busy = false; paintAdminApproval(); });
+      }
+    });
+    host.addEventListener("change", (e) => {
+      const sel = e.target instanceof Element ? e.target.closest("[data-ap-status]") : null;
+      const st = adminApproval;
+      if (!sel || !st) return;
+      const id = sel.getAttribute("data-id");
+      const x = approvalItem(id);
+      const to = sel.value;
+      if (!x || to === x.status) return;
+      sel.value = x.status; // stays as-is until the change is saved
+      if (to === "completed") {
+        st.open = { id, kind: "complete" };
+        paintAdminApproval();
+        host.querySelector('[data-ap-form] input[name="title"]')?.focus();
+        return;
+      }
+      if (to === "editing" && (x.status === "client_review" || x.status === "completed")) {
+        st.open = { id, kind: "editing" };
+        paintAdminApproval();
+        host.querySelector('[data-ap-form] textarea[name="note"]')?.focus();
+        return;
+      }
+      if (to === "under_review" && !confirm(`Move “${x.title}” back to Under Review? Lucky won't see it until you move it to Editing again.`)) return;
+      if (to === "client_review" && !confirm(`Send “${x.title}” to the creator for review?`)) return;
+      approvalSetStatus(id, to);
+    });
+    host.addEventListener("submit", (e) => {
+      const form = e.target instanceof Element ? e.target.closest("form[data-ap-form]") : null;
+      if (!form) return;
+      e.preventDefault();
+      const fd = new FormData(form);
+      const id = form.getAttribute("data-id");
+      const kind = form.getAttribute("data-ap-form");
+      form.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+      if (kind === "completed") {
+        approvalSetStatus(id, "completed", {
+          meta: {
+            title: String(fd.get("title") || "").trim(),
+            description: String(fd.get("description") || "").trim(),
+            hashtags: String(fd.get("hashtags") || "").trim()
+          }
+        });
+        return;
+      }
+      approvalSetStatus(id, "editing", { note: String(fd.get("note") || "").trim() });
+    });
+  }
+
+  async function refreshAdminApproval(opts) {
+    const st = adminApproval;
+    if (!st) return;
     try {
       const data = await loadAdminApproval();
-      adminApproval.items = data.items;
-      adminApproval.creators = data.creators;
-      adminApproval.loaded = true;
-      adminApproval.error = "";
+      if (adminApproval !== st) return;
+      const before = JSON.stringify(st.items.map((x) => [x.id, x.status, x.updatedAt]));
+      st.items = data.items;
+      st.creators = data.creators;
+      const changed = !st.loaded || before !== JSON.stringify(st.items.map((x) => [x.id, x.status, x.updatedAt]));
+      st.loaded = true;
+      st.error = "";
+      if (changed || (opts && opts.paint)) {
+        if (!(opts && opts.background) || !approvalBusy()) paintAdminApproval();
+      }
     } catch (err) {
-      if (!adminApproval.loaded) adminApproval.error = err.message || "Could not load the videos";
+      if (!st.loaded) {
+        st.error = err.message || "Could not load the videos";
+        paintAdminApproval();
+      }
     }
-    paintAdminApproval();
   }
 
   /** Mount the page into `host` (Control). Re-mounting the same host keeps the data and repaints. */
   function mountAdminApproval(host) {
-    bindEditingQueueHandlers();
-    if (!adminApproval || adminApproval.host !== host) adminApproval = { host, items: [], creators: [], loaded: false, error: "" };
+    if (!adminApproval || adminApproval.host !== host) {
+      if (adminApproval && adminApproval.timer) clearInterval(adminApproval.timer);
+      adminApproval = { host, items: [], creators: [], loaded: false, error: "", filter: "all", open: null, busy: false, timer: 0 };
+    }
+    const st = adminApproval;
+    bindAdminApproval(host);
     paintAdminApproval();
-    return refreshAdminApproval();
+    // Live: new uploads and creator / Lucky changes show without a page refresh.
+    if (!st.timer) {
+      st.timer = setInterval(() => {
+        if (!st.host.isConnected) {
+          clearInterval(st.timer);
+          st.timer = 0;
+          return;
+        }
+        if (document.visibilityState === "visible") refreshAdminApproval({ background: true });
+      }, APPROVAL_POLL_MS);
+    }
+    return refreshAdminApproval({ paint: true });
   }
 
   let eqHandlersBound = false;
@@ -1533,7 +1775,7 @@
       const id = btn.getAttribute("data-eq-id");
       if (action === "send_to_client" && !confirm("Send this edited video to the creator for approval?")) return;
       if (action === "creator_approve" && !confirm("Approve this video? Bizgarh will then publish it to your Content Library.")) return;
-      eqRun(btn, id, action);
+      eqRun(btn, id, action, "", undefined, btn.getAttribute("data-eq-status") || "");
     });
     document.addEventListener("submit", (e) => {
       const form = e.target && e.target.closest ? e.target.closest("form[data-eq-form]") : null;
@@ -5692,7 +5934,7 @@
     if (!window.__bizgarhStudioLiveTimer) {
       window.__bizgarhStudioLiveTimer = setInterval(() => {
         if (document.visibilityState === "visible") refreshStudioView();
-      }, 10000);
+      }, 5000); // desk342: status changes from Control show within seconds
     }
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") refreshStudioView();
@@ -5741,3 +5983,4 @@
 /* cache-bust desk335: fresh /img DP URLs */
 /* cache-bust desk336: video editing workflow (Under Review → Editing → Client Review → Completed) */
 /* cache-bust desk341: Control sidebar — Approval & Review replaces Users/Leads */
+/* cache-bust desk342: Approval & Review status menu; Lucky sees videos after Editing */
