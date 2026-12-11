@@ -237,7 +237,7 @@ export function editorCanUploadTo(item) {
 /**
  * desk345: which of the creator's videos an edit from Final Video Uploads belongs to, when Lucky
  * didn't pick one. Only videos Lucky can work on count. Same title first ("1 rule.mp4" → "1 rule"),
- * then a title contained in the file name ("1 rule final.mp4"), then the creator's only such video.
+ * then a title contained in the file name ("1 rule final.mp4"). Nothing else.
  */
 export function findEditTarget(items, creatorEmail, title) {
   const mail = normEmail(creatorEmail);
@@ -254,7 +254,9 @@ export function findEditTarget(items, creatorEmail, title) {
   }) : [];
   if (inside.length === 1) return inside[0];
   if (inside.length > 1) return null;
-  return pool.length === 1 ? pool[0] : null;
+  // desk348: no guessing — "SEBI Study.mp4" must never become a new cut of "6;30" just because
+  // it was the creator's only open video. No title match → the edit is its own video.
+  return null;
 }
 
 /**

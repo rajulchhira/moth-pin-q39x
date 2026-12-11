@@ -904,3 +904,12 @@ body.lucky-studio-body .lucky-status-post_review { background: rgba(236, 72, 153
 html[data-crm-theme="light"] body.lucky-studio-body .lucky-status-post_review { background: #fce7f3; border-color: #ec4899; color: #9d174d; }
 /* cache-bust desk345 */
 body.lucky-studio-body .lucky-studio-view .ed-stat-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); } /* desk345: 5 status cards */
+
+/* desk348: Lucky's saved edits on the Final Video Uploads page */
+.lucky-saved-edits { margin-top: 18px; }
+.lucky-saved-edits h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 1rem; font-weight: 800; }
+.lucky-saved-edits .lucky-count {
+  display: inline-flex; min-width: 24px; justify-content: center; padding: 1px 8px; border-radius: 999px;
+  font-size: 0.78rem; border: 1px solid currentColor; opacity: 0.85;
+}
+/* cache-bust desk348 */
