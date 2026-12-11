@@ -828,7 +828,7 @@
     return wf.items.map((x) => ({
       ...x,
       statusKey: x.status,
-      status: WORKFLOW_STATUS_LABEL[x.status] || "Under Review",
+      status: WORKFLOW_STATUS_LABEL[x.status] || String(x.status || "under_review").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()), // desk346
       cut: latestCut(x),
       updatedAt: x.updatedAt || x.createdAt || ""
     }));
@@ -1289,7 +1289,7 @@
   }
 
   function editingStatusBadge(status) {
-    const label = EDIT_STATUSES.includes(status) ? status : "Under Review";
+    const label = String(status || "Under Review"); // desk346: unknown names show as-is, never as "Under Review"
     const slug = label.toLowerCase().replace(/\s+/g, "-");
     return `<span class="crm-eq-badge crm-eq-badge-${esc(slug)}">${esc(label)}</span>`;
   }
@@ -5974,6 +5974,46 @@
     } catch { /* ignore */ }
   }
 
+  /* ---------- desk346: tell an open page when a newer version of the site is live ----------
+   * Pages like Lucky's CRM stay open for hours; their data refreshes, but the code doesn't. A status
+   * added on the server then showed with an old label. Every few minutes this compares the script
+   * version in the live HTML with the one running here and offers a one-click refresh. */
+  const RUNNING_VERSION = (() => {
+    const el = document.querySelector('script[src*="/js/creator-crm.js"]');
+    const m = el && /[?&]v=([\w.-]+)/.exec(el.getAttribute("src") || "");
+    return m ? m[1] : "";
+  })();
+  let updateBannerShown = false;
+  let lastVersionCheck = 0;
+
+  async function checkForNewVersion() {
+    if (!RUNNING_VERSION || updateBannerShown || document.visibilityState !== "visible") return;
+    if (Date.now() - lastVersionCheck < 60 * 1000) return; // at most once a minute
+    lastVersionCheck = Date.now();
+    try {
+      const res = await fetch(location.pathname + "?vcheck=" + Date.now(), { cache: "no-store", credentials: "same-origin" });
+      if (!res.ok) return;
+      const m = /\/js\/creator-crm\.js\?v=([\w.-]+)/.exec(await res.text());
+      if (m && m[1] !== RUNNING_VERSION) showUpdateBanner();
+    } catch { /* offline — try again later */ }
+  }
+
+  function showUpdateBanner() {
+    if (updateBannerShown) return;
+    updateBannerShown = true;
+    const bar = document.createElement("div");
+    bar.className = "crm-update-banner";
+    bar.setAttribute("role", "status");
+    bar.innerHTML = `<span>A new version of Bizgarh is live.</span><button type="button" data-crm-update-reload>Refresh now</button>`;
+    bar.querySelector("[data-crm-update-reload]").addEventListener("click", () => location.reload());
+    document.body.appendChild(bar);
+  }
+
+  if (RUNNING_VERSION && !window.__bizgarhVersionTimer) {
+    window.__bizgarhVersionTimer = setInterval(checkForNewVersion, 3 * 60 * 1000);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkForNewVersion(); });
+  }
+
   window.CreatorCrm = {
     mountOwnerDesk,
     unmountOwnerDesk,
@@ -6012,3 +6052,4 @@
 /* cache-bust desk342: Approval & Review status menu; Lucky sees videos after Editing */
 /* cache-bust desk343: one row per video; Control status menu = Under Review / Editing */
 /* cache-bust desk345: Post Review + creator Approve / Deny */
+/* cache-bust desk346: status fallback + new-version banner */
