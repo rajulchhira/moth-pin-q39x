@@ -121,8 +121,24 @@
     return v;
   }
 
+  // desk334: stock instructor photos are cached for a year; a browser that once kept a cut-off
+  // copy showed a mostly empty DP. A new version string makes every browser fetch them fresh.
+  const STOCK_PHOTO_VERSION = "desk334";
+  function freshStockPhoto(url) {
+    const v = String(url || "");
+    if (!/^\/img\/instructors\/[^?#]+\.(jpe?g|png|webp)/i.test(v)) return v;
+    return v.split("?")[0] + "?v=" + STOCK_PHOTO_VERSION;
+  }
+
   function resolveCreatorPhoto(creator) {
+    return freshStockPhoto(resolveCreatorPhotoRaw(creator));
+  }
+
+  function resolveCreatorPhotoRaw(creator) {
     if (!creator) return "";
+    // Live DP from the server's staff doc (workflow creators list) wins over local copies.
+    const live = pickCreatorPhoto(creator.photo);
+    if (live) return live;
     const mail = String(creator.email || "").trim().toLowerCase();
     let row = null;
     if (typeof AdminCore !== "undefined" && AdminCore.staffRow) {
@@ -1319,3 +1335,4 @@
 /* cache-bust desk325: Lucky DP in the header chip */
 /* cache-bust desk327: creator detail Scripts / Recording Submissions tabs + search + video preview */
 /* cache-bust desk333: Final Video Uploads — creator tiles, direct upload, view/download/delete */
+/* cache-bust desk334: creator DPs from the live staff doc + fresh stock photo URLs */

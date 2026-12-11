@@ -25,6 +25,13 @@ import { normEmail } from "../../_shared/staff-auth.js";
 import { deleteStudioMedia } from "../../_shared/creator-studio.js";
 import { parseJsonBody, socialCors, socialJson } from "../../_shared/social-auth.js";
 
+function creatorPhoto(raw) {
+  const v = String(raw || "").trim();
+  if (!v) return "";
+  if (v.startsWith("data:")) return v.length <= 200 * 1024 && /^data:image\//i.test(v) ? v : "";
+  return /^(\/|https:\/\/)/.test(v) ? v.slice(0, 2000) : "";
+}
+
 function creatorDirectory(staffRows) {
   return (Array.isArray(staffRows) ? staffRows : [])
     .filter((r) => {
@@ -38,6 +45,8 @@ function creatorDirectory(staffRows) {
     .map((r) => ({
       email: normEmail(r.email),
       name: String(r.name || ""),
+      // desk334: the live DP from the staff doc, so Lucky's tiles never rely on a stale local copy.
+      photo: creatorPhoto(r.photo),
       status: String(r.status || "active"),
       contentProduction: {
         scriptsPending: Math.max(0, Math.floor(Number(r.contentProduction?.scriptsPending) || 0)),
