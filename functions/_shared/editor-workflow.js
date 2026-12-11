@@ -293,11 +293,79 @@ function mergeUnlinkedFinals(items) {
   return out;
 }
 
+/**
+ * desk349: before desk348, an edit whose file name matched no video ("SEBI Study.mp4") was added
+ * to the creator's only open video ("6;30") as a new cut. They are different videos. Take every
+ * such auto-joined cut back out as its own video, and put the original back where it was.
+ * Only cuts the server joined by itself (history note = the quoted file name) and whose file name
+ * doesn't fit the video's title are moved; cuts Lucky linked on purpose stay. Ids are fixed,
+ * so reading the doc again gives the same result until it is saved.
+ */
+function titleFits(fileTitle, title) {
+  const a = videoTitleKey(fileTitle);
+  const b = videoTitleKey(title);
+  if (!a || !b || a === b) return true;
+  return (a.length >= 2 && b.includes(a)) || (b.length >= 2 && a.includes(b));
+}
+
+function splitGuessedEdits(items) {
+  const out = [];
+  for (const x of items) {
+    if (!x || !x.raw || !x.versions || !x.versions.length) { out.push(x); continue; }
+    const guessed = x.versions.filter((v) => {
+      const fileTitle = String(v.name || "").replace(/\.[a-z0-9]{2,5}$/i, "").trim();
+      if (!fileTitle || titleFits(fileTitle, x.title)) return false;
+      return (x.history || []).some((h) => h.action === "final_uploaded" && h.version === v.n
+        && h.note === `“${v.name}”`);
+    });
+    if (!guessed.length) { out.push(x); continue; }
+    const latest = x.versions[x.versions.length - 1];
+    const keep = x.versions.filter((v) => !guessed.includes(v));
+    const late = ["post_review", "client_review", "completed"];
+    for (const v of guessed) {
+      const isLatest = v === latest;
+      const status = isLatest && late.includes(x.status) ? x.status : "post_review";
+      const own = v.n;
+      out.push({
+        ...x,
+        id: `${x.id}_e${own}`,
+        title: String(v.name || "").replace(/\.[a-z0-9]{2,5}$/i, "").trim().slice(0, 200),
+        raw: null,
+        versions: [{ ...v, n: 1 }],
+        videoUrl: v.videoUrl,
+        status,
+        feedback: null,
+        creatorApproval: isLatest && x.creatorApproval && x.creatorApproval.version === own ? { ...x.creatorApproval, version: 1 } : null,
+        creatorDenial: isLatest && x.creatorDenial && x.creatorDenial.version === own ? { ...x.creatorDenial, version: 1 } : null,
+        meta: isLatest && status === "completed" ? x.meta : normalizeMeta(null),
+        completedAt: status === "completed" ? x.completedAt : "",
+        completedBy: status === "completed" ? x.completedBy : "",
+        history: (x.history || []).filter((h) => h.version === own && h.action === "final_uploaded").map((h) => ({ ...h, version: 1 })),
+        createdAt: v.uploadedAt || x.updatedAt,
+        updatedAt: v.uploadedAt || x.updatedAt
+      });
+    }
+    const left = keep[keep.length - 1] || null;
+    const backToEditing = !left || guessed.includes(latest);
+    out.push({
+      ...x,
+      versions: keep,
+      videoUrl: left ? left.videoUrl : "",
+      status: backToEditing && x.status !== "under_review" ? "editing" : x.status,
+      creatorApproval: backToEditing ? null : x.creatorApproval,
+      creatorDenial: backToEditing ? null : x.creatorDenial,
+      completedAt: backToEditing ? "" : x.completedAt,
+      completedBy: backToEditing ? "" : x.completedBy
+    });
+  }
+  return out;
+}
+
 export function normalizeWorkflowDoc(body, actorEmail) {
   const src = body && typeof body === "object" ? body : {};
-  const items = mergeUnlinkedFinals((Array.isArray(src.items) ? src.items : [])
+  const items = mergeUnlinkedFinals(splitGuessedEdits((Array.isArray(src.items) ? src.items : [])
     .map(normalizeItem)
-    .filter(Boolean))
+    .filter(Boolean)))
     .slice(0, 2000);
   return {
     version: 2,
