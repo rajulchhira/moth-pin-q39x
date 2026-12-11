@@ -2045,6 +2045,39 @@ body.crm-body {
   max-height: min(92vh, 900px);
   overflow: auto;
 }
+/* Script viewer — solid colours so it reads the same on /creator and inside Control */
+.crm-script-viewer-overlay { z-index: 80; }
+.crm-course-popup.crm-script-viewer {
+  width: min(1040px, 100%);
+  height: min(92vh, 1000px);
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #ffffff;
+  color: #0f172a;
+  border-color: rgba(15, 23, 42, 0.12);
+}
+.crm-script-viewer .crm-course-popup-head { align-items: center; margin-bottom: 12px; }
+.crm-script-viewer .crm-course-popup-head h2 {
+  font-size: 1.05rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crm-script-viewer .crm-btn-ghost { color: #0f172a; border-color: rgba(15, 23, 42, 0.18); background: #fff; }
+.crm-script-viewer-body {
+  flex: 1;
+  min-height: 0;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  border-radius: 12px;
+  overflow: hidden;
+  background: #f8fafc;
+}
+.crm-script-viewer-body .crm-file-empty { color: #475569; padding: 28px; }
+.crm-script-frame { width: 100%; height: 100%; border: 0; display: block; background: #fff; }
+
 .crm-course-popup-head {
   display: flex;
   align-items: flex-start;
