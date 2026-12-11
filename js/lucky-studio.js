@@ -1180,7 +1180,6 @@
       .map((mail) => groups.get(mail))
       .filter((g) => g.items.length)
       .map((g) => `<section class="lucky-queue-group">
-          <h4>${esc(g.name)} <span class="lucky-tab-count">${g.items.length.toLocaleString("en-IN")}</span></h4>
           <ul class="lucky-file-list">${g.items.map((it) => queueRowHTML(it, "queue")).join("")}</ul>
         </section>`)
       .join("");
@@ -1190,7 +1189,6 @@
     return `<div class="crm-panel-view lucky-studio-view">
       <div class="ed-panel">
         <h3>Editing Queue</h3>
-        <p class="ed-lead">Status of every video, by creator: Editing (yours to edit) → Post Review (your edit is with the Main Admin) → Client Review → Completed. Upload edits from Final Video Uploads.</p>
         ${studioErrorHTML()}
         ${body}
       </div>
@@ -1545,3 +1543,4 @@
 /* cache-bust desk345: Post Review */
 /* cache-bust desk346: Post Review label never falls back to Under Review */
 /* cache-bust desk348: saved edits list, no Clear */
+/* cache-bust desk350: no intro line / creator heading in Editing Queue */
