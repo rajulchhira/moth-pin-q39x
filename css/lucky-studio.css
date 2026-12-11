@@ -858,3 +858,4 @@ html[data-crm-theme="light"] body.lucky-studio-body .lucky-file-btn-primary { co
 body.lucky-studio-body .lucky-queue-group + .lucky-queue-group { margin-top: 18px; }
 body.lucky-studio-body .lucky-queue-group h4 { margin: 0 0 8px; font-size: 0.98rem; display: flex; align-items: center; gap: 8px; }
 body.lucky-studio-body .lucky-queue-row .lucky-file-actions { flex-wrap: wrap; }
+body.lucky-studio-body .lucky-final-link { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; }
