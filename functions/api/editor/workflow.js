@@ -127,7 +127,9 @@ async function handler(event) {
       // desk337 + desk344: every load syncs the queue with the creators' real Recording Submissions —
       // missing recordings are added, recordings the creator no longer has leave the queue.
       // The admin / Lucky sync every creator; a creator syncs their own.
-      if (actor.isOwner || actor.isLucky || actor.isEditor || actor.isCreator) {
+      // desk360: the sync never holds the page for long — wait at most 2.5s, then answer with the
+      // queue as it is and let the sync finish in the background (the next poll shows its result).
+      const sync = (actor.isOwner || actor.isLucky || actor.isEditor || actor.isCreator) ? (async () => {
         try {
           const staffNow = await readStaffDoc(event.env).catch(() => null);
           const roster = creatorDirectory(staffNow && staffNow.doc && staffNow.doc.staff)
@@ -144,6 +146,15 @@ async function handler(event) {
           }));
           if (groups.some((g) => g.recordings.length || g.authoritative)) await backfillRawQueue(event.env, groups, actor.email);
         } catch { /* the queue still loads; the next visit retries */ }
+      })() : null;
+      if (sync) {
+        let timer = null;
+        const late = await Promise.race([
+          sync.then(() => false),
+          new Promise((resolve) => { timer = setTimeout(() => resolve(true), 2500); })
+        ]);
+        if (timer) clearTimeout(timer);
+        if (late && typeof event.waitUntil === "function") event.waitUntil(sync);
       }
       const wf = await readWorkflowDoc(event.env);
       if (!wf.ok && wf.missing === "kv") {

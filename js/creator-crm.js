@@ -1449,14 +1449,26 @@
   const APPROVAL_ORDER = { under_review: 0, post_review: 1, editing: 2, client_review: 3, completed: 4 };
   const APPROVAL_STATUSES = ["under_review", "editing", "post_review", "client_review", "completed"];
   const APPROVAL_POLL_MS = 6000;
+  let approvalLastGood = null; // desk360: last list we showed — repaints instantly when the page opens again
 
   async function loadAdminApproval() {
-    const res = await fetch("/api/editor/workflow", {
-      method: "GET",
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: { Accept: "application/json" }
-    });
+    // desk360: never wait forever — after 20s show an error with Retry instead of "Loading videos…".
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 20000) : 0;
+    let res;
+    try {
+      res = await fetch("/api/editor/workflow", {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { Accept: "application/json" },
+        signal: ctrl ? ctrl.signal : undefined
+      });
+    } catch (err) {
+      throw new Error(err && err.name === "AbortError" ? "The videos are taking too long to load." : "Could not reach the server.");
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) throw new Error(data.error || "Could not load the videos");
     return { items: Array.isArray(data.items) ? data.items : [], creators: Array.isArray(data.creators) ? data.creators : [] };
@@ -1565,7 +1577,9 @@
     const st = adminApproval;
     if (!st || !st.host || !st.host.isConnected) return;
     if (!st.loaded) {
-      st.host.innerHTML = `<div class="ad-card"><p class="muted">${st.error ? esc(st.error) : "Loading videos…"}</p></div>`;
+      st.host.innerHTML = st.error
+        ? `<div class="ad-card"><p class="muted">${esc(st.error)}</p><button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-ap-retry>Retry</button></div>`
+        : `<div class="ad-card"><p class="muted">Loading videos…</p></div>`;
       return;
     }
     const all = approvalRows(st.items);
@@ -1655,6 +1669,12 @@
       const st = adminApproval;
       const t = e.target instanceof Element ? e.target : null;
       if (!st || !t) return;
+      if (t.closest("[data-ap-retry]")) {
+        st.error = "";
+        if (!st.loaded) paintAdminApproval();
+        refreshAdminApproval({ paint: true });
+        return;
+      }
       const filter = t.closest("[data-ap-filter]");
       if (filter) {
         st.filter = filter.getAttribute("data-ap-filter") || "all";
@@ -1732,22 +1752,31 @@
   async function refreshAdminApproval(opts) {
     const st = adminApproval;
     if (!st) return;
+    let changed = false;
     try {
       const data = await loadAdminApproval();
       if (adminApproval !== st) return;
       const before = JSON.stringify(st.items.map((x) => [x.id, x.status, x.updatedAt]));
       st.items = data.items;
       st.creators = data.creators;
-      const changed = !st.loaded || before !== JSON.stringify(st.items.map((x) => [x.id, x.status, x.updatedAt]));
+      changed = !st.loaded || before !== JSON.stringify(st.items.map((x) => [x.id, x.status, x.updatedAt]));
       st.loaded = true;
       st.error = "";
-      if (changed || (opts && opts.paint)) {
-        if (!(opts && opts.background) || !approvalBusy()) paintAdminApproval();
-      }
+      approvalLastGood = { items: st.items, creators: st.creators };
     } catch (err) {
       if (!st.loaded) {
         st.error = err.message || "Could not load the videos";
         paintAdminApproval();
+      }
+      return;
+    }
+    if (changed || (opts && opts.paint)) {
+      if (!(opts && opts.background) || !approvalBusy()) {
+        // desk360: a painting error used to be swallowed, leaving "Loading videos…" forever.
+        try { paintAdminApproval(); } catch (err) {
+          console.error("[approval] paint failed", err);
+          if (st.host) st.host.innerHTML = `<div class="ad-card"><p class="muted">Could not show the videos (${esc(err.message || "error")}).</p><button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-ap-retry>Retry</button></div>`;
+        }
       }
     }
   }
@@ -1756,7 +1785,7 @@
   function mountAdminApproval(host) {
     if (!adminApproval || adminApproval.host !== host) {
       if (adminApproval && adminApproval.timer) clearInterval(adminApproval.timer);
-      adminApproval = { host, items: [], creators: [], loaded: false, error: "", filter: "all", open: null, busy: false, timer: 0 };
+      adminApproval = { host, items: approvalLastGood ? approvalLastGood.items : [], creators: approvalLastGood ? approvalLastGood.creators : [], loaded: !!approvalLastGood, error: "", filter: "all", open: null, busy: false, timer: 0 };
     }
     const st = adminApproval;
     bindAdminApproval(host);
@@ -6123,3 +6152,4 @@
 /* cache-bust desk355: Deny without a reason */
 /* cache-bust desk357: Content Library View popup */
 /* cache-bust desk359: Delete removes the raw recording too */
+/* cache-bust desk360: Approval & Review never stuck on Loading */
