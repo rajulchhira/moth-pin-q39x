@@ -802,6 +802,113 @@
     a.remove();
   }
 
+  /* ---------- Script viewer (PDF inline, DOCX via mammoth, DOC → download) ---------- */
+  const SCRIPTS_LEAD = "Scripts are provided by the Bizgarh team and are available for viewing and downloading only.";
+  const MAMMOTH_SRC = "https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js";
+  let mammothLoading = null;
+  let scriptViewerUrl = "";
+
+  function loadMammoth() {
+    if (window.mammoth) return Promise.resolve(window.mammoth);
+    if (mammothLoading) return mammothLoading;
+    mammothLoading = new Promise((resolve, reject) => {
+      const el = document.createElement("script");
+      el.src = MAMMOTH_SRC;
+      el.async = true;
+      el.onload = () => (window.mammoth ? resolve(window.mammoth) : reject(new Error("Word viewer failed to load")));
+      el.onerror = () => { mammothLoading = null; reject(new Error("Word viewer failed to load")); };
+      document.head.appendChild(el);
+    });
+    return mammothLoading;
+  }
+
+  async function fetchScriptBlob(id, downloadPath) {
+    if (downloadPath) {
+      const url = downloadPath + (downloadPath.includes("?") ? "&" : "?") + "download=0";
+      const res = await fetch(url, { credentials: "same-origin", cache: "no-store" });
+      if (!res.ok) throw new Error(res.status === 404 ? "This script could not be found." : "Could not open this script.");
+      return res.blob();
+    }
+    const entry = studioBlobs.get(id);
+    if (!entry) throw new Error("This file is not available (legacy browser-only uploads cannot be recovered).");
+    return entry.blob;
+  }
+
+  function scriptKind(name, type) {
+    const n = String(name || "").toLowerCase();
+    const t = String(type || "").toLowerCase();
+    if (t === "application/pdf" || /\.pdf$/.test(n)) return "pdf";
+    if (/wordprocessingml/.test(t) || /\.docx$/.test(n)) return "docx";
+    if (t === "application/msword" || /\.doc$/.test(n)) return "doc";
+    return "other";
+  }
+
+  function closeScriptViewer() {
+    $("#crmScriptViewer")?.remove();
+    if (scriptViewerUrl) {
+      URL.revokeObjectURL(scriptViewerUrl);
+      scriptViewerUrl = "";
+    }
+  }
+
+  function setScriptViewerBody(html) {
+    const body = $("#crmScriptViewerBody");
+    if (body) body.innerHTML = html;
+  }
+
+  async function openScriptViewer(id, name, downloadPath) {
+    closeScriptViewer();
+    const overlay = document.createElement("div");
+    overlay.id = "crmScriptViewer";
+    overlay.className = "crm-course-overlay crm-script-viewer-overlay";
+    const dlAttr = downloadPath ? ` data-download-path="${esc(downloadPath)}"` : "";
+    overlay.innerHTML = `
+      <div class="crm-course-popup crm-script-viewer" role="dialog" aria-modal="true" aria-label="${esc(name || "Script")}">
+        <header class="crm-course-popup-head">
+          <h2 title="${esc(name)}">${esc(name || "Script")}</h2>
+          <div class="crm-file-actions">
+            <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-studio-dl="scripts" data-id="${esc(id)}" data-name="${esc(name)}"${dlAttr}>Download</button>
+            <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-script-viewer-close>Close</button>
+          </div>
+        </header>
+        <div class="crm-script-viewer-body" id="crmScriptViewerBody"><div class="crm-file-empty">Loading script…</div></div>
+      </div>`;
+    overlay.addEventListener("click", (e) => {
+      if (e.target === overlay || (e.target instanceof Element && e.target.closest("[data-script-viewer-close]"))) closeScriptViewer();
+    });
+    document.body.appendChild(overlay);
+    try {
+      const blob = await fetchScriptBlob(id, downloadPath);
+      if (!$("#crmScriptViewer")) return;
+      const kind = scriptKind(name, blob.type);
+      if (kind === "pdf") {
+        scriptViewerUrl = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
+        setScriptViewerBody(`<iframe class="crm-script-frame" title="${esc(name)}" src="${esc(scriptViewerUrl)}"></iframe>`);
+        return;
+      }
+      if (kind === "docx") {
+        const mammoth = await loadMammoth();
+        const out = await mammoth.convertToHtml({ arrayBuffer: await blob.arrayBuffer() });
+        if (!$("#crmScriptViewer")) return;
+        const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+          body{font:15px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif;color:#1f2937;background:#fff;margin:0;padding:28px 32px;max-width:820px}
+          img{max-width:100%;height:auto} table{border-collapse:collapse} td,th{border:1px solid #d1d5db;padding:4px 8px}
+        </style></head><body>${out.value || "<p>This document is empty.</p>"}</body></html>`;
+        const frame = document.createElement("iframe");
+        frame.className = "crm-script-frame";
+        frame.title = name || "Script";
+        frame.setAttribute("sandbox", "");
+        frame.srcdoc = doc;
+        const body = $("#crmScriptViewerBody");
+        if (body) { body.innerHTML = ""; body.appendChild(frame); }
+        return;
+      }
+      setScriptViewerBody(`<div class="crm-file-empty">Older .doc files can't be previewed in the browser. Use Download to open it in Word.</div>`);
+    } catch (err) {
+      setScriptViewerBody(`<div class="crm-file-empty">${esc(err && err.message ? err.message : "Could not open this script.")} You can still use Download.</div>`);
+    }
+  }
+
   function dropzoneHTML(kind, accept, hint, opts) {
     const multi = opts && opts.multiple === false ? "" : " multiple";
     return `<div class="crm-dropzone" data-studio-drop="${esc(kind)}" tabindex="0" role="button" aria-label="${esc(hint)}">
@@ -854,12 +961,16 @@
         ? ""
         : `<button type="button" class="crm-btn crm-btn-ghost crm-btn-sm crm-btn-danger" data-studio-del="${esc(kind)}" data-id="${esc(r.id)}">Delete</button>`;
       const dlPath = r.downloadPath ? ` data-download-path="${esc(r.downloadPath)}"` : "";
+      const viewBtn = kind === "scripts"
+        ? `<button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-studio-view data-id="${esc(r.id)}" data-name="${esc(r.name)}"${dlPath}>View</button>`
+        : "";
       return `<li class="crm-file-row" data-studio-row="${esc(r.id)}">
         <div class="crm-file-meta">
           <b title="${esc(r.name)}">${esc(r.name)}</b>
           <span>${esc(fmtBytes(r.size))} · ${esc(when)}${badge}</span>
         </div>
         <div class="crm-file-actions">
+          ${viewBtn}
           <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-studio-dl="${esc(kind)}" data-id="${esc(r.id)}" data-name="${esc(r.name)}"${dlPath}>Download</button>
           ${delBtn}
         </div>
@@ -1745,7 +1856,7 @@
       else if (view === "analytics") sub.textContent = "Student and revenue analytics with spreadsheet detail sheets";
       else if (view === "students") sub.textContent = "Full student roster — open any row for the complete profile";
       else if (view === "profile") sub.textContent = "Display name · locked ID/referral · social API connect";
-      else if (view === "scripts") sub.textContent = "Scripts from the Bizgarh team — download or delete anytime";
+      else if (view === "scripts") sub.textContent = SCRIPTS_LEAD;
       else if (view === "recording-submissions") sub.textContent = "Drop raw video takes for the editing desk";
       else if (view === "editing-queue") sub.textContent = "View status for each cut — team updates the queue";
       else if (view === "content-library") sub.textContent = "Approved videos, captions, and PDF attachments";
@@ -4811,6 +4922,16 @@
         if (input) input.click();
         return;
       }
+      const view = t.closest("[data-studio-view]");
+      if (view) {
+        e.preventDefault();
+        openScriptViewer(
+          view.getAttribute("data-id"),
+          view.getAttribute("data-name"),
+          view.getAttribute("data-download-path")
+        );
+        return;
+      }
       const dl = t.closest("[data-studio-dl]");
       if (dl) {
         e.preventDefault();
@@ -4882,6 +5003,10 @@
         return;
       }
       if (e.key !== "Escape") return;
+      if ($("#crmScriptViewer")) {
+        closeScriptViewer();
+        return;
+      }
       if ($("#crmCourseOverlay")) {
         closeCoursePopup();
         return;
@@ -5003,3 +5128,4 @@
 /* cache-bust desk317: owner Posts PDF/Word scripts from scoped Creator Studio Scripts */
 /* cache-bust desk318: owner Scripts reuse crm-dropzone + Post/Cancel */
 /* cache-bust desk319: script uploads fall back to SALES KV when MEDIA unbound */
+/* cache-bust desk321: single Scripts lead line + View (PDF/DOCX) for scripts */
