@@ -1410,19 +1410,115 @@
   }
 
   async function eqRun(el, id, action, note, meta) {
-    const s = session();
-    if (!s || !id) return;
+    if (!id) return;
+    // desk341: actions on Control's Approval & Review page refresh that page, not a creator desk.
+    const inApproval = !!(el && el.closest && el.closest("#adminApprovalHost"));
+    const s = inApproval ? null : session();
+    if (!inApproval && !s) return;
     const buttons = el ? Array.from(el.querySelectorAll ? el.querySelectorAll("button") : []) : [];
     if (el && el.tagName === "BUTTON") buttons.push(el);
     buttons.forEach((b) => { b.disabled = true; });
     try {
       await eqSend(id, action, note, meta);
+      if (inApproval) {
+        await refreshAdminApproval();
+        return;
+      }
       await fetchWorkflowFor(s.email).catch(() => {});
       if (session()?.email === s.email) renderView(currentView());
     } catch (err) {
       buttons.forEach((b) => { b.disabled = false; });
       alert(err.message || "Could not update the video");
     }
+  }
+
+  /* ---------- desk341: Control → Approval & Review (every creator's videos, admin actions) ---------- */
+  let adminApproval = null; // { host, items, creators, loaded, error }
+  const APPROVAL_ORDER = { editing: 0, client_review: 1, under_review: 2, completed: 3 };
+
+  async function loadAdminApproval() {
+    const res = await fetch("/api/editor/workflow", {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { Accept: "application/json" }
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || "Could not load the videos");
+    return { items: Array.isArray(data.items) ? data.items : [], creators: Array.isArray(data.creators) ? data.creators : [] };
+  }
+
+  function approvalRowsFor(list) {
+    return list
+      .map((x) => ({ ...x, statusKey: x.status, status: WORKFLOW_STATUS_LABEL[x.status] || "Under Review", cut: latestCut(x) }))
+      .sort((a, b) => (APPROVAL_ORDER[a.statusKey] ?? 9) - (APPROVAL_ORDER[b.statusKey] ?? 9)
+        || String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+  }
+
+  function paintAdminApproval() {
+    const st = adminApproval;
+    if (!st || !st.host || !st.host.isConnected) return;
+    if (!st.loaded) {
+      st.host.innerHTML = `<div class="ad-card"><p class="muted">${st.error ? esc(st.error) : "Loading videos…"}</p></div>`;
+      return;
+    }
+    const groups = new Map();
+    for (const c of st.creators) groups.set(studioEmailKey(c.email), { name: c.name || c.email, items: [] });
+    for (const it of st.items) {
+      const key = studioEmailKey(it.creatorEmail);
+      if (!groups.has(key)) groups.set(key, { name: it.creatorName || it.creatorEmail, items: [] });
+      groups.get(key).items.push(it);
+    }
+    const waiting = st.items.filter((x) => x.status === "editing" || (x.status === "client_review" && x.creatorApproval)).length;
+    const sections = Array.from(groups.values())
+      .filter((g) => g.items.length)
+      .map((g) => {
+        const rows = approvalRowsFor(g.items);
+        return `<section class="crm-section ad-approval-group">
+          <div class="crm-section-head">
+            <div><h3>${esc(g.name)}</h3></div>
+            <span class="crm-studio-count">${rows.length} video${rows.length === 1 ? "" : "s"}</span>
+          </div>
+          <div class="crm-sheet-scroll crm-studio-sheet">
+            <table class="crm-sheet-table crm-eq-table">
+              <thead><tr><th>Video Title</th><th>Status</th><th>Actions</th></tr></thead>
+              <tbody>${rows.map((r) => `<tr data-eq-id="${esc(r.id)}">
+                <td class="crm-eq-title">${esc(r.title)}${eqNotesHTML(r)}</td>
+                <td>${editingStatusBadge(r.status)}</td>
+                <td class="crm-eq-actions">${eqAdminActionsHTML(r)}</td>
+              </tr>`).join("")}</tbody>
+            </table>
+          </div>
+        </section>`;
+      }).join("");
+    st.host.innerHTML = `<div class="ad-approval">
+      <p class="ad-approval-lead">${waiting
+        ? `<b>${waiting}</b> video${waiting === 1 ? " needs" : "s need"} you — Editing ones to review, approved Client Review ones to complete.`
+        : "Nothing is waiting for you right now."}</p>
+      ${sections || `<div class="ad-card"><p class="muted">No videos yet. They appear here when creators upload recordings or Lucky uploads final videos.</p></div>`}
+    </div>`;
+  }
+
+  async function refreshAdminApproval() {
+    if (!adminApproval) return;
+    try {
+      const data = await loadAdminApproval();
+      adminApproval.items = data.items;
+      adminApproval.creators = data.creators;
+      adminApproval.loaded = true;
+      adminApproval.error = "";
+    } catch (err) {
+      if (!adminApproval.loaded) adminApproval.error = err.message || "Could not load the videos";
+    }
+    paintAdminApproval();
+  }
+
+  /** Mount the page into `host` (Control). Re-mounting the same host keeps the data and repaints. */
+  function mountAdminApproval(host) {
+    bindEditingQueueHandlers();
+    if (!adminApproval || adminApproval.host !== host) adminApproval = { host, items: [], creators: [], loaded: false, error: "" };
+    paintAdminApproval();
+    return refreshAdminApproval();
   }
 
   let eqHandlersBound = false;
@@ -5615,6 +5711,7 @@
     unmountOwnerDesk,
     isOwnerMounted: () => isOwnerDesk(),
     ownerDeskMountedFor,
+    mountAdminApproval,
     ownerHasFullEdit,
     usesLuckyStudio,
     renderShell,
@@ -5643,3 +5740,4 @@
 /* cache-bust desk332: owner desk keeps its section across Control repaints */
 /* cache-bust desk335: fresh /img DP URLs */
 /* cache-bust desk336: video editing workflow (Under Review → Editing → Client Review → Completed) */
+/* cache-bust desk341: Control sidebar — Approval & Review replaces Users/Leads */

@@ -2489,3 +2489,49 @@ body.crm-body {
 .crm-eq-form button { justify-self: start; }
 .crm-eq-meta { flex-basis: 100%; }
 .crm-lib-tags { display: block; margin-top: 4px; font-size: 0.76rem; color: #93c5fd; }
+
+/* desk341: Control → Approval & Review — light page, so set the CRM colours explicitly */
+.ad-approval {
+  --crm-line: rgba(15, 23, 42, 0.12);
+  --crm-panel: #ffffff;
+  --crm-panel-2: #f8fafc;
+  --crm-ink: #1c2433;
+  --crm-muted: #64748b;
+  --crm-soft: #94a3b8;
+  --crm-input-bg: #ffffff;
+  color: #1c2433;
+  display: grid;
+  gap: 16px;
+}
+.ad-approval-lead { margin: 0; font-size: 0.95rem; color: #475569; }
+.ad-approval-lead b { color: #7c3aed; }
+.ad-approval .crm-section {
+  background: #fff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 18px;
+  padding: 16px 18px;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
+}
+.ad-approval .crm-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.ad-approval .crm-section-head h3 { margin: 0; font-size: 1.05rem; }
+.ad-approval .crm-sheet-table { width: 100%; border-collapse: collapse; }
+.ad-approval .crm-sheet-table th,
+.ad-approval .crm-sheet-table td { padding: 10px 8px; border-bottom: 1px solid rgba(15, 23, 42, 0.08); text-align: left; vertical-align: top; color: #1c2433; }
+.ad-approval .crm-sheet-table thead th { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.04em; color: #64748b; }
+.ad-approval .crm-eq-badge { font-size: 0.78rem; padding: 5px 12px; }
+.ad-approval .crm-eq-badge-under-review { color: #92400e; background: #fef3c7; border-color: #f59e0b; }
+.ad-approval .crm-eq-badge-editing { color: #075985; background: #e0f2fe; border-color: #0ea5e9; }
+.ad-approval .crm-eq-badge-client-review { color: #5b21b6; background: #ede9fe; border-color: #8b5cf6; }
+.ad-approval .crm-eq-badge-completed { color: #065f46; background: #d1fae5; border-color: #10b981; }
+.ad-approval .crm-btn-ghost { color: #334155; border-color: rgba(15, 23, 42, 0.18); background: #fff; }
+.ad-approval .crm-btn-ghost:hover { color: #1c2433; border-color: #8b5cf6; }
+.ad-approval .crm-eq-note { color: #9a3412; }
+.ad-approval .crm-eq-ok { color: #047857; }
+.ad-approval .crm-eq-form textarea,
+.ad-approval .crm-eq-form input { background: #fff; color: #1c2433; border-color: rgba(15, 23, 42, 0.18); }
+.ad-approval .crm-sheet-scroll,
+.ad-approval .crm-studio-sheet,
+.ad-approval .crm-sheet-table,
+.ad-approval .crm-sheet-table tr,
+.ad-approval .crm-sheet-table td { background: transparent; box-shadow: none; }
+.ad-approval .crm-sheet-table tbody tr:hover td { background: #f8fafc; }

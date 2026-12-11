@@ -101,13 +101,12 @@ async function stageControlScriptFile(file) {
 }
 
 const NAV = [
+  // desk341: "Users" heading and Leads removed; Approval & Review takes Leads' place.
   { group: "Overview", items: [
     { id: "dashboard", label: "Dashboard" },
-    { id: "analytics", label: "Analytics", mod: "analytics", act: "view" }
-  ]},
-  { group: "Users", items: [
+    { id: "analytics", label: "Analytics", mod: "analytics", act: "view" },
     { id: "students", label: "Students", mod: "students", act: "view" },
-    { id: "leads", label: "Leads", mod: "leads", act: "view" }
+    { id: "approval", label: "Approval & Review", owner: true }
   ]},
   { group: "Sub-admins / Creators", items: [
     { id: "staff", label: "Admins", mod: "staff", act: "view", owner: true },
@@ -519,7 +518,7 @@ function visibleNav() {
     ...g,
     items: g.items.filter((it) => {
       if (it.themeSidebar) return true;
-      if (it.id === "crm") return !!(AdminCore.canAccessOwnerCrm && AdminCore.canAccessOwnerCrm());
+      if (it.id === "crm" || it.id === "approval") return !!(AdminCore.canAccessOwnerCrm && AdminCore.canAccessOwnerCrm());
       if (it.owner && !AdminCore.isOwner()) return false;
       if (it.id === "dashboard") return true;
       if (it.id === "performance" || it.id === "referrals" || it.id === "commissions" || it.id === "payouts") {
@@ -860,6 +859,7 @@ function paint() {
     dashboard: ["Dashboard", "Numbers, rooms, and what needs you"],
     students: ["Students", "Accounts, enrollments, attribution"],
     leads: ["Leads", "CRM pipeline"],
+    approval: ["Approval & Review", "Review Lucky’s edits, send them to creators, and publish approved videos"],
     staff: ["Sub-admins", "Each sub-admin is the meeting host. Profile fills automatically."],
     performance: ["Creator performance", "Referral and sales"],
     referrals: ["Referrals", "Clicks, signups, attributed sales"],
@@ -1040,8 +1040,14 @@ function paint() {
     }
     return;
   }
+  // desk341: keep an open Approval & Review page (typing feedback, watching a preview) on repaints.
+  if (Ad.route === "approval" && document.getElementById("adminApprovalHost")) return;
   const fn = VIEWS[Ad.route] || VIEWS.dashboard;
-  try { document.getElementById("adminView").innerHTML = fn(); }
+  try {
+    document.getElementById("adminView").innerHTML = fn();
+    const approvalHost = Ad.route === "approval" ? document.getElementById("adminApprovalHost") : null;
+    if (approvalHost && typeof CreatorCrm !== "undefined" && CreatorCrm.mountAdminApproval) CreatorCrm.mountAdminApproval(approvalHost);
+  }
   catch (err) {
     const msg = String(err.message || "");
     document.getElementById("adminView").innerHTML = msg.startsWith("forbidden:")
@@ -1208,6 +1214,13 @@ const VIEWS = {
       <div class="staff-aside">${create}${grant}</div>
       <div class="staff-list">${cards || `<div class="cb-empty-box"><p>No sub-admins yet.</p></div>`}</div>
     </section>`;
+  },
+  // desk341: every creator’s videos in one place for the Main Admin (filled by CreatorCrm).
+  approval() {
+    if (!AdminCore.canAccessOwnerCrm || !AdminCore.canAccessOwnerCrm()) {
+      return `<div class="ad-card ad-forbidden"><h3>Not allowed</h3><p class="muted">Only the platform owner / super admin can review videos.</p></div>`;
+    }
+    return `<div id="adminApprovalHost" class="ad-approval-host" aria-live="polite"></div>`;
   },
   crm() {
     if (!AdminCore.canAccessOwnerCrm || !AdminCore.canAccessOwnerCrm()) {
@@ -3474,3 +3487,4 @@ window.showAdmin = showAdmin;
 /* cache-bust desk316: Control post script to creator (durable studio) */
 /* cache-bust desk332 */
 /* cache-bust desk335: fresh /img DP URLs + letter fallback */
+/* cache-bust desk341: Control sidebar — Approval & Review replaces Users/Leads */
