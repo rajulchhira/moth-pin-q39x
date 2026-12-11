@@ -1000,6 +1000,7 @@
         <div class="crm-section-head">
           <div>
             <h3>Scripts</h3>
+            <p>${esc(SCRIPTS_LEAD)}</p>
           </div>
           <span class="crm-studio-count">${cached.loaded ? rows.length : "…"} file${rows.length === 1 ? "" : "s"}</span>
         </div>
@@ -1865,7 +1866,7 @@
       else if (view === "analytics") sub.textContent = "Student and revenue analytics with spreadsheet detail sheets";
       else if (view === "students") sub.textContent = "Full student roster — open any row for the complete profile";
       else if (view === "profile") sub.textContent = "Display name · locked ID/referral · social API connect";
-      else if (view === "scripts") sub.textContent = SCRIPTS_LEAD;
+      else if (view === "scripts") sub.textContent = ""; // the one Scripts line lives in the card
       else if (view === "recording-submissions") sub.textContent = "Drop raw video takes for the editing desk";
       else if (view === "editing-queue") sub.textContent = "View status for each cut — team updates the queue";
       else if (view === "content-library") sub.textContent = "Approved videos, captions, and PDF attachments";
@@ -5141,3 +5142,4 @@
 /* cache-bust desk319: script uploads fall back to SALES KV when MEDIA unbound */
 /* cache-bust desk321: single Scripts lead line + View (PDF/DOCX) for scripts */
 /* cache-bust desk323: expose openScriptViewer for Lucky Studio */
+/* cache-bust desk324: Scripts line inside the card for every sub-admin CRM */
