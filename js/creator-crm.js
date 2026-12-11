@@ -770,12 +770,117 @@
     return studioRealRows(STUDIO_RECORDINGS_KEY, email);
   }
 
+  /* ---------- Editing Queue / Content Library from the editor workflow (desk329) ----------
+   * These used to read browser localStorage only, so nothing the team did ever showed up.
+   * They now read /api/editor/workflow (the same items Lucky / editors move through review),
+   * scoped to this creator. */
+  const workflowCache = new Map(); // email -> { items, loaded, error }
+  const WORKFLOW_STATUS_LABEL = {
+    pending_editing: "Editing",
+    under_review: "Under Review",
+    changes_requested: "Revision",
+    completed: "Completed"
+  };
+
+  function workflowCached(email) {
+    return workflowCache.get(studioEmailKey(email)) || { items: [], loaded: false };
+  }
+
+  async function fetchWorkflowFor(email) {
+    const mail = studioEmailKey(email);
+    const res = await fetch("/api/editor/workflow", {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { Accept: "application/json" }
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      const err = new Error(data.error || "Could not load the editing workflow");
+      err.status = res.status;
+      throw err;
+    }
+    const items = (Array.isArray(data.items) ? data.items : [])
+      .filter((x) => x && studioEmailKey(x.creatorEmail) === mail)
+      .sort((a, b) => String(b.updatedAt || b.createdAt || "").localeCompare(String(a.updatedAt || a.createdAt || "")));
+    const pack = { items, loaded: true };
+    workflowCache.set(mail, pack);
+    return pack;
+  }
+
   function studioQueue(email) {
-    return studioRealRows(STUDIO_QUEUE_KEY, email);
+    const wf = workflowCached(email);
+    if (!wf.loaded) return [];
+    return wf.items.map((x) => ({
+      id: x.id,
+      title: x.title,
+      status: WORKFLOW_STATUS_LABEL[x.status] || "Under Review",
+      reviewNote: x.reviewNote || "",
+      updatedAt: x.updatedAt || x.createdAt || ""
+    }));
   }
 
   function studioLibrary(email) {
-    return studioRealRows(STUDIO_LIBRARY_KEY, email);
+    const wf = workflowCached(email);
+    if (!wf.loaded) return [];
+    return wf.items
+      .filter((x) => x.status === "completed")
+      .map((x) => ({
+        id: x.id,
+        title: x.title,
+        caption: x.note || "",
+        videoUrl: x.videoUrl || "",
+        updatedAt: x.updatedAt || x.createdAt || ""
+      }));
+  }
+
+  function isSameOriginMedia(url) {
+    return /^\/api\/(media|creator\/studio)\b/.test(String(url || ""));
+  }
+
+  /* ---------- Live refresh for the four Creator Studio views (desk329) ----------
+   * Re-fetch while a studio view is open (every 10s, on focus, and right after opening it)
+   * and repaint only when the data actually changed, so uploads/deletes from Control,
+   * the creator, or editors show up without a page refresh. */
+  const STUDIO_VIEWS = new Set(["scripts", "recording-submissions", "editing-queue", "content-library", "review-approval"]);
+  let studioRefreshBusy = false;
+
+  function studioFingerprint(view, email) {
+    if (view === "scripts" || view === "recording-submissions") {
+      const c = remoteStudioCached(email);
+      const rows = view === "scripts" ? c.scripts : c.recordings;
+      return (c.loaded ? "1" : "0") + "|" + (rows || []).map((r) => r.id).join(",");
+    }
+    const wf = workflowCached(email);
+    return (wf.loaded ? "1" : "0") + "|" + (wf.items || []).map((x) => `${x.id}:${x.status}:${x.updatedAt}`).join(",");
+  }
+
+  function studioBusy() {
+    if (recUpload) return true;
+    if (pendingScriptFiles.length) return true;
+    if (document.getElementById("crmScriptViewer")) return true;
+    return false;
+  }
+
+  async function refreshStudioView(opts) {
+    const app = isOwnerDesk() ? ownerMode.host?.querySelector("#crmApp") : $("#crmApp");
+    if (!app || app.classList.contains("crm-hidden")) return; // CRM not on screen
+    const view = currentView();
+    if (!STUDIO_VIEWS.has(view) || studioRefreshBusy) return;
+    const s = session();
+    if (!s || !s.email) return;
+    if (!isOwnerDesk() && usesLuckyStudio(s)) return; // Lucky Studio has its own views
+    if (!(opts && opts.force) && studioBusy()) return;
+    studioRefreshBusy = true;
+    try {
+      const before = studioFingerprint(view, s.email);
+      if (view === "scripts" || view === "recording-submissions") await fetchRemoteStudio(s.email);
+      else await fetchWorkflowFor(s.email);
+      if (currentView() !== view || session()?.email !== s.email) return;
+      if (studioFingerprint(view, s.email) !== before && !studioBusy()) renderView(view);
+    } catch { /* keep showing the last good data */ } finally {
+      studioRefreshBusy = false;
+    }
   }
 
   function downloadStudioBlob(id, fallbackName, downloadPath) {
@@ -1082,14 +1187,29 @@
     return `<span class="crm-eq-badge crm-eq-badge-${esc(slug)}">${esc(label)}</span>`;
   }
 
+  /** Load workflow items the first time a view opens; repaint that view when they arrive. */
+  function ensureWorkflowLoaded(root, s, view, painter) {
+    if (workflowCached(s.email).loaded) return;
+    fetchWorkflowFor(s.email)
+      .then(() => { if (session()?.email === s.email && currentView() === view) painter(root, s); })
+      .catch(() => {
+        const cell = root.querySelector(".crm-sheet-empty");
+        if (cell && currentView() === view) cell.textContent = "Could not load. Refresh and try again.";
+      });
+  }
+
   function renderEditingQueue(root, s) {
+    const loaded = workflowCached(s.email).loaded;
     const rows = studioQueue(s.email);
-    const body = rows.length
-      ? rows.map((r) => `<tr data-eq-id="${esc(r.id)}">
-          <td class="crm-eq-title">${esc(r.title)}</td>
+    const body = !loaded
+      ? `<tr><td colspan="2" class="crm-sheet-empty">Loading editing queue…</td></tr>`
+      : rows.length
+        ? rows.map((r) => `<tr data-eq-id="${esc(r.id)}">
+          <td class="crm-eq-title">${esc(r.title)}${r.status === "Revision" && r.reviewNote ? `<small class="crm-eq-note">${esc(r.reviewNote)}</small>` : ""}</td>
           <td>${editingStatusBadge(r.status)}</td>
         </tr>`).join("")
-      : `<tr><td colspan="2" class="crm-sheet-empty">No videos in the editing queue</td></tr>`;
+        : `<tr><td colspan="2" class="crm-sheet-empty">No videos in the editing queue</td></tr>`;
+    ensureWorkflowLoaded(root, s, currentView() === "review-approval" ? "review-approval" : "editing-queue", renderEditingQueue);
     root.innerHTML = `<div class="crm-panel-view crm-studio">
       <section class="crm-section">
         <div class="crm-section-head">
@@ -1097,7 +1217,7 @@
             <h3>Editing Queue</h3>
             <p>Status is set by the Bizgarh team — Under Review → Editing → Revision → Completed.</p>
           </div>
-          <span class="crm-studio-count">${rows.length} video${rows.length === 1 ? "" : "s"}</span>
+          <span class="crm-studio-count">${loaded ? rows.length : "…"} video${rows.length === 1 ? "" : "s"}</span>
         </div>
         <div class="crm-sheet-scroll crm-studio-sheet">
           <table class="crm-sheet-table crm-eq-table">
@@ -1110,42 +1230,39 @@
   }
 
   function libraryThumbHTML(row) {
-    // Prefer static poster/thumb — avoid <video> for demo text blobs (native player chrome / empty boxes)
-    if (row.thumb) {
-      return `<div class="crm-lib-thumb"><img src="${esc(row.thumb)}" alt=""></div>`;
-    }
-    const url = blobUrlFor(row.id);
-    const name = String(row.videoName || row.mime || "");
-    const isVid = /\.(mp4|webm|mov|m4v)$/i.test(name) || String(row.mime || "").startsWith("video/");
-    const playable = url && isVid && !row.demo;
-    if (playable) {
-      return `<div class="crm-lib-thumb"><video src="${esc(url)}" muted preload="metadata" playsinline></video></div>`;
+    // Same-origin media can show a first-frame preview; external links (Drive etc.) get the icon.
+    if (row.videoUrl && isSameOriginMedia(row.videoUrl)) {
+      const src = row.videoUrl + (row.videoUrl.includes("?") ? "&" : "?") + "download=0#t=0.5";
+      return `<div class="crm-lib-thumb"><video src="${esc(src)}" muted preload="metadata" playsinline></video></div>`;
     }
     return `<div class="crm-lib-thumb crm-lib-thumb-ph" aria-hidden="true">${icon("clapper")}</div>`;
   }
 
   function renderContentLibrary(root, s) {
+    const loaded = workflowCached(s.email).loaded;
     const rows = studioLibrary(s.email);
-    const body = rows.length
-      ? rows.map((r) => {
-        const pdfUrl = r.pdfId ? blobUrlFor(r.pdfId) : "";
-        const pdfCell = r.pdfName
-          ? (pdfUrl
-            ? `<a class="crm-link" href="${esc(pdfUrl)}" download="${esc(r.pdfName)}">${esc(r.pdfName)}</a>`
-            : `<span class="crm-lib-pdf">${esc(r.pdfName)}</span>`)
-          : "—";
-        return `<tr data-lib-id="${esc(r.id)}">
+    const body = !loaded
+      ? `<tr><td colspan="5" class="crm-sheet-empty">Loading content library…</td></tr>`
+      : rows.length
+        ? rows.map((r) => {
+          const url = r.videoUrl || "";
+          const sameOrigin = isSameOriginMedia(url);
+          const watch = url
+            ? `<a class="crm-btn crm-btn-ghost crm-btn-sm" href="${esc(sameOrigin ? url + (url.includes("?") ? "&" : "?") + "download=0" : url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">Watch</a>`
+            : "";
+          const dl = url && sameOrigin
+            ? `<a class="crm-btn crm-btn-ghost crm-btn-sm" href="${esc(url)}" download="${esc((r.title || "video") + ".mp4")}" rel="noopener" style="text-decoration:none">Download</a>`
+            : "";
+          return `<tr data-lib-id="${esc(r.id)}">
           <td class="crm-lib-preview-cell">${libraryThumbHTML(r)}</td>
           <td class="crm-lib-title">${esc(r.title)}</td>
           <td class="crm-lib-caption" title="${esc(r.caption || "")}"><span class="crm-lib-caption-text">${esc(r.caption || "—")}</span></td>
-          <td>${pdfCell}</td>
-          <td class="crm-lib-actions">
-            <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-studio-dl="library" data-id="${esc(r.id)}" data-name="${esc(r.videoName || r.title + ".mp4")}">Download</button>
-            <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm crm-btn-danger" data-studio-del="library" data-id="${esc(r.id)}">Delete</button>
-          </td>
+          <td>—</td>
+          <td class="crm-lib-actions">${watch}${dl}${!watch && !dl ? "—" : ""}</td>
         </tr>`;
-      }).join("")
-      : `<tr><td colspan="5" class="crm-sheet-empty">Content library is empty</td></tr>`;
+        }).join("")
+        : `<tr><td colspan="5" class="crm-sheet-empty">Content library is empty</td></tr>`;
+    ensureWorkflowLoaded(root, s, "content-library", renderContentLibrary);
     root.innerHTML = `<div class="crm-panel-view crm-studio">
       <section class="crm-section">
         <div class="crm-section-head">
@@ -1153,7 +1270,7 @@
             <h3>Content Library</h3>
             <p>Approved cuts with preview, caption, and PDF attachment.</p>
           </div>
-          <span class="crm-studio-count">${rows.length} item${rows.length === 1 ? "" : "s"}</span>
+          <span class="crm-studio-count">${loaded ? rows.length : "…"} item${rows.length === 1 ? "" : "s"}</span>
         </div>
         <div class="crm-sheet-scroll crm-studio-sheet">
           <table class="crm-sheet-table crm-lib-table">
@@ -2744,6 +2861,8 @@
     if (view === "profile") return renderProfile(root, s, view);
     if (view === "analytics") return renderAnalytics(root, s);
     if (view === "students") return renderStudents(root, s);
+    // Studio views paint from cache instantly, then re-check the server in the background.
+    if (STUDIO_VIEWS.has(view)) setTimeout(() => refreshStudioView(), 0);
     if (view === "scripts") return renderScripts(root, s);
     if (view === "recording-submissions") return renderRecordings(root, s);
     if (view === "editing-queue") return renderEditingQueue(root, s);
@@ -5172,6 +5291,16 @@
         if (document.visibilityState === "visible") liveSyncCrm();
       }, 12000);
     }
+    // desk329: keep Scripts / Recordings / Editing Queue / Content Library live (creator + Control).
+    if (!window.__bizgarhStudioLiveTimer) {
+      window.__bizgarhStudioLiveTimer = setInterval(() => {
+        if (document.visibilityState === "visible") refreshStudioView();
+      }, 10000);
+    }
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") refreshStudioView();
+    });
+    window.addEventListener("focus", () => refreshStudioView());
     try {
       const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
       const onMotion = () => { if (!isOwnerDesk()) ensureCrmMesh({ restart: false }); };
@@ -5206,3 +5335,4 @@
 /* cache-bust desk323: expose openScriptViewer for Lucky Studio */
 /* cache-bust desk324: Scripts line inside the card for every sub-admin CRM */
 /* cache-bust desk328: recording upload progress bar */
+/* cache-bust desk329: live Creator Studio views + Editing Queue / Content Library from workflow */

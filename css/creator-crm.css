@@ -1721,6 +1721,13 @@ body.crm-body {
   font-weight: 800;
   max-width: 420px;
 }
+.crm-eq-note {
+  display: block;
+  margin-top: 4px;
+  font-weight: 600;
+  font-size: 0.78rem;
+  color: var(--crm-muted);
+}
 .crm-eq-badge {
   display: inline-flex;
   align-items: center;
