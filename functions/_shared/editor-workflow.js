@@ -201,11 +201,62 @@ export function logEvent(item, actor, action, extra) {
   return item;
 }
 
+/** desk343: "1 rule.mp4", "1 Rule" and "1_rule" are the same video title. */
+export function videoTitleKey(s) {
+  return String(s || "").toLowerCase().replace(/\.[a-z0-9]{2,5}$/i, "").replace(/[\s_\-]+/g, " ").trim();
+}
+
+/** The creator's one raw-recording item whose title matches (null when none or ambiguous). */
+export function findRawMatch(items, creatorEmail, title) {
+  const mail = normEmail(creatorEmail);
+  const key = videoTitleKey(title);
+  if (!mail || !key) return null;
+  const hits = (Array.isArray(items) ? items : []).filter((x) => x && x.creatorEmail === mail && x.raw && !x.raw.deleted
+    && x.status !== "completed" && videoTitleKey(x.title) === key);
+  return hits.length === 1 ? hits[0] : null;
+}
+
+const STATUS_RANK = { under_review: 0, editing: 1, client_review: 2, completed: 3 };
+
+/**
+ * desk343: a final video Lucky uploaded without picking the raw recording made a second item
+ * ("1 rule" twice in the creator's queue). Fold it into the creator's raw item with the same title:
+ * one row per video, the edit kept as its version, the further-along status kept.
+ */
+function mergeUnlinkedFinals(items) {
+  const out = items.slice();
+  for (let i = out.length - 1; i >= 0; i--) {
+    const x = out[i];
+    if (!x || x.raw || !x.versions || !x.versions.length) continue;
+    const target = findRawMatch(out, x.creatorEmail, x.title);
+    if (!target || (target.versions && target.versions.length)) continue;
+    const ahead = (STATUS_RANK[x.status] || 0) > (STATUS_RANK[target.status] || 0);
+    const versions = x.versions.map((v, k) => ({ ...v, n: k + 1 }));
+    const merged = {
+      ...target,
+      versions,
+      videoUrl: versions[versions.length - 1].videoUrl,
+      status: ahead ? x.status : target.status,
+      feedback: ahead ? x.feedback : target.feedback,
+      creatorApproval: ahead ? x.creatorApproval : target.creatorApproval,
+      meta: ahead ? x.meta : target.meta,
+      completedAt: ahead ? x.completedAt : target.completedAt,
+      completedBy: ahead ? x.completedBy : target.completedBy,
+      editorEmail: target.editorEmail || x.editorEmail,
+      history: (target.history || []).concat(x.history || []).sort((a, b) => String(a.at).localeCompare(String(b.at))).slice(-200),
+      updatedAt: String(x.updatedAt) > String(target.updatedAt) ? x.updatedAt : target.updatedAt
+    };
+    out[out.indexOf(target)] = merged;
+    out.splice(i, 1);
+  }
+  return out;
+}
+
 export function normalizeWorkflowDoc(body, actorEmail) {
   const src = body && typeof body === "object" ? body : {};
-  const items = (Array.isArray(src.items) ? src.items : [])
+  const items = mergeUnlinkedFinals((Array.isArray(src.items) ? src.items : [])
     .map(normalizeItem)
-    .filter(Boolean)
+    .filter(Boolean))
     .slice(0, 2000);
   return {
     version: 2,

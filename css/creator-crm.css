@@ -2607,3 +2607,22 @@ body.crm-body {
   .ad-ap-actions { white-space: normal; }
   .ad-ap-actions > * { margin-bottom: 6px; }
 }
+
+/* desk343: Editing Queue (creator CRM + Control's per-creator CRM) — status in the middle, actions on the right.
+   The actions cell stays a real table cell (flex on a <td> broke the row's height and background). */
+.crm-eq-table td { vertical-align: middle; }
+.crm-eq-table th:nth-child(2),
+.crm-eq-table td:nth-child(2) { text-align: center; }
+.crm-eq-table th:last-child { text-align: right; }
+.crm-eq-table td.crm-eq-actions {
+  display: table-cell;
+  text-align: right;
+  min-width: 0;
+}
+.crm-eq-table td.crm-eq-actions > * {
+  display: inline-block;
+  vertical-align: middle;
+  margin: 3px 0 3px 6px;
+}
+.crm-eq-table td.crm-eq-actions form,
+.crm-eq-table td.crm-eq-actions details[open] { text-align: left; }

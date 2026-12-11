@@ -1455,10 +1455,7 @@
   }
 
   function approvalNeedsAdmin(x) {
-    if (x.status === "under_review") return true;
-    const cut = latestCut(x);
-    if (x.status === "editing") return !!cut && !(x.feedback && x.feedback.note);
-    return x.status === "client_review" && !!x.creatorApproval && !!cut && x.creatorApproval.version === cut.n;
+    return x.status === "under_review"; // desk343: the admin's job here is the raw-video check
   }
 
   function approvalCreatorName(st, x) {
@@ -1466,32 +1463,22 @@
     return (c && c.name) || x.creatorName || x.creatorEmail || "Creator";
   }
 
+  // desk343: for now the admin only decides Under Review → Editing. Later steps keep their own
+  // label in the menu when an item already reached them, but aren't offered.
+  const APPROVAL_MENU = ["under_review", "editing"];
+
   function approvalStatusSelectHTML(x) {
-    const cut = latestCut(x);
-    const approved = !!(cut && x.creatorApproval && x.creatorApproval.version === cut.n);
-    const opts = APPROVAL_STATUSES.map((k) => {
-      let off = false;
-      let hint = "";
-      if (k === "client_review" && !cut) { off = true; hint = " (needs Lucky's edit)"; }
-      if (k === "completed" && !approved && x.status !== "completed") { off = true; hint = " (after creator approves)"; }
-      return `<option value="${k}"${k === x.status ? " selected" : ""}${off && k !== x.status ? " disabled" : ""}>${esc(WORKFLOW_STATUS_LABEL[k])}${esc(hint)}</option>`;
-    }).join("");
+    const keys = APPROVAL_MENU.includes(x.status) ? APPROVAL_MENU : APPROVAL_MENU.concat(x.status);
+    const opts = keys.map((k) => `<option value="${k}"${k === x.status ? " selected" : ""}>${esc(WORKFLOW_STATUS_LABEL[k] || k)}</option>`).join("");
     return `<select class="ad-ap-status ad-ap-status-${esc(x.status)}" data-ap-status data-id="${esc(x.id)}" aria-label="Status of ${esc(x.title)}">${opts}</select>`;
   }
 
   function approvalSubHTML(x) {
-    const cut = latestCut(x);
-    const bits = [];
-    if (x.raw) bits.push(x.raw.deleted ? "Raw video deleted by creator" : `Raw: ${x.raw.name || "recording"}`);
-    else bits.push("Uploaded by Lucky");
-    if (cut) bits.push(`Edit v${cut.n}`);
-    else if (x.status === "editing") bits.push("Lucky is editing");
-    let html = `<small class="crm-eq-sub">${esc(bits.join(" · "))}</small>`;
+    // desk343: no "Raw: … / Uploaded by Lucky · Edit v1" line — only notes someone must act on.
+    let html = "";
     if (x.feedback && x.feedback.note) {
       html += `<small class="crm-eq-note"><b>Changes · from ${x.feedback.from === "creator" ? "Creator" : "Admin"}:</b> ${esc(x.feedback.note)}</small>`;
     }
-    if (x.status === "client_review" && x.creatorApproval) html += `<small class="crm-eq-ok">Approved by the creator — choose Completed to publish</small>`;
-    if (x.status === "completed" && x.meta && x.meta.title) html += `<small class="crm-eq-sub">Published as “${esc(x.meta.title)}”</small>`;
     return html;
   }
 
@@ -1579,7 +1566,7 @@
         ? `<b>${waiting}</b> video${waiting === 1 ? " needs" : "s need"} you. View the raw video, then move it to <b>Editing</b> — Lucky gets it right away.`
         : "Nothing is waiting for you right now."}</p>
       <div class="ad-ap-chips" role="toolbar" aria-label="Filter by status">
-        ${chip("all", "All")}${APPROVAL_STATUSES.map((k) => chip(k, WORKFLOW_STATUS_LABEL[k])).join("")}
+        ${chip("all", "All")}${APPROVAL_STATUSES.filter((k) => APPROVAL_MENU.includes(k) || counts[k]).map((k) => chip(k, WORKFLOW_STATUS_LABEL[k])).join("")}
       </div>
       <section class="crm-section ad-approval-group">
         <div class="crm-sheet-scroll crm-studio-sheet">
@@ -5984,3 +5971,4 @@
 /* cache-bust desk336: video editing workflow (Under Review → Editing → Client Review → Completed) */
 /* cache-bust desk341: Control sidebar — Approval & Review replaces Users/Leads */
 /* cache-bust desk342: Approval & Review status menu; Lucky sees videos after Editing */
+/* cache-bust desk343: one row per video; Control status menu = Under Review / Editing */
