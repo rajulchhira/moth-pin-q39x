@@ -267,25 +267,187 @@
     }
   }
 
-  function luckyFileListHTML(kind, rows) {
-    if (!rows.length) {
-      return `<p class="ed-empty lucky-creator-empty">${kind === "scripts" ? "No scripts for this creator yet." : "No recording submissions yet."}</p>`;
+  /* ---------- Creator detail: Scripts / Recording Submissions tabs (desk327) ---------- */
+  const DETAIL_PAGE = 50; // rows rendered per batch so large lists stay fast
+  const SCRIPTS_LINE = "Scripts are provided by the Bizgarh team and are available for viewing and downloading only.";
+  const RECORDINGS_LINE = "Raw takes the creator uploaded — preview and download only.";
+  // UI state survives data refreshes; reset when Lucky opens a different creator.
+  let detailUi = { email: "", tab: "scripts", q: "", limit: { scripts: DETAIL_PAGE, recordings: DETAIL_PAGE } };
+  let detailSearchTimer = 0;
+
+  function detailState(email) {
+    if (detailUi.email !== email) {
+      detailUi = { email, tab: "scripts", q: "", limit: { scripts: DETAIL_PAGE, recordings: DETAIL_PAGE } };
     }
-    return `<ul class="lucky-file-list">${rows.map((r) => {
-      const href = r.downloadPath || "#";
-      const badge = r.source === "control" || r.readOnly ? `<span class="lucky-file-badge">Control</span>` : "";
-      return `<li class="lucky-file-row">
+    return detailUi;
+  }
+
+  function sortNewest(rows) {
+    return rows.slice().sort((a, b) => String(b.uploadedAt || "").localeCompare(String(a.uploadedAt || "")));
+  }
+
+  function detailRows(pack, kind) {
+    const all = (pack && pack[kind]) || [];
+    if (kind !== "scripts" || !detailUi.q) return all;
+    const q = detailUi.q.toLowerCase();
+    return all.filter((r) => String(r.name || "").toLowerCase().includes(q));
+  }
+
+  function withQuery(href, extra) {
+    return href + (href.includes("?") ? "&" : "?") + extra;
+  }
+
+  function luckyFileRowHTML(kind, r) {
+    const href = r.downloadPath || "#";
+    const badge = r.source === "control" || r.readOnly ? `<span class="lucky-file-badge">Control</span>` : "";
+    const view = kind === "scripts"
+      ? `<button type="button" class="lucky-file-btn" data-lucky-script-view data-id="${esc(r.id)}" data-name="${esc(r.name)}" data-download-path="${esc(r.downloadPath || "")}">View</button>`
+      : `<button type="button" class="lucky-file-btn" data-lucky-video-view data-name="${esc(r.name)}" data-src="${esc(r.downloadPath ? withQuery(r.downloadPath, "download=0") : "")}">Preview</button>`;
+    return `<li class="lucky-file-row">
         <div class="lucky-file-meta">
           <b title="${esc(r.name)}">${esc(r.name)}</b>
           <span>${esc(fmtBytes(r.size))} · ${esc(fmtWhen(r.uploadedAt))} ${badge}</span>
         </div>
         <div class="lucky-file-actions">
-          ${kind === "scripts" ? `<button type="button" class="lucky-file-btn" data-lucky-script-view data-id="${esc(r.id)}" data-name="${esc(r.name)}" data-download-path="${esc(r.downloadPath || "")}">View</button>` : ""}
+          ${view}
           <a class="lucky-file-btn" href="${esc(href)}" download="${esc(r.name || "download")}" rel="noopener">Download</a>
-          ${kind === "recordings" ? `<a class="lucky-file-btn" href="${esc(href)}${href.includes("?") ? "&" : "?"}download=0" target="_blank" rel="noopener">View</a>` : ""}
         </div>
       </li>`;
-    }).join("")}</ul>`;
+  }
+
+  function moreButtonHTML(kind, shown, total) {
+    if (shown >= total) return "";
+    const next = Math.min(DETAIL_PAGE, total - shown);
+    return `<button type="button" class="lucky-file-btn lucky-more-btn" data-lucky-more="${esc(kind)}">Show ${next} more · ${total - shown} remaining</button>`;
+  }
+
+  /** List body for one tab: newest first, first `limit` rows, then a Show more button. */
+  function luckyListHTML(kind, pack) {
+    const total = ((pack && pack[kind]) || []).length;
+    const rows = sortNewest(detailRows(pack, kind));
+    if (!total) {
+      return `<p class="ed-empty lucky-creator-empty">${kind === "scripts" ? "No scripts for this creator yet." : "No recording submissions yet."}</p>`;
+    }
+    if (!rows.length) {
+      return `<p class="ed-empty lucky-creator-empty">No scripts match “${esc(detailUi.q)}”.</p>`;
+    }
+    const limit = Math.min(detailUi.limit[kind] || DETAIL_PAGE, rows.length);
+    const status = kind === "scripts" && detailUi.q
+      ? `<p class="lucky-list-status">${rows.length} of ${total} scripts match</p>`
+      : "";
+    return `${status}<ul class="lucky-file-list" data-lucky-list="${esc(kind)}">${rows.slice(0, limit).map((r) => luckyFileRowHTML(kind, r)).join("")}</ul>
+      <div class="lucky-more-wrap" data-lucky-more-wrap="${esc(kind)}">${moreButtonHTML(kind, limit, rows.length)}</div>`;
+  }
+
+  function luckyTabPanelHTML(pack) {
+    const tab = detailUi.tab;
+    if (tab === "recordings") {
+      return `<p class="ed-lead">${esc(RECORDINGS_LINE)}</p>
+        <div data-lucky-list-wrap="recordings">${luckyListHTML("recordings", pack)}</div>`;
+    }
+    const search = (pack.scripts || []).length
+      ? `<div class="lucky-search">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
+          <input type="search" data-lucky-script-search placeholder="Search scripts by name" aria-label="Search scripts" value="${esc(detailUi.q)}" autocomplete="off">
+        </div>`
+      : "";
+    return `<p class="ed-lead">${esc(SCRIPTS_LINE)}</p>
+      ${search}
+      <div data-lucky-list-wrap="scripts">${luckyListHTML("scripts", pack)}</div>`;
+  }
+
+  function luckyTabsHTML(pack) {
+    const tab = detailUi.tab;
+    const tabBtn = (id, label) => {
+      const on = tab === id;
+      const count = ((pack && pack[id]) || []).length;
+      return `<button type="button" role="tab" class="lucky-tab${on ? " on" : ""}" id="luckyTab-${id}" data-lucky-tab="${id}" aria-selected="${on ? "true" : "false"}" aria-controls="luckyTabPanel" tabindex="${on ? "0" : "-1"}">
+        <span>${esc(label)}</span><span class="lucky-tab-count">${count.toLocaleString("en-IN")}</span>
+      </button>`;
+    };
+    return `<section class="ed-panel lucky-creator-section lucky-creator-tabs">
+      <div class="lucky-tablist" role="tablist" aria-label="Creator files">
+        ${tabBtn("scripts", "Scripts")}
+        ${tabBtn("recordings", "Recording Submissions")}
+      </div>
+      <div class="lucky-tabpanel" id="luckyTabPanel" role="tabpanel" aria-labelledby="luckyTab-${tab}">${luckyTabPanelHTML(pack)}</div>
+    </section>`;
+  }
+
+  /** Repaint only the list area (search / show more) so the search box keeps focus. */
+  function refreshDetailList(kind, opts) {
+    const pack = creatorStudioCache.get(detailUi.email);
+    const wrap = document.querySelector(`[data-lucky-list-wrap="${kind}"]`);
+    if (!pack || !wrap) return;
+    if (opts && opts.append) {
+      const rows = sortNewest(detailRows(pack, kind));
+      const list = wrap.querySelector(`[data-lucky-list="${kind}"]`);
+      const from = opts.from;
+      const to = Math.min(detailUi.limit[kind], rows.length);
+      if (list) list.insertAdjacentHTML("beforeend", rows.slice(from, to).map((r) => luckyFileRowHTML(kind, r)).join(""));
+      const more = wrap.querySelector(`[data-lucky-more-wrap="${kind}"]`);
+      if (more) more.innerHTML = moreButtonHTML(kind, to, rows.length);
+      return;
+    }
+    wrap.innerHTML = luckyListHTML(kind, pack);
+  }
+
+  function selectDetailTab(id, focus) {
+    if (id !== "scripts" && id !== "recordings") return;
+    const pack = creatorStudioCache.get(detailUi.email);
+    const host = document.querySelector(".lucky-creator-tabs");
+    if (!pack || !host) return;
+    detailUi.tab = id;
+    host.outerHTML = luckyTabsHTML(pack);
+    if (focus) document.getElementById(`luckyTab-${id}`)?.focus();
+  }
+
+  function closeVideoPreview() {
+    const el = document.getElementById("luckyVideoPreview");
+    if (!el) return;
+    const v = el.querySelector("video");
+    if (v) { try { v.pause(); v.removeAttribute("src"); v.load(); } catch { /* ignore */ } }
+    el.remove();
+    document.removeEventListener("keydown", onVideoPreviewKey);
+  }
+
+  function onVideoPreviewKey(e) {
+    if (e.key === "Escape") closeVideoPreview();
+  }
+
+  function openVideoPreview(name, src) {
+    closeVideoPreview();
+    if (!src) {
+      alert("This recording is not available to preview.");
+      return;
+    }
+    const dl = src.replace(/([?&])download=0(&|$)/, "$1").replace(/[?&]$/, "");
+    const overlay = document.createElement("div");
+    overlay.id = "luckyVideoPreview";
+    overlay.className = "crm-course-overlay crm-script-viewer-overlay";
+    overlay.innerHTML = `
+      <div class="crm-course-popup crm-script-viewer lucky-video-viewer" role="dialog" aria-modal="true" aria-label="${esc(name || "Recording")}">
+        <header class="crm-course-popup-head">
+          <h2 title="${esc(name)}">${esc(name || "Recording")}</h2>
+          <div class="crm-file-actions">
+            <a class="crm-btn crm-btn-ghost crm-btn-sm" href="${esc(dl)}" download="${esc(name || "recording")}" rel="noopener" style="text-decoration:none">Download</a>
+            <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-lucky-video-close>Close</button>
+          </div>
+        </header>
+        <div class="crm-script-viewer-body lucky-video-body">
+          <video controls autoplay playsinline preload="metadata" controlslist="nodownload" src="${esc(src)}"></video>
+        </div>
+      </div>`;
+    overlay.addEventListener("click", (e) => {
+      if (e.target === overlay || (e.target instanceof Element && e.target.closest("[data-lucky-video-close]"))) closeVideoPreview();
+    });
+    const video = overlay.querySelector("video");
+    video.addEventListener("error", () => {
+      const body = overlay.querySelector(".lucky-video-body");
+      if (body) body.innerHTML = `<div class="crm-file-empty">This video can't be previewed in the browser. Use Download to watch it.</div>`;
+    });
+    document.body.appendChild(overlay);
+    document.addEventListener("keydown", onVideoPreviewKey);
   }
 
   function renderCreatorDetail() {
@@ -294,22 +456,12 @@
       || { email, name: email };
     const name = creator.name || email || "Creator";
     const pack = creatorStudioCache.get(email);
+    detailState(email);
     const body = !pack
       ? `<p class="muted" style="color:var(--crm-muted)">Loading scripts and recordings…</p>`
       : pack.error
         ? `<p class="ed-empty lucky-creator-empty">${esc(pack.error)}</p>`
-        : `<div class="lucky-creator-sections">
-            <section class="ed-panel lucky-creator-section">
-              <h3>Scripts</h3>
-              <p class="ed-lead">Scripts are provided by the Bizgarh team and are available for viewing and downloading only.</p>
-              ${luckyFileListHTML("scripts", pack.scripts || [])}
-            </section>
-            <section class="ed-panel lucky-creator-section">
-              <h3>Recording Submissions</h3>
-              <p class="ed-lead">Raw takes the creator uploaded — view and download only.</p>
-              ${luckyFileListHTML("recordings", pack.recordings || [])}
-            </section>
-          </div>`;
+        : luckyTabsHTML(pack);
     if (!pack) {
       fetchCreatorStudio(email)
         .then(() => { if (active && currentCreatorEmail() === email) renderShell({ force: true }); })
@@ -752,6 +904,27 @@
         openCreatorDetail(openCreator.getAttribute("data-lucky-open-creator"));
         return;
       }
+      const tabBtn = e.target.closest("[data-lucky-tab]");
+      if (tabBtn) {
+        e.preventDefault();
+        selectDetailTab(tabBtn.getAttribute("data-lucky-tab"), false);
+        return;
+      }
+      const more = e.target.closest("[data-lucky-more]");
+      if (more) {
+        e.preventDefault();
+        const kind = more.getAttribute("data-lucky-more");
+        const from = detailUi.limit[kind] || DETAIL_PAGE;
+        detailUi.limit[kind] = from + DETAIL_PAGE;
+        refreshDetailList(kind, { append: true, from });
+        return;
+      }
+      const videoView = e.target.closest("[data-lucky-video-view]");
+      if (videoView) {
+        e.preventDefault();
+        openVideoPreview(videoView.getAttribute("data-name"), videoView.getAttribute("data-src"));
+        return;
+      }
       const nav = e.target.closest("[data-lucky-nav]");
       if (nav) {
         e.preventDefault();
@@ -777,6 +950,30 @@
         const note = window.prompt("What should the editor change?", "") || "";
         patchItem(changes.getAttribute("data-lucky-changes"), "request_changes", note);
       }
+    });
+    document.addEventListener("input", (e) => {
+      if (!active) return;
+      const input = e.target instanceof Element ? e.target.closest("[data-lucky-script-search]") : null;
+      if (!input) return;
+      clearTimeout(detailSearchTimer);
+      detailSearchTimer = setTimeout(() => {
+        const q = String(input.value || "").trim();
+        if (q === detailUi.q) return;
+        detailUi.q = q;
+        detailUi.limit.scripts = DETAIL_PAGE;
+        refreshDetailList("scripts");
+      }, 120);
+    });
+    document.addEventListener("keydown", (e) => {
+      if (!active) return;
+      const tab = e.target instanceof Element ? e.target.closest("[data-lucky-tab]") : null;
+      if (!tab || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+      e.preventDefault();
+      const order = ["scripts", "recordings"];
+      const cur = order.indexOf(tab.getAttribute("data-lucky-tab"));
+      const next = e.key === "Home" ? 0 : e.key === "End" ? order.length - 1
+        : (cur + (e.key === "ArrowRight" ? 1 : -1) + order.length) % order.length;
+      selectDetailTab(order[next], true);
     });
     window.addEventListener("hashchange", () => {
       if (!active || !session()) return;
@@ -840,3 +1037,4 @@
 /* cache-bust desk316: per-creator Scripts + Recording Submissions (read-only) */
 /* cache-bust desk323: Scripts line + View (shared viewer) in Lucky Studio */
 /* cache-bust desk325: Lucky DP in the header chip */
+/* cache-bust desk327: creator detail Scripts / Recording Submissions tabs + search + video preview */

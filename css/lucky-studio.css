@@ -610,6 +610,133 @@ body.lucky-studio-body .lucky-file-actions {
   }
 }
 
+/* —— desk327: Scripts / Recording Submissions tabs (same glass tokens as above) —— */
+body.lucky-studio-body .lucky-tablist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--lucky-glass-border);
+}
+
+body.lucky-studio-body .lucky-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--lucky-chrome-muted);
+  font: inherit;
+  font-size: 0.92rem;
+  font-weight: 750;
+  cursor: pointer;
+  width: auto;
+}
+
+body.lucky-studio-body .lucky-tab:hover {
+  color: var(--lucky-chrome-ink);
+  border-color: var(--lucky-glass-border);
+}
+
+body.lucky-studio-body .lucky-tab.on {
+  color: var(--lucky-chrome-ink);
+  border-color: var(--lucky-glass-border);
+  background: var(--lucky-panel-bg);
+  box-shadow: var(--lucky-glass-shadow);
+}
+
+body.lucky-studio-body .lucky-tab:focus-visible {
+  outline: 2px solid rgba(94, 180, 255, 0.7);
+  outline-offset: 2px;
+}
+
+body.lucky-studio-body .lucky-tab-count {
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--lucky-glass-border);
+  font-size: 0.74rem;
+  font-weight: 800;
+  line-height: 1.5;
+  text-align: center;
+}
+
+body.lucky-studio-body .lucky-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--lucky-glass-border);
+  background: rgba(255, 255, 255, 0.55);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  color: var(--lucky-chrome-muted);
+  max-width: 420px;
+}
+
+html[data-crm-theme="dark"] body.lucky-studio-body .lucky-search {
+  background: rgba(15, 23, 42, 0.55);
+  border-color: rgba(186, 200, 220, 0.28);
+}
+
+body.lucky-studio-body .lucky-search input {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 9px 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--lucky-chrome-ink);
+  font: inherit;
+  font-size: 0.9rem;
+  box-shadow: none;
+}
+
+html[data-crm-theme="light"] body.lucky-studio-body .lucky-search input {
+  color: #0f172a;
+}
+
+body.lucky-studio-body .lucky-search:focus-within {
+  border-color: rgba(94, 180, 255, 0.7);
+}
+
+body.lucky-studio-body .lucky-list-status {
+  margin: 10px 0 0;
+  font-size: 0.8rem;
+  color: var(--lucky-chrome-muted);
+}
+
+body.lucky-studio-body .lucky-more-wrap:not(:empty) {
+  display: flex;
+  justify-content: center;
+  margin-top: 12px;
+}
+
+/* Recording preview: video fills the shared viewer body */
+.lucky-video-viewer .lucky-video-body {
+  background: #000;
+  display: grid;
+  place-items: center;
+}
+.lucky-video-viewer video {
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+  background: #000;
+}
+.lucky-video-viewer .lucky-video-body .crm-file-empty {
+  background: #f8fafc;
+  width: 100%;
+  height: 100%;
+}
+
 /* cache-bust desk316: Lucky Studio compact frosted stats + polished sidebar */
 /* cache-bust desk316: dark-theme WCAG-ish contrast on frosted cards + chrome */
 /* cache-bust desk316: Creators photo tiles */
@@ -617,3 +744,4 @@ body.lucky-studio-body .lucky-file-actions {
 /* cache-bust desk317: shared desk bump with Control Scripts upload */
 /* cache-bust desk318: shared desk bump with Scripts dropzone */
 /* cache-bust desk319: shared desk bump — studio script KV fallback */
+/* cache-bust desk327: creator detail tabs */
