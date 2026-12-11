@@ -24,6 +24,7 @@
   const STATUS_LABEL = {
     under_review: "Under Review",
     editing: "Editing",
+    post_review: "Post Review", // desk345: your edit is with the Main Admin
     client_review: "Client Review",
     completed: "Completed"
   };
@@ -62,6 +63,7 @@
       (cache.creators || []).length,
       d.totalCreators || stats.totalCreators || "",
       d.editing || stats.editing || "",
+      stats.postReview || "",
       d.clientReview || stats.clientReview || "",
       d.completed || stats.completed || "",
       d.underReview || stats.underReview || "",
@@ -683,12 +685,13 @@
       <div class="ed-stat-grid" aria-label="Studio stats">
         <article class="ed-stat-card lavender"><b>${esc(val("underReview"))}</b><span>Under Review</span></article>
         <article class="ed-stat-card peach"><b>${esc(val("editing"))}</b><span>Editing</span></article>
+        <article class="ed-stat-card lavender"><b>${esc(val("postReview"))}</b><span>Post Review</span></article>
         <article class="ed-stat-card blue"><b>${esc(val("clientReview"))}</b><span>Client Review</span></article>
         <article class="ed-stat-card green"><b>${esc(val("completed"))}</b><span>Completed</span></article>
       </div>
       <div class="ed-panel">
         <h3>Workflow snapshot</h3>
-        <p class="ed-lead">Under Review: raw videos waiting for your edit. Editing: your cut is with the Main Admin. Client Review: the creator is checking it. Completed: in the creator's Content Library.</p>
+        <p class="ed-lead">Under Review: the Main Admin is checking the raw video. Editing: it's yours to edit. Post Review: your edit is with the Main Admin. Client Review: the creator is checking it. Completed: in the creator's Content Library.</p>
         ${studioErrorHTML()}
         <p class="muted" style="margin:0;color:var(--crm-muted)">${cache.loaded ? `${cache.items.length} video${cache.items.length === 1 ? "" : "s"} across ${(cache.creators || []).length} creator${(cache.creators || []).length === 1 ? "" : "s"}` : "Loading…"}</p>
       </div>
@@ -801,6 +804,11 @@
 
   function feedbackHTML(it) {
     const fb = it && it.feedback;
+    const denied = it && it.status === "client_review" && it.creatorDenial;
+    if (denied) {
+      // desk345: the creator pressed Deny — upload a new edit for it from Final Video Uploads.
+      return `<div class="lucky-feedback" role="note"><b>Denied by the creator</b><span>${esc(denied.note || "No reason given. Upload a new edit from Final Video Uploads.")}</span></div>`;
+    }
     if (!fb || !fb.note) return "";
     return `<div class="lucky-feedback" role="note"><b>Changes required · from ${fb.from === "creator" ? "Creator" : "Admin"}</b><span>${esc(fb.note)}</span></div>`;
   }
@@ -1504,3 +1512,4 @@
 /* cache-bust desk339: upload queue — add videos while uploading, cancel per file */
 /* cache-bust desk340: Approval & Review rows show a coloured status instead of buttons */
 /* cache-bust desk342: Approval & Review status menu; Lucky sees videos after Editing */
+/* cache-bust desk345: Post Review */

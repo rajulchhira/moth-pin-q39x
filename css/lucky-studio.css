@@ -899,3 +899,8 @@ html[data-crm-theme="light"] body.lucky-studio-body .lucky-status-editing { back
 html[data-crm-theme="light"] body.lucky-studio-body .lucky-status-client_review { background: #ede9fe; border-color: #8b5cf6; color: #5b21b6; }
 html[data-crm-theme="light"] body.lucky-studio-body .lucky-status-completed { background: #d1fae5; border-color: #10b981; color: #065f46; }
 body.lucky-studio-body .lucky-queue-row .lucky-file-actions { align-items: center; }
+/* desk345: Post Review — rose */
+body.lucky-studio-body .lucky-status-post_review { background: rgba(236, 72, 153, 0.2); border-color: rgba(244, 114, 182, 0.6); color: #f9a8d4; }
+html[data-crm-theme="light"] body.lucky-studio-body .lucky-status-post_review { background: #fce7f3; border-color: #ec4899; color: #9d174d; }
+/* cache-bust desk345 */
+body.lucky-studio-body .lucky-studio-view .ed-stat-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); } /* desk345: 5 status cards */

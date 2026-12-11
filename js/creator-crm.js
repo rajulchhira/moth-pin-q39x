@@ -24,7 +24,7 @@
   const PROFILE_KEY = "crmCreatorProfileV1";
   const ACTIVE_DAYS = 14;
   const DEFAULT_PERIOD = 30;
-  const EDIT_STATUSES = ["Under Review", "Editing", "Client Review", "Completed"];
+  const EDIT_STATUSES = ["Under Review", "Editing", "Post Review", "Client Review", "Completed"];
   const VIDEO_ACCEPT = "video/*,.mp4,.webm,.mov,.m4v,.avi,.mkv";
   const STUDY_ACCEPT = ".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.png,.jpg,.jpeg,.webp,.gif,image/*,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
   /** Owner/Control script posts — PDF or Word only. */
@@ -786,6 +786,7 @@
   const WORKFLOW_STATUS_LABEL = {
     under_review: "Under Review",
     editing: "Editing",
+    post_review: "Post Review", // desk345: Lucky uploaded the edit; the Main Admin checks it
     client_review: "Client Review",
     completed: "Completed"
   };
@@ -1371,8 +1372,8 @@
     const out = [];
     const rawUrl = rawRecordingUrl(r, false);
     if (rawUrl) out.push(eqPreviewHTML(rawUrl, "Raw video"));
-    if (cutUrl) out.push(eqPreviewHTML(cutUrl, r.statusKey === "editing" ? "Preview final" : "Final video"));
-    if (r.statusKey === "editing") {
+    if (cutUrl) out.push(eqPreviewHTML(cutUrl, r.statusKey === "editing" || r.statusKey === "post_review" ? "Preview final" : "Final video"));
+    if (r.statusKey === "editing" || r.statusKey === "post_review") {
       if (!r.cut) out.push(`<span class="crm-eq-wait">Lucky is editing</span>`);
       else out.push(`<button type="button" class="crm-btn crm-btn-primary crm-btn-sm" data-eq-action="send_to_client" data-eq-id="${esc(r.id)}">Send to Client Review</button>`);
       out.push(eqFeedbackFormHTML(r, "admin_feedback", "Send feedback to Lucky", "What should Lucky change?"));
@@ -1390,10 +1391,23 @@
   function eqCreatorActionsHTML(r) {
     const cutUrl = r.cut ? r.cut.videoUrl : "";
     if (r.statusKey === "client_review") {
-      if (r.creatorApproval) return `${eqPreviewHTML(cutUrl, "Watch")}<span class="crm-eq-wait">You approved — Bizgarh will publish it</span>`;
+      // desk345: two choices — Approve / Deny. The decision shows in Control's Approval & Review.
+      const v = r.cut ? r.cut.n : 0;
+      if (r.creatorApproval && r.creatorApproval.version === v) {
+        return `${eqPreviewHTML(cutUrl, "Watch")}<span class="crm-eq-decision crm-eq-decision-ok">Approved</span>`;
+      }
+      if (r.creatorDenial && r.creatorDenial.version === v) {
+        return `${eqPreviewHTML(cutUrl, "Watch")}<span class="crm-eq-decision crm-eq-decision-no">Denied</span>`;
+      }
       return `${eqPreviewHTML(cutUrl, "Watch")}
-        <button type="button" class="crm-btn crm-btn-primary crm-btn-sm" data-eq-action="creator_approve" data-eq-id="${esc(r.id)}">Approve the Video</button>
-        ${eqFeedbackFormHTML(r, "creator_request_changes", "Request Changes", "What should be changed?")}`;
+        <button type="button" class="crm-btn crm-btn-primary crm-btn-sm crm-eq-approve" data-eq-action="creator_approve" data-eq-id="${esc(r.id)}">Approve</button>
+        <details class="crm-eq-more crm-eq-deny">
+          <summary class="crm-btn crm-btn-sm crm-eq-deny-btn">Deny</summary>
+          <form class="crm-eq-form" data-eq-form="creator_deny" data-eq-id="${esc(r.id)}">
+            <textarea name="note" rows="3" maxlength="2000" placeholder="Why? (optional)"></textarea>
+            <button type="submit" class="crm-btn crm-btn-sm crm-eq-deny-btn">Deny the video</button>
+          </form>
+        </details>`;
     }
     if (r.statusKey === "completed") return eqPreviewHTML(cutUrl, "Watch");
     return "—";
@@ -1438,8 +1452,8 @@
   // Flow: creator uploads → Under Review (admin checks the raw video) → admin moves it to Editing
   // (Lucky now sees it) → Lucky uploads the edit → Client Review (creator) → Completed.
   let adminApproval = null; // { host, items, creators, loaded, error, filter, open: {id, kind}, busy, timer }
-  const APPROVAL_ORDER = { under_review: 0, editing: 1, client_review: 2, completed: 3 };
-  const APPROVAL_STATUSES = ["under_review", "editing", "client_review", "completed"];
+  const APPROVAL_ORDER = { under_review: 0, post_review: 1, editing: 2, client_review: 3, completed: 4 };
+  const APPROVAL_STATUSES = ["under_review", "editing", "post_review", "client_review", "completed"];
   const APPROVAL_POLL_MS = 6000;
 
   async function loadAdminApproval() {
@@ -1455,7 +1469,8 @@
   }
 
   function approvalNeedsAdmin(x) {
-    return x.status === "under_review"; // desk343: the admin's job here is the raw-video check
+    // desk345: the raw-video check (Under Review) and Lucky's edit (Post Review).
+    return x.status === "under_review" || x.status === "post_review";
   }
 
   function approvalCreatorName(st, x) {
@@ -1465,10 +1480,33 @@
 
   // desk343: for now the admin only decides Under Review → Editing. Later steps keep their own
   // label in the menu when an item already reached them, but aren't offered.
+  // desk345: two choices per stage. Raw video: Under Review / Editing. Lucky's edit: Post Review /
+  // Client Review. Completed shows as-is.
   const APPROVAL_MENU = ["under_review", "editing"];
+  const APPROVAL_MENU_EDIT = ["post_review", "client_review"];
+
+  function approvalMenuFor(x) {
+    if (APPROVAL_MENU.includes(x.status)) return APPROVAL_MENU;
+    if (APPROVAL_MENU_EDIT.includes(x.status)) return APPROVAL_MENU_EDIT;
+    return [x.status];
+  }
+
+  /** Under the status: what the creator decided in Client Review (desk345). */
+  function approvalClientDecisionHTML(x) {
+    if (x.status !== "client_review") return "";
+    const cut = latestCut(x);
+    const v = cut ? cut.n : 0;
+    if (x.creatorApproval && x.creatorApproval.version === v) {
+      return `<span class="ad-ap-decision ad-ap-decision-ok">Client: Approved</span>`;
+    }
+    if (x.creatorDenial && x.creatorDenial.version === v) {
+      return `<span class="ad-ap-decision ad-ap-decision-no">Client: Denied</span>${x.creatorDenial.note ? `<small class="ad-ap-decision-note">${esc(x.creatorDenial.note)}</small>` : ""}`;
+    }
+    return `<span class="ad-ap-decision ad-ap-decision-wait">Client: Waiting</span>`;
+  }
 
   function approvalStatusSelectHTML(x) {
-    const keys = APPROVAL_MENU.includes(x.status) ? APPROVAL_MENU : APPROVAL_MENU.concat(x.status);
+    const keys = approvalMenuFor(x);
     const opts = keys.map((k) => `<option value="${k}"${k === x.status ? " selected" : ""}>${esc(WORKFLOW_STATUS_LABEL[k] || k)}</option>`).join("");
     return `<select class="ad-ap-status ad-ap-status-${esc(x.status)}" data-ap-status data-id="${esc(x.id)}" aria-label="Status of ${esc(x.title)}">${opts}</select>`;
   }
@@ -1553,7 +1591,7 @@
       return `<tr data-id="${esc(x.id)}"${open ? ' class="is-open"' : ""}>
           <td class="ad-ap-creator"><span class="ad-ap-avatar" aria-hidden="true">${esc(String(name).trim().charAt(0).toUpperCase() || "?")}</span><b>${esc(name)}</b></td>
           <td class="crm-eq-title"><b>${esc(x.title)}</b>${approvalSubHTML(x)}</td>
-          <td>${approvalStatusSelectHTML(x)}</td>
+          <td class="ad-ap-status-cell">${approvalStatusSelectHTML(x)}${approvalClientDecisionHTML(x)}</td>
           <td class="ad-ap-actions">
             <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm${open === "view" ? " on" : ""}" data-ap-view>View</button>
             ${approvalDownloadHTML(x)}
@@ -1563,10 +1601,10 @@
     }).join("");
     st.host.innerHTML = `<div class="ad-approval">
       <p class="ad-approval-lead">${waiting
-        ? `<b>${waiting}</b> video${waiting === 1 ? " needs" : "s need"} you. View the raw video, then move it to <b>Editing</b> — Lucky gets it right away.`
+        ? `<b>${waiting}</b> video${waiting === 1 ? " needs" : "s need"} you. Under Review: check the raw video, then <b>Editing</b>. Post Review: check Lucky's edit, then <b>Client Review</b>.`
         : "Nothing is waiting for you right now."}</p>
       <div class="ad-ap-chips" role="toolbar" aria-label="Filter by status">
-        ${chip("all", "All")}${APPROVAL_STATUSES.filter((k) => APPROVAL_MENU.includes(k) || counts[k]).map((k) => chip(k, WORKFLOW_STATUS_LABEL[k])).join("")}
+        ${chip("all", "All")}${APPROVAL_STATUSES.filter((k) => k !== "completed" || counts[k]).map((k) => chip(k, WORKFLOW_STATUS_LABEL[k])).join("")}
       </div>
       <section class="crm-section ad-approval-group">
         <div class="crm-sheet-scroll crm-studio-sheet">
@@ -1680,6 +1718,7 @@
       }
       if (to === "under_review" && !confirm(`Move “${x.title}” back to Under Review? Lucky won't see it until you move it to Editing again.`)) return;
       if (to === "client_review" && !confirm(`Send “${x.title}” to the creator for review?`)) return;
+      if (to === "post_review" && !confirm(`Move “${x.title}” back to Post Review? The creator stops seeing this edit.`)) return;
       approvalSetStatus(id, to);
     });
     host.addEventListener("submit", (e) => {
@@ -5972,3 +6011,4 @@
 /* cache-bust desk341: Control sidebar — Approval & Review replaces Users/Leads */
 /* cache-bust desk342: Approval & Review status menu; Lucky sees videos after Editing */
 /* cache-bust desk343: one row per video; Control status menu = Under Review / Editing */
+/* cache-bust desk345: Post Review + creator Approve / Deny */

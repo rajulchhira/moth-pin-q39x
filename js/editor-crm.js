@@ -10,6 +10,7 @@
   const STATUS_LABEL = {
     under_review: "Under Review",
     editing: "Editing",
+    post_review: "Post Review", // desk345
     client_review: "Client Review",
     completed: "Completed"
   };
@@ -516,3 +517,4 @@
 /* cache-bust desk304: Editor CRM v1 */
 /* cache-bust desk316: shared desk bump with Lucky Creator Studio (Editor CRM unchanged) */
 /* cache-bust desk336: video editing workflow (Under Review → Editing → Client Review → Completed) */
+/* cache-bust desk345 */
