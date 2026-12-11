@@ -17,6 +17,7 @@ import { pagesHandler } from "../../_shared/adapt.js";
 import { readStaffDoc } from "../../_shared/catalog.js";
 import {
   STATUS_LABELS,
+  backfillRawQueue,
   canAccessEditorCrm,
   canAdminReview,
   canCreatorDecide,
@@ -32,7 +33,7 @@ import {
   workflowStats
 } from "../../_shared/editor-workflow.js";
 import { normEmail } from "../../_shared/staff-auth.js";
-import { deleteStudioMedia } from "../../_shared/creator-studio.js";
+import { deleteStudioMedia, readStudioDoc } from "../../_shared/creator-studio.js";
 import { parseJsonBody, socialCors, socialJson } from "../../_shared/social-auth.js";
 
 function creatorPhoto(raw) {
@@ -111,6 +112,18 @@ async function handler(event) {
     }
 
     if (event.httpMethod === "GET") {
+      // desk337: Lucky / the admin also see raw recordings uploaded before the queue existed.
+      if (actor.isOwner || actor.isLucky || actor.isEditor) {
+        try {
+          const staffNow = await readStaffDoc(event.env).catch(() => null);
+          const roster = creatorDirectory(staffNow && staffNow.doc && staffNow.doc.staff);
+          const groups = await Promise.all(roster.map(async (c) => {
+            const res = await readStudioDoc(event.env, c.email).catch(() => null);
+            return { creatorEmail: c.email, creatorName: c.name, recordings: (res && res.doc && res.doc.recordings) || [] };
+          }));
+          if (groups.some((g) => g.recordings.length)) await backfillRawQueue(event.env, groups, actor.email);
+        } catch { /* the queue still loads; the next visit retries */ }
+      }
       const wf = await readWorkflowDoc(event.env);
       if (!wf.ok && wf.missing === "kv") {
         return socialJson(event, {
@@ -300,7 +313,7 @@ async function handler(event) {
       const onlyLatest = String(body.version || qs.version || "") === "latest";
       if (!id) return socialJson(event, { ok: false, error: "Missing item id", code: "bad_input" }, 400);
       let removedUrls = [];
-      const result = await updateWorkflowDoc(event.env, actor.email, (items) => {
+      const result = await updateWorkflowDoc(event.env, actor.email, (items, doc) => {
         removedUrls = [];
         const idx = items.findIndex((x) => x.id === id);
         if (idx < 0) return { error: "Item not found", status: 404, code: "not_found" };
@@ -324,6 +337,8 @@ async function handler(event) {
         const allowed = actor.isOwner || (!item.raw && canMutateEditorUpload(actor, item));
         if (!allowed) return { error: "Forbidden", status: 403, code: "forbidden" };
         removedUrls = (item.versions || []).map((v) => v.videoUrl);
+        // Keep the backfill from bringing a deleted raw recording back.
+        if (item.raw && item.raw.recordingId) doc.skipRaw = (doc.skipRaw || []).concat(item.raw.recordingId);
         items.splice(idx, 1);
         return items;
       });
