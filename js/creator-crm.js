@@ -1405,6 +1405,7 @@
       tip = (tip ? tip + " " : "") + `${tooBig.length} file(s) skipped — over ${Math.round(maxBytes / (1024 * 1024))} MB.`;
     }
     paintScriptPending(tip);
+    return tip;
   }
 
   async function postPendingScripts(staff) {
@@ -1469,7 +1470,18 @@
     if (!files.length || !staff) return;
     // Scripts: owner desk only — stage for Post/Cancel (real creators never see the uploader)
     if (kind === "scripts") {
-      await stageScriptFiles(files);
+      // desk331: no "Post script" confirm step — chosen/dropped scripts upload right away.
+      if (uploads.scripts) {
+        alert("Scripts are already uploading. Please wait for them to finish.");
+        return;
+      }
+      const tip = await stageScriptFiles(files);
+      if (!pendingScriptFiles.length) return;
+      await postPendingScripts(staff);
+      if (tip) {
+        const status = $("#crmStudioScriptStatus");
+        if (status && !status.textContent) status.textContent = tip;
+      }
       return;
     }
     if (kind === "recordings") {
@@ -5409,3 +5421,4 @@
 /* cache-bust desk328: recording upload progress bar */
 /* cache-bust desk329: live Creator Studio views + Editing Queue / Content Library from workflow */
 /* cache-bust desk330: per-file upload progress for recordings + scripts */
+/* cache-bust desk331: scripts upload straight away (no Post script step) */
