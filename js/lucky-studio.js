@@ -640,9 +640,14 @@
     return cache.error ? `<p class="lucky-studio-error" role="alert">${esc(cache.error)}</p>` : "";
   }
 
+  /** "post_review" → "Post Review" even if this page is older than the status. */
+  function statusLabel(key) {
+    return STATUS_LABEL[key] || String(key || "").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+
   function statusBadge(st) {
     const key = String(st || "pending_editing");
-    return `<span class="ed-status ${esc(key)}">${esc(STATUS_LABEL[key] || key)}</span>`;
+    return `<span class="ed-status ${esc(key)}">${esc(statusLabel(key))}</span>`;
   }
 
   function pipelineLabel(creator) {
@@ -823,14 +828,15 @@
       fmtWhen(it.createdAt || it.updatedAt),
       cut ? `Cut v${cut.n}` : ""
     ].filter(Boolean).map(esc).join(" · ");
-    const key = STATUS_LABEL[it.status] ? it.status : "under_review";
+    // desk346: never show an unknown status as "Under Review" — print its own name instead.
+    const key = String(it.status || "under_review");
     return `<li class="lucky-file-row lucky-queue-row">
         <div class="lucky-file-meta">
           <b title="${esc(it.title)}">${esc(it.title)}</b>
           <span>${sub}</span>
           ${feedbackHTML(it)}
         </div>
-        <div class="lucky-file-actions"><span class="lucky-status lucky-status-${esc(key)}">${esc(STATUS_LABEL[key])}</span></div>
+        <div class="lucky-file-actions"><span class="lucky-status lucky-status-${esc(key)}">${esc(statusLabel(key))}</span></div>
       </li>`;
   }
 
@@ -1155,7 +1161,7 @@
     return `<div class="crm-panel-view lucky-studio-view">
       <div class="ed-panel">
         <h3>Editing Queue</h3>
-        <p class="ed-lead">Status of every video, by creator: Under Review → Editing → Client Review → Completed. Upload final videos from Final Video Uploads.</p>
+        <p class="ed-lead">Status of every video, by creator: Editing (yours to edit) → Post Review (your edit is with the Main Admin) → Client Review → Completed. Upload edits from Final Video Uploads.</p>
         ${studioErrorHTML()}
         ${body}
       </div>
@@ -1513,3 +1519,4 @@
 /* cache-bust desk340: Approval & Review rows show a coloured status instead of buttons */
 /* cache-bust desk342: Approval & Review status menu; Lucky sees videos after Editing */
 /* cache-bust desk345: Post Review */
+/* cache-bust desk346: Post Review label never falls back to Under Review */
