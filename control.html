@@ -239,6 +239,7 @@
       }
       function add(src, done) {
         var s = document.createElement("script");
+        s.async = false; // desk358: parallel download, in-order execution
         s.src = src;
         s.onload = function () { done(); };
         s.onerror = function () {
@@ -283,10 +284,12 @@
           "/js/admin-webinar.js?v=desk282",
           "/js/creator-crm.js?v=desk357",
           "/js/admin-telegram.js?v=desk322",
-          "/js/admin-app.js?v=desk341",
+          "/js/admin-app.js?v=desk358",
           "/js/control-desk.js?v=desk289"
         ];
-        var i = 0;
+        // desk358: download every file at the same time but run them in order (async=false),
+        // instead of waiting for each file before asking for the next one.
+        var pending = files.length;
         function finish() {
           loading = false;
           busy(false);
@@ -300,11 +303,11 @@
             if (view) view.innerHTML = "<div class=\"ad-card\"><h3>Desk failed to open</h3><p class=\"muted\">Refresh once and try again.</p></div>";
           }
         }
-        function next() {
-          if (i >= files.length) { finish(); return; }
-          add(files[i++], next);
+        function one() {
+          pending -= 1;
+          if (pending === 0) finish();
         }
-        next();
+        files.forEach(function (src) { add(src, one); });
       };
       function tryLogin() {
         if (!form) return;
