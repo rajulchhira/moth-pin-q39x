@@ -750,13 +750,26 @@ body.crm-body {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 10px 6px 6px;
+  padding: 6px 14px 6px 6px;
   border-radius: 999px;
   background: var(--crm-panel);
   border: 1px solid var(--crm-line);
   cursor: pointer;
   transition: border-color 0.15s ease, background 0.15s ease;
+  /* desk326: never let the header squeeze the chip so the email spills out */
+  flex-shrink: 0;
+  max-width: 100%;
+  min-width: 0;
 }
+.crm-who > span { min-width: 0; }
+.crm-who b,
+.crm-who small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.crm-top-right { flex-shrink: 0; min-width: 0; max-width: 100%; }
+.crm-top > div:first-child { min-width: 0; }
 .crm-who:hover,
 .crm-who:focus-visible {
   border-color: rgba(148, 163, 184, 0.55);
@@ -765,11 +778,12 @@ body.crm-body {
 .crm-who img {
   width: 34px;
   height: 34px;
+  flex: 0 0 34px;
   border-radius: 50%;
   object-fit: cover;
   background: #1e293b;
 }
-.crm-who b { font-size: 0.92rem; }
+.crm-who b { display: block; font-size: 0.92rem; }
 .crm-who small { display: block; color: var(--crm-muted); font-size: 0.72rem; font-weight: 700; }
 
 .crm-welcome {
