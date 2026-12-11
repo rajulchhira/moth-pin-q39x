@@ -2684,3 +2684,14 @@ body.crm-body {
 .ad-ap-actions .ad-ap-decision::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .ad-ap-actions .ad-ap-decision-note { display: block; margin-top: 6px; white-space: normal; max-width: 260px; }
 /* cache-bust desk353 */
+
+/* desk354: Client column — the creator's decision, right of Actions */
+.ad-ap-client { white-space: nowrap; }
+.ad-ap-client .ad-ap-decision {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 0.78rem; font-weight: 800; border-radius: 999px; padding: 5px 11px; border: 1px solid;
+}
+.ad-ap-client .ad-ap-decision::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.ad-ap-client .ad-ap-decision-note { display: block; margin-top: 6px; white-space: normal; max-width: 220px; }
+.ad-ap-client-none { color: #94a3b8; font-weight: 700; }
+/* cache-bust desk354 */
