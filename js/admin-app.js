@@ -274,11 +274,29 @@ function controlThemeToggleHTML(id) {
 }
 
 function adEsc(s) { return escapeHtml(String(s ?? "")); }
-function deskFaceHTML(name, photo) {
-  const src = photo || (typeof photoFor === "function" ? photoFor(name) : "");
-  if (src) return `<img class="desk-face" src="${adEsc(src)}" alt="">`;
-  return `<span class="desk-face desk-face-fallback">${adEsc(String(name || "H").slice(0, 1))}</span>`;
+// desk335: /img/* is cached "immutable" for a year, so a browser that once kept a broken copy
+// kept showing an empty dark circle. A new version string makes every browser fetch fresh.
+const FACE_IMG_VERSION = "desk335";
+function freshFaceSrc(src) {
+  const v = String(src || "");
+  if (!/^\/img\/[^?#]+\.(jpe?g|png|webp|svg)/i.test(v)) return v;
+  return v.split("?")[0] + "?v=" + FACE_IMG_VERSION;
 }
+function deskFaceHTML(name, photo) {
+  const src = freshFaceSrc(photo || (typeof photoFor === "function" ? photoFor(name) : ""));
+  const letter = adEsc(String(name || "H").trim().slice(0, 1).toUpperCase() || "H");
+  // data-face-letter: if the image still fails, the capture listener below swaps in the letter.
+  if (src) return `<img class="desk-face" src="${adEsc(src)}" alt="" data-face-letter="${letter}">`;
+  return `<span class="desk-face desk-face-fallback">${letter}</span>`;
+}
+document.addEventListener("error", (e) => {
+  const img = e.target;
+  if (!(img instanceof HTMLImageElement) || !img.matches("img.desk-face[data-face-letter]")) return;
+  const span = document.createElement("span");
+  span.className = "desk-face desk-face-fallback";
+  span.textContent = img.getAttribute("data-face-letter") || "H";
+  img.replaceWith(span);
+}, true);
 function deskHostOf(email, name) {
   return typeof AdminCore.hostProfile === "function"
     ? AdminCore.hostProfile(email, name)
@@ -3455,3 +3473,4 @@ window.showAdmin = showAdmin;
 /* cache-bust desk319: script uploads fall back to SALES KV when MEDIA unbound */
 /* cache-bust desk316: Control post script to creator (durable studio) */
 /* cache-bust desk332 */
+/* cache-bust desk335: fresh /img DP URLs + letter fallback */
