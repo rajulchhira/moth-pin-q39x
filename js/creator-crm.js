@@ -1507,12 +1507,12 @@
     if (row.kind !== "edit" || (x.status !== "client_review" && x.status !== "completed")) return "";
     const v = row.cut ? row.cut.n : 0;
     if (x.creatorApproval && x.creatorApproval.version === v) {
-      return `<span class="ad-ap-decision ad-ap-decision-ok">Client: Approved</span>`;
+      return `<span class="ad-ap-decision ad-ap-decision-ok">Approved</span>`;
     }
     if (x.creatorDenial && x.creatorDenial.version === v) {
-      return `<span class="ad-ap-decision ad-ap-decision-no">Client: Denied</span>${x.creatorDenial.note ? `<small class="ad-ap-decision-note">${esc(x.creatorDenial.note)}</small>` : ""}`;
+      return `<span class="ad-ap-decision ad-ap-decision-no">Denied</span>${x.creatorDenial.note ? `<small class="ad-ap-decision-note">${esc(x.creatorDenial.note)}</small>` : ""}`;
     }
-    return `<span class="ad-ap-decision ad-ap-decision-wait">Client: Waiting</span>`;
+    return `<span class="ad-ap-decision ad-ap-decision-wait">Waiting</span>`;
   }
 
   function approvalStatusSelectHTML(row) {
@@ -1593,9 +1593,9 @@
             <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm${open === "view" ? " on" : ""}" data-ap-view>View</button>
             ${approvalDownloadHTML(row)}
             <button type="button" class="crm-btn crm-btn-sm ad-ap-delete" data-ap-delete>Delete</button>
-            ${approvalClientDecisionHTML(row)}
           </td>
-        </tr>${open ? `<tr class="ad-ap-panel-row"><td colspan="4">${open === "complete" ? approvalCompleteFormHTML(row) : approvalViewHTML(row)}</td></tr>` : ""}`;
+          <td class="ad-ap-client">${approvalClientDecisionHTML(row) || `<span class="ad-ap-client-none">—</span>`}</td>
+        </tr>${open ? `<tr class="ad-ap-panel-row"><td colspan="5">${open === "complete" ? approvalCompleteFormHTML(row) : approvalViewHTML(row)}</td></tr>` : ""}`;
     }).join("");
     st.host.innerHTML = `<div class="ad-approval">
       <div class="ad-ap-chips" role="toolbar" aria-label="Filter by status">
@@ -1604,8 +1604,8 @@
       <section class="crm-section ad-approval-group">
         <div class="crm-sheet-scroll crm-studio-sheet">
           <table class="crm-sheet-table ad-ap-table">
-            <thead><tr><th>Creator Name</th><th>Video Title</th><th>Status</th><th>Actions</th></tr></thead>
-            <tbody>${rows || `<tr><td colspan="4" class="crm-sheet-empty">${all.length ? "No videos with this status." : "No videos yet. They appear here when creators upload recordings."}</td></tr>`}</tbody>
+            <thead><tr><th>Creator Name</th><th>Video Title</th><th>Status</th><th>Actions</th><th>Client</th></tr></thead>
+            <tbody>${rows || `<tr><td colspan="5" class="crm-sheet-empty">${all.length ? "No videos with this status." : "No videos yet. They appear here when creators upload recordings."}</td></tr>`}</tbody>
           </table>
         </div>
       </section>
@@ -6049,3 +6049,4 @@
 /* cache-bust desk351: no lead line / Lucky's edit tag in Approval & Review */
 /* cache-bust desk352: desk351 URL was cached with the old file */
 /* cache-bust desk353: Completed form + client decision beside Actions */
+/* cache-bust desk354: Client column in Approval & Review */
