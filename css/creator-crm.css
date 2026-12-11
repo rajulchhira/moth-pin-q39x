@@ -2427,3 +2427,65 @@ body.crm-body {
 /* cache-bust desk317: owner Scripts post/upload UI */
 /* cache-bust desk318: Scripts dropzone + Post/Cancel pending row */
 /* cache-bust desk319: script KV fallback (shared desk bump) */
+
+/* desk336: Editing Queue actions (admin in Control, creator approval) + library hashtags */
+.crm-eq-badge-client-review {
+  color: #c7d2fe;
+  border-color: rgba(129, 140, 248, 0.4);
+  background: rgba(99, 102, 241, 0.18);
+}
+:is(html.crm-html, .owner-crm-desk)[data-crm-theme="light"] .crm-eq-badge-client-review {
+  color: #3730a3;
+  background: rgba(99, 102, 241, 0.14);
+}
+.crm-eq-table td.crm-eq-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 260px;
+}
+.crm-eq-sub,
+.crm-eq-ok {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.76rem;
+  color: var(--crm-muted);
+}
+.crm-eq-ok { color: #34d399; font-weight: 700; }
+.crm-eq-wait { font-size: 0.78rem; color: var(--crm-muted); align-self: center; }
+.crm-eq-more { position: relative; }
+.crm-eq-more > summary { list-style: none; cursor: pointer; }
+.crm-eq-more > summary::-webkit-details-marker { display: none; }
+.crm-eq-more[open] { flex-basis: 100%; }
+.crm-eq-preview video {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  max-height: 260px;
+  margin-top: 8px;
+  border-radius: 10px;
+  background: #000;
+}
+.crm-eq-form {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  width: 100%;
+  max-width: 420px;
+}
+.crm-eq-form label { display: grid; gap: 4px; font-size: 0.78rem; font-weight: 700; color: var(--crm-muted); }
+.crm-eq-form textarea,
+.crm-eq-form input {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--crm-line);
+  background: var(--crm-panel-2);
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+}
+.crm-eq-form button { justify-self: start; }
+.crm-eq-meta { flex-basis: 100%; }
+.crm-lib-tags { display: block; margin-top: 4px; font-size: 0.76rem; color: #93c5fd; }

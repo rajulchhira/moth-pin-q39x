@@ -8,9 +8,9 @@
   ];
 
   const STATUS_LABEL = {
-    pending_editing: "Pending editing",
-    under_review: "Under review",
-    changes_requested: "Changes requested",
+    under_review: "Under Review",
+    editing: "Editing",
+    client_review: "Client Review",
     completed: "Completed"
   };
 
@@ -515,3 +515,4 @@
 
 /* cache-bust desk304: Editor CRM v1 */
 /* cache-bust desk316: shared desk bump with Lucky Creator Studio (Editor CRM unchanged) */
+/* cache-bust desk336: video editing workflow (Under Review → Editing → Client Review → Completed) */

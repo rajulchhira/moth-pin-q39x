@@ -1,21 +1,31 @@
 /**
- * GET  /api/editor/workflow — list editor workflow items + dashboard stats
- * POST /api/editor/workflow — create or update an item (editor upload / status change)
- * PATCH /api/editor/workflow — review actions (approve / request changes)
+ * Video editing workflow API (desk336).
  *
- * Auth: HttpOnly bg_staff cookie. Editors see Editor CRM data only; owners/creators
- * can review. Control catalog mutations stay owner-only elsewhere.
+ * GET    — queue items + creators + counts (creators see only their own, creator-safe view)
+ * POST   — { id, videoUrl, name?, note? } editor attaches a final cut → "Editing"
+ * PATCH  — { id, action, note?, meta? }
+ *            admin:   send_to_client → "Client Review", admin_feedback → back to "Under Review",
+ *                     complete (needs creator approval + title/description/hashtags) → "Completed"
+ *            creator: creator_approve, creator_request_changes → back to "Under Review"
+ * DELETE — { id, version: "latest" } editor withdraws an unreviewed cut; { id } owner removes the item
+ *
+ * Raw items are created by /api/creator/studio when a creator uploads a recording.
+ * Auth: HttpOnly bg_staff cookie.
  */
 
 import { pagesHandler } from "../../_shared/adapt.js";
 import { readStaffDoc } from "../../_shared/catalog.js";
 import {
+  STATUS_LABELS,
   canAccessEditorCrm,
+  canAdminReview,
+  canCreatorDecide,
   canMutateEditorUpload,
-  canReviewItem,
+  creatorSafeItem,
   emptyWorkflowDoc,
-  normalizeItem,
-  normalizeStatus,
+  latestVersion,
+  logEvent,
+  normalizeHashtags,
   readWorkflowDoc,
   updateWorkflowDoc,
   resolveEditorActor,
@@ -62,7 +72,8 @@ function scopedItems(actor, items) {
   if (!actor) return [];
   // Lucky's Creator Studio mirrors the Editor desk — full workflow pool, not creator-scoped.
   if (actor.isOwner || actor.isEditor || actor.isLucky) return list;
-  if (actor.isCreator) return list.filter((x) => x.creatorEmail === actor.email);
+  // desk336: creators see their own items only, without unsent cuts or internal admin feedback.
+  if (actor.isCreator) return list.filter((x) => x.creatorEmail === actor.email).map(creatorSafeItem);
   return [];
 }
 
@@ -108,23 +119,25 @@ async function handler(event) {
           code: "kv_missing",
           ...emptyWorkflowDoc(),
           creators: [],
-          stats: { totalCreators: 0, pendingEditing: 0, completed: 0, underReview: 0 }
+          stats: { totalCreators: 0, underReview: 0, editing: 0, clientReview: 0, completed: 0 }
         }, 503);
       }
       const staffRes = await readStaffDoc(event.env).catch(() => null);
       const creators = creatorDirectory(staffRes && staffRes.doc && staffRes.doc.staff);
       const items = scopedItems(actor, wf.doc.items);
       const itemStats = workflowStats(items);
+      // desk336: one count per main status (Under Review / Editing / Client Review / Completed).
       const stats = {
         totalCreators: creators.length,
-        pendingEditing: itemStats.pendingEditing,
         underReview: itemStats.underReview,
+        editing: itemStats.editing,
+        clientReview: itemStats.clientReview,
         completed: itemStats.completed,
-        // Display helpers (zero-padded for single digits) — still real counts, never mocks.
         display: {
           totalCreators: padStat(creators.length),
-          pendingEditing: padStat(itemStats.pendingEditing),
           underReview: padStat(itemStats.underReview),
+          editing: padStat(itemStats.editing),
+          clientReview: padStat(itemStats.clientReview),
           completed: padStat(itemStats.completed)
         }
       };
@@ -146,99 +159,48 @@ async function handler(event) {
       });
     }
 
+    // desk336: Lucky (or an editor / the owner) attaches a final cut to a raw video in the queue.
     if (event.httpMethod === "POST" || event.httpMethod === "PUT") {
       if (!actor.isEditor && !actor.isOwner && !actor.isLucky) {
-        return socialJson(event, { ok: false, error: "Only editors can upload final videos", code: "forbidden" }, 403);
+        return socialJson(event, { ok: false, error: "Only the editor can upload final videos", code: "forbidden" }, 403);
       }
       const body = parseJsonBody(event) || {};
-      // desk333: { batch: [...] } saves several final videos in one write (Lucky's multi-file upload).
-      const rawList = Array.isArray(body.batch) ? body.batch.slice(0, 50) : [body];
-      const incomingList = [];
-      for (const raw of rawList) {
-        const src = raw && typeof raw === "object" ? raw : {};
-        const incoming = normalizeItem({
-          ...src,
-          editorEmail: src.editorEmail || actor.email,
-          status: src.status || "pending_editing"
-        });
-        if (!incoming) {
-          return socialJson(event, { ok: false, error: "Need a creator email and title", code: "bad_input" }, 400);
-        }
-        if (!canMutateEditorUpload(actor, incoming)) {
-          return socialJson(event, { ok: false, error: "Forbidden", code: "forbidden" }, 403);
-        }
-        // Submitting a video URL moves work into review unless the editor keeps it as draft/editing.
-        if (incoming.videoUrl && (!src.status || src.submitForReview)) {
-          incoming.status = "under_review";
-        }
-        incomingList.push(incoming);
+      const id = String(body.id || "").trim();
+      const videoUrl = String(body.videoUrl || "").trim().slice(0, 2000);
+      if (!id) return socialJson(event, { ok: false, error: "Pick the raw video this final cut belongs to", code: "bad_input" }, 400);
+      if (!finalVideoMediaKey(videoUrl) && !/^https:\/\//i.test(videoUrl)) {
+        return socialJson(event, { ok: false, error: "Upload the final video file first", code: "bad_input" }, 400);
       }
-      if (!incomingList.length) {
-        return socialJson(event, { ok: false, error: "Nothing to save", code: "bad_input" }, 400);
-      }
-      const result = await updateWorkflowDoc(event.env, actor.email, (items) => {
-        const now = new Date().toISOString();
-        for (const incoming of incomingList) {
-          const idx = items.findIndex((x) => x.id === incoming.id);
-          if (idx >= 0) {
-            if (!canMutateEditorUpload(actor, items[idx])) {
-              return { error: "Forbidden", status: 403, code: "forbidden" };
-            }
-            items[idx] = { ...items[idx], ...incoming, createdAt: items[idx].createdAt || now, updatedAt: now };
-          } else {
-            items.unshift({ ...incoming, createdAt: now, updatedAt: now });
-          }
-        }
-        return items;
-      });
-      if (result.stop) {
-        return socialJson(event, { ok: false, error: result.stop.error, code: result.stop.code }, result.stop.status || 400);
-      }
-      const savedItems = result.saved.items;
-      const ids = new Set(incomingList.map((x) => x.id));
-      const saved = savedItems.filter((x) => ids.has(x.id));
-      return socialJson(event, { ok: true, item: saved[0] || incomingList[0], saved, items: scopedItems(actor, savedItems) });
-    }
-
-    if (event.httpMethod === "PATCH") {
-      const body = parseJsonBody(event);
-      const id = String((body && body.id) || "").trim();
-      const action = String((body && body.action) || "").trim().toLowerCase();
-      const nextStatus = normalizeStatus(body && body.status);
-      if (!id) return socialJson(event, { ok: false, error: "Missing item id", code: "bad_input" }, 400);
-
       let changed = null;
       const result = await updateWorkflowDoc(event.env, actor.email, (items) => {
         const idx = items.findIndex((x) => x.id === id);
-        if (idx < 0) return { error: "Item not found", status: 404, code: "not_found" };
-        const item = items[idx];
-        let status = item.status;
-        let reviewNote = item.reviewNote || "";
-        if (action === "approve" || nextStatus === "completed") {
-          if (!canReviewItem(actor, item)) {
-            return { error: "Only the owner or assigned creator can approve", status: 403, code: "forbidden" };
-          }
-          status = "completed";
-          reviewNote = String((body && body.reviewNote) || reviewNote || "").trim().slice(0, 2000);
-        } else if (action === "request_changes" || nextStatus === "changes_requested") {
-          if (!canReviewItem(actor, item)) {
-            return { error: "Only the owner or assigned creator can request changes", status: 403, code: "forbidden" };
-          }
-          status = "changes_requested";
-          reviewNote = String((body && body.reviewNote) || "").trim().slice(0, 2000);
-        } else if (action === "submit_review" || nextStatus === "under_review") {
-          if (!canMutateEditorUpload(actor, item)) return { error: "Forbidden", status: 403, code: "forbidden" };
-          status = "under_review";
-        } else if (action === "resume_editing" || nextStatus === "pending_editing") {
-          if (!canMutateEditorUpload(actor, item) && !canReviewItem(actor, item)) {
-            return { error: "Forbidden", status: 403, code: "forbidden" };
-          }
-          status = "pending_editing";
-        } else {
-          return { error: "Unknown review action", status: 400, code: "bad_input" };
+        if (idx < 0) return { error: "This queue item no longer exists", status: 404, code: "not_found" };
+        const item = { ...items[idx] };
+        if (!canMutateEditorUpload(actor, item)) return { error: "Forbidden", status: 403, code: "forbidden" };
+        if (item.status !== "under_review" && item.status !== "editing") {
+          return { error: `A final cut can't be uploaded while the video is in ${STATUS_LABELS[item.status] || item.status}`, status: 409, code: "bad_state" };
         }
-        changed = { ...item, status, reviewNote, updatedAt: new Date().toISOString() };
-        items[idx] = changed;
+        const versions = (item.versions || []).slice();
+        const n = versions.reduce((m, v) => Math.max(m, v.n || 0), 0) + 1;
+        versions.push({
+          n,
+          videoUrl,
+          name: String(body.name || "").trim().slice(0, 200),
+          note: String(body.note || "").trim().slice(0, 2000),
+          uploadedAt: new Date().toISOString(),
+          uploadedBy: actor.email
+        });
+        const answered = item.feedback;
+        item.versions = versions;
+        item.videoUrl = videoUrl;
+        item.status = "editing";
+        item.feedback = null;
+        item.creatorApproval = null;
+        item.editorEmail = item.editorEmail || actor.email;
+        item.updatedAt = new Date().toISOString();
+        logEvent(item, actor, "final_uploaded", { version: n, note: answered ? `Revision for: ${answered.note}` : "" });
+        items[idx] = item;
+        changed = item;
         return items;
       });
       if (result.stop) {
@@ -247,26 +209,131 @@ async function handler(event) {
       return socialJson(event, { ok: true, item: changed, items: scopedItems(actor, result.saved.items) });
     }
 
-    // desk333: Lucky / editors / owner can remove a final video they may edit (and its uploaded file).
+    // desk336: review actions. Admin: send_to_client / admin_feedback / complete.
+    // Creator: creator_approve / creator_request_changes.
+    if (event.httpMethod === "PATCH") {
+      const body = parseJsonBody(event) || {};
+      const id = String(body.id || "").trim();
+      const action = String(body.action || "").trim().toLowerCase();
+      const note = String(body.note || body.reviewNote || "").trim().slice(0, 2000);
+      if (!id) return socialJson(event, { ok: false, error: "Missing item id", code: "bad_input" }, 400);
+
+      let changed = null;
+      const result = await updateWorkflowDoc(event.env, actor.email, (items) => {
+        const idx = items.findIndex((x) => x.id === id);
+        if (idx < 0) return { error: "Item not found", status: 404, code: "not_found" };
+        const item = { ...items[idx] };
+        const latest = latestVersion(item);
+        const now = new Date().toISOString();
+        const deny = (msg) => ({ error: msg, status: 403, code: "forbidden" });
+        const wrong = (msg) => ({ error: msg, status: 409, code: "bad_state" });
+
+        if (action === "send_to_client") {
+          if (!canAdminReview(actor)) return deny("Only the Main Admin can send a video to the creator");
+          if (item.status !== "editing" || !latest) return wrong("Only an edited video waiting for admin review can be sent to the creator");
+          item.status = "client_review";
+          item.creatorApproval = null;
+          logEvent(item, actor, "sent_to_client", { version: latest.n, note });
+        } else if (action === "admin_feedback") {
+          if (!canAdminReview(actor)) return deny("Only the Main Admin can send feedback to the editor");
+          if (item.status !== "editing" && item.status !== "client_review") return wrong("Feedback can be sent only on an edited video");
+          if (!note) return { error: "Write what needs to change", status: 400, code: "bad_input" };
+          item.status = "under_review";
+          item.feedback = { from: "admin", note, at: now, by: actor.email, version: latest ? latest.n : 0 };
+          item.creatorApproval = null;
+          logEvent(item, actor, "changes_required", { version: latest ? latest.n : 0, note });
+        } else if (action === "creator_approve") {
+          if (!canCreatorDecide(actor, item)) return deny("Only the creator of this video can approve it");
+          if (item.status !== "client_review" || !latest) return wrong("This video is not waiting for your approval");
+          if (item.creatorApproval && item.creatorApproval.version === latest.n) return wrong("You already approved this video");
+          item.creatorApproval = { at: now, by: actor.email, version: latest.n };
+          logEvent(item, actor, "creator_approved", { version: latest.n, note });
+        } else if (action === "creator_request_changes") {
+          if (!canCreatorDecide(actor, item)) return deny("Only the creator of this video can request changes");
+          if (item.status !== "client_review" || !latest) return wrong("This video is not waiting for your approval");
+          if (item.creatorApproval && item.creatorApproval.version === latest.n) return wrong("You already approved this video");
+          if (!note) return { error: "Write what needs to change", status: 400, code: "bad_input" };
+          item.status = "under_review";
+          item.feedback = { from: "creator", note, at: now, by: actor.email, version: latest.n };
+          item.creatorApproval = null;
+          logEvent(item, actor, "changes_required", { version: latest.n, note });
+        } else if (action === "complete") {
+          if (!canAdminReview(actor)) return deny("Only the Main Admin can mark a video Completed");
+          if (item.status !== "client_review" || !latest) return wrong("Only a video in Client Review can be completed");
+          if (!item.creatorApproval || item.creatorApproval.version !== latest.n) {
+            return wrong("The creator has not approved this video yet");
+          }
+          const meta = body.meta && typeof body.meta === "object" ? body.meta : {};
+          const title = String(meta.title || "").trim().slice(0, 200);
+          const description = String(meta.description || "").trim().slice(0, 5000);
+          const hashtags = normalizeHashtags(meta.hashtags);
+          if (!title) return { error: "Add a video title", status: 400, code: "bad_input" };
+          if (!description) return { error: "Add a video description", status: 400, code: "bad_input" };
+          if (!hashtags.length) return { error: "Add at least one hashtag", status: 400, code: "bad_input" };
+          item.meta = { title, description, hashtags };
+          item.status = "completed";
+          item.completedAt = now;
+          item.completedBy = actor.email;
+          logEvent(item, actor, "completed", { version: latest.n, note: title });
+        } else {
+          return { error: "Unknown action", status: 400, code: "bad_input" };
+        }
+        item.updatedAt = now;
+        items[idx] = item;
+        changed = item;
+        return items;
+      });
+      if (result.stop) {
+        return socialJson(event, { ok: false, error: result.stop.error, code: result.stop.code }, result.stop.status || 400);
+      }
+      const visible = scopedItems(actor, result.saved.items);
+      return socialJson(event, { ok: true, item: visible.find((x) => x.id === id) || null, items: visible });
+    }
+
+    // desk336 DELETE:
+    //  { id, version: "latest" } — editor withdraws their last cut before the admin acts on it.
+    //  { id } — owner removes the whole item; editors only old items with no raw recording.
     if (event.httpMethod === "DELETE") {
       const body = parseJsonBody(event) || {};
       const qs = event.queryStringParameters || {};
       const id = String(body.id || qs.id || "").trim();
+      const onlyLatest = String(body.version || qs.version || "") === "latest";
       if (!id) return socialJson(event, { ok: false, error: "Missing item id", code: "bad_input" }, 400);
-      let removed = null;
+      let removedUrls = [];
       const result = await updateWorkflowDoc(event.env, actor.email, (items) => {
+        removedUrls = [];
         const idx = items.findIndex((x) => x.id === id);
         if (idx < 0) return { error: "Item not found", status: 404, code: "not_found" };
-        if (!canMutateEditorUpload(actor, items[idx])) return { error: "Forbidden", status: 403, code: "forbidden" };
-        removed = items[idx];
+        const item = { ...items[idx] };
+        if (onlyLatest) {
+          const latest = latestVersion(item);
+          if (!latest) return { error: "No final video to remove", status: 409, code: "bad_state" };
+          if (item.status !== "editing") return { error: "This cut is already with the admin or creator and can't be removed", status: 409, code: "bad_state" };
+          if (!actor.isOwner && latest.uploadedBy && latest.uploadedBy !== actor.email) return { error: "Forbidden", status: 403, code: "forbidden" };
+          if (!actor.isOwner && !actor.isLucky && !actor.isEditor) return { error: "Forbidden", status: 403, code: "forbidden" };
+          item.versions = item.versions.slice(0, -1);
+          const prev = latestVersion(item);
+          item.videoUrl = prev ? prev.videoUrl : "";
+          item.status = "under_review";
+          item.updatedAt = new Date().toISOString();
+          logEvent(item, actor, "final_removed", { version: latest.n });
+          items[idx] = item;
+          removedUrls = [latest.videoUrl];
+          return items;
+        }
+        const allowed = actor.isOwner || (!item.raw && canMutateEditorUpload(actor, item));
+        if (!allowed) return { error: "Forbidden", status: 403, code: "forbidden" };
+        removedUrls = (item.versions || []).map((v) => v.videoUrl);
         items.splice(idx, 1);
         return items;
       });
       if (result.stop) {
         return socialJson(event, { ok: false, error: result.stop.error, code: result.stop.code }, result.stop.status || 400);
       }
-      const mediaKey = finalVideoMediaKey(removed && removed.videoUrl);
-      if (mediaKey) await deleteStudioMedia(event.env, mediaKey).catch(() => false);
+      for (const url of removedUrls) {
+        const mediaKey = finalVideoMediaKey(url);
+        if (mediaKey) await deleteStudioMedia(event.env, mediaKey).catch(() => false);
+      }
       return socialJson(event, { ok: true, deleted: id, items: scopedItems(actor, result.saved.items) });
     }
 
