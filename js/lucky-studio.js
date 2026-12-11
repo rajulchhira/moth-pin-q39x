@@ -702,7 +702,14 @@
       who.removeAttribute("data-crm-open-profile");
       who.removeAttribute("role");
       who.removeAttribute("tabindex");
-      who.innerHTML = `<span><b>${esc(s.name || "Lucky Yadav")}</b><small>${esc(s.email || "")}</small></span>`;
+      const whoName = s.name || "Lucky Yadav";
+      const whoPhoto = resolveCreatorPhoto({ email: s.email, name: whoName, photo: s.photo });
+      // Same DP as the Control sub-admin profile; initials if none is set or it fails to load.
+      const whoInitials = `<span class="lucky-who-initials" aria-hidden="true"${whoPhoto ? " hidden" : ""}>${esc(creatorInitials(whoName))}</span>`;
+      const whoFace = whoPhoto
+        ? `<img src="${esc(whoPhoto)}" alt="" onerror="this.remove();var n=document.querySelector('#crmWho .lucky-who-initials');if(n)n.hidden=false">${whoInitials}`
+        : whoInitials;
+      who.innerHTML = `${whoFace}<span><b>${esc(whoName)}</b><small>${esc(s.email || "")}</small></span>`;
     }
     renderNav(view === "creator-detail" ? "creators" : view);
     const root = $("#crmView");
@@ -832,3 +839,4 @@
 /* cache-bust desk316: stop Creator Studio shell flicker (hash/live-sync) */
 /* cache-bust desk316: per-creator Scripts + Recording Submissions (read-only) */
 /* cache-bust desk323: Scripts line + View (shared viewer) in Lucky Studio */
+/* cache-bust desk325: Lucky DP in the header chip */

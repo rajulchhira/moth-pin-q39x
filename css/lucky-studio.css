@@ -298,6 +298,21 @@ body.lucky-studio-body .crm-who {
   color: var(--lucky-chrome-ink);
 }
 
+body.lucky-studio-body .crm-who .lucky-who-initials {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  background: linear-gradient(135deg, #7c6cf0, #5ec8ff);
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+body.lucky-studio-body .crm-who .lucky-who-initials[hidden] { display: none; }
+
 body.lucky-studio-body .crm-who b {
   color: var(--lucky-chrome-ink);
 }
