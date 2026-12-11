@@ -134,6 +134,7 @@ const NAV = [
   ]},
   { group: "Ops", items: [
     { id: "social", label: "Social profiles", owner: true },
+    { id: "telegram", label: "Telegram", owner: true },
     { id: "support", label: "Support", mod: "support", act: "view" },
     { id: "notifs", label: "Notifications", mod: "notifications", act: "view" },
     { id: "community", label: "Community", mod: "community", act: "view" },
@@ -866,6 +867,7 @@ function paint() {
     community: ["Community", "WhatsApp, Discord, YouTube, Telegram"],
     reviews: ["Reviews", "Ratings on courses, webinars, and desks"],
     social: ["Social profiles", "YouTube URLs + growth history (owner only)"],
+    telegram: ["Telegram", "Approve every post to the Bizgarh channel"],
     analytics: ["Analytics", "Business, courses, creators"],
     sessions: ["Sessions", "Force logout"],
     audit: ["Audit logs", "Sub-admins cannot delete"],
@@ -1224,6 +1226,13 @@ const VIEWS = {
       </div>
       <div class="owner-crm-rows">${list || `<div class="cb-empty-box"><p>${q ? "No CRM matches that search." : "No creator CRMs yet."}</p></div>`}</div>
     </section>`;
+  },
+  telegram() {
+    // desk321: owner-only approval desk for @bizgarh (js/admin-telegram.js)
+    if (!AdminCore.isOwner()) {
+      return `<div class="ad-card ad-forbidden"><h3>Not allowed</h3><p class="muted">Only owner / superadmin can post to Telegram.</p></div>`;
+    }
+    return typeof TelegramDesk !== "undefined" ? TelegramDesk.viewHTML() : `<div class="ad-card"><p>Refresh once to open Telegram.</p></div>`;
   },
   social() {
     if (!AdminCore.isOwner()) {

@@ -68,7 +68,7 @@ test("desk319 cache-bust loads shared progress assets on Control and Creator", (
   assert.match(control, /\/js\/lms\.js\?v=desk295/);
   assert.match(control, /\/js\/admin-core\.js\?v=desk319/);
   assert.match(control, /\/js\/creator-crm\.js\?v=desk319/);
-  assert.match(control, /\/js\/admin-app\.js\?v=desk319/);
+  assert.match(control, /\/js\/admin-app\.js\?v=desk321/);
   assert.match(creator, /\/js\/lms\.js\?v=desk295/);
   assert.match(creator, /\/js\/admin-core\.js\?v=desk319/);
   assert.match(creator, /\/js\/creator-crm\.js\?v=desk319/);

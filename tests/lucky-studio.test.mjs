@@ -269,7 +269,7 @@ test("desk319 cache-bust loads Lucky Studio assets on Creator", () => {
   assert.match(creator, /\/js\/lucky-studio\.js\?v=desk319/);
   assert.match(creator, /\/css\/lucky-studio\.css\?v=desk319/);
   assert.match(control, /\/js\/admin-core\.js\?v=desk319/);
-  assert.match(control, /\/js\/admin-app\.js\?v=desk319/);
+  assert.match(control, /\/js\/admin-app\.js\?v=desk321/);
   assert.doesNotMatch(control, /lucky-studio/);
 });
 

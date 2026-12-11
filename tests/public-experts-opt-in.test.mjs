@@ -155,7 +155,7 @@ test("allMentors / staffShowsOnPublicExperts: Instructors checkbox, courses, edi
 
 test("desk319 cache-bust on public app.js and Control admin bundle", () => {
   assert.match(read("index.html"), /\/js\/app\.js\?v=desk319/);
-  assert.match(read("control.html"), /\/js\/admin-app\.js\?v=desk319/);
+  assert.match(read("control.html"), /\/js\/admin-app\.js\?v=desk321/);
   assert.match(read("control.html"), /\/js\/admin-core\.js\?v=desk319/);
   assert.match(read("control.html"), /\/js\/app\.js\?v=desk319/);
 });

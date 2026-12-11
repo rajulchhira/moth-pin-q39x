@@ -126,7 +126,7 @@ test("desk319 cache-bust loads Creator CRM auth assets", () => {
   const creator = fs.readFileSync(path.join(ROOT, "creator.html"), "utf8");
   assert.match(control, /\/js\/admin-core\.js\?v=desk319/);
   assert.match(control, /\/js\/creator-crm\.js\?v=desk319/);
-  assert.match(control, /\/js\/admin-app\.js\?v=desk319/);
+  assert.match(control, /\/js\/admin-app\.js\?v=desk321/);
   assert.match(creator, /\/js\/admin-core\.js\?v=desk319/);
   assert.match(creator, /\/js\/creator-crm\.js\?v=desk319/);
 });

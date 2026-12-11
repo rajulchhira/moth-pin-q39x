@@ -1544,3 +1544,50 @@ html.control-html body.is-owner-crm .ad-main > .ad-head h1 {
     transition: none;
   }
 }
+
+/* desk321: Control → Telegram approval desk */
+html.control-html .tg-desk { display: grid; gap: 14px; }
+html.control-html .tg-desk [hidden] { display: none !important; }
+html.control-html .tg-head { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; }
+html.control-html .tg-head p { margin: 6px 0 0; }
+html.control-html .tg-warn { padding: 12px 14px; border-radius: 12px; background: rgba(225, 29, 116, 0.12); color: var(--ad-pink, #e11d74); font-weight: 700; }
+html.control-html .tg-ok { padding: 12px 14px; border-radius: 12px; background: rgba(5, 150, 105, 0.12); color: #047857; font-weight: 700; }
+html.control-html .tg-h { margin: 6px 2px 0; font-size: 16px; }
+html.control-html .tg-draft {
+  display: grid; grid-template-columns: minmax(220px, 340px) 1fr; gap: 18px;
+  padding: 16px; border-radius: var(--ad-radius, 16px); border: 1px solid var(--ad-line);
+  background: var(--ad-card-glass);
+}
+html.control-html .tg-img { position: relative; aspect-ratio: 1; border-radius: 14px; overflow: hidden; background: linear-gradient(150deg, #1e1b4b, #3b1d7a); display: grid; place-items: center; }
+html.control-html .tg-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+html.control-html .tg-spin { color: rgba(255, 255, 255, 0.8); font-size: 13px; font-weight: 700; }
+html.control-html .tg-check { display: flex; gap: 8px; align-items: center; margin-top: 10px; font-size: 14px; font-weight: 600; color: var(--ad-ink); }
+html.control-html .tg-card-edit { margin-top: 10px; font-size: 13px; }
+html.control-html .tg-card-edit summary { cursor: pointer; font-weight: 700; color: var(--ad-brand, #4f46e5); }
+html.control-html .tg-card-edit label, html.control-html .tg-compose label { display: grid; gap: 4px; margin-top: 8px; font-size: 13px; font-weight: 600; color: var(--ad-muted); }
+html.control-html .tg-card-edit input, html.control-html .tg-card-edit textarea, html.control-html .tg-compose input, html.control-html .tg-compose textarea, html.control-html .tg-compose select, html.control-html .tg-text {
+  width: 100%; box-sizing: border-box; border: 1px solid var(--ad-line); border-radius: 10px; padding: 10px 12px;
+  font: inherit; font-size: 14px; color: var(--ad-ink); background: var(--ad-card);
+}
+html.control-html .tg-text { min-height: 210px; line-height: 1.5; resize: vertical; }
+html.control-html .tg-meta { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; font-size: 13px; color: var(--ad-muted); }
+html.control-html .tg-kind { padding: 3px 10px; border-radius: 999px; background: rgba(79, 70, 229, 0.12); color: var(--ad-brand, #4f46e5); font-weight: 800; }
+html.control-html .tg-hint { margin: 6px 0 0; font-size: 12px; color: var(--ad-muted); }
+html.control-html .tg-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+html.control-html .tg-msg { font-size: 13px; font-weight: 700; color: var(--ad-muted); }
+html.control-html .tg-msg.is-bad { color: var(--ad-pink, #e11d74); }
+html.control-html .tg-compose-row { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }
+html.control-html .tg-c-img { max-width: 320px; margin-top: 12px; }
+html.control-html .tg-history { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+html.control-html .tg-hist { display: grid; grid-template-columns: 74px 120px 1fr auto; gap: 10px; align-items: center; font-size: 13px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--ad-line); }
+html.control-html .tg-hist-st { font-weight: 800; text-transform: capitalize; }
+html.control-html .tg-hist.is-posted .tg-hist-st { color: #059669; }
+html.control-html .tg-hist.is-skipped .tg-hist-st, html.control-html .tg-hist.is-expired .tg-hist-st { color: var(--ad-muted); }
+html.control-html .tg-hist-kind, html.control-html .tg-hist-when { color: var(--ad-muted); }
+html.control-html .tg-hist-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 760px) {
+  html.control-html .tg-draft { grid-template-columns: 1fr; }
+  html.control-html .tg-head { flex-direction: column; }
+  html.control-html .tg-hist { grid-template-columns: 64px 1fr; }
+  html.control-html .tg-hist-kind, html.control-html .tg-hist-when { display: none; }
+}

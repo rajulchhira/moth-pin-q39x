@@ -1,0 +1,47 @@
+/**
+ * desk321: "Aaj ka trading lesson" bank for the Bizgarh Telegram channel.
+ * One post a day, rotating by IST date. Educational only: no stock names, no calls.
+ * Add new lessons at the end; order does not matter.
+ */
+export const TG_LESSONS = [
+  { title: "Pehle risk, phir reward", body: "Trade lene se pehle ek sawaal: agar galat hua to kitna jayega? Har trade me capital ka 1–2% se zyada risk mat lo. Chhota loss tumhe game me rakhta hai, bada loss game se bahar." },
+  { title: "Stop-loss chart pe lagao, dil se nahi", body: "Stop-loss wahan lagao jahan tumhara trade idea galat sabit ho jaye, jaise support ke neeche. 'Itna loss chal jayega' wala random number stop-loss nahi hota." },
+  { title: "Position size ka simple formula", body: "Quantity = (Capital × Risk %) ÷ (Entry − Stop-loss).\nExample: ₹1,00,000 capital, 1% risk = ₹1,000. Entry 500, SL 490, to quantity = 1,000 ÷ 10 = 100 shares. Isse har trade ka risk barabar rehta hai." },
+  { title: "Trading journal kyun zaroori hai", body: "Har trade likho: entry, exit, setup, reason, emotion. 2 hafte baad padhoge to dikhega kaunsa setup kaam karta hai aur kaunsi galti baar-baar ho rahi hai. Journal hi asli teacher hai." },
+  { title: "Overtrading ka trap", body: "Zyada trades ka matlab zyada kamai nahi hota. Ek din me 2–3 achhe setups kaafi hain. Bore ho ke liya gaya trade aksar loss wala trade hota hai." },
+  { title: "Revenge trading band karo", body: "Loss ke turant baad 'recover karna hai' wali feeling sabse khatarnak hai. Rule banao: 2 loss lagatar ho gaye, to us din screen band." },
+  { title: "Risk-reward ratio samjho", body: "Agar risk ₹10 ka hai aur target ₹20 ka, to RR 1:2 hai. 1:2 RR ke saath sirf 40% trades sahi hon tab bhi tum profit me reh sakte ho. Win rate se zyada RR matter karta hai." },
+  { title: "Trend tumhara dost hai", body: "Higher highs aur higher lows = uptrend. Lower highs aur lower lows = downtrend. Trend ke against trade karna matlab dhaara ke ulte tairna. Pehle trend pehchano, phir setup dhoondo." },
+  { title: "Support aur resistance", body: "Support wo zone hai jahan price baar-baar ruk ke upar gaya. Resistance wahan jahan baar-baar neeche aaya. Ye exact line nahi, ek zone hota hai. Zone ke paas hi entry aur stop plan karo." },
+  { title: "Breakout ya fakeout?", body: "Har breakout asli nahi hota. Volume ke saath candle close ka wait karo. Sirf wick se level todna aksar fakeout hota hai. Patience = kam trap." },
+  { title: "Volume batata hai kitna dum hai", body: "Price move ke saath volume badh raha hai to move me dum hai. Kam volume pe bada move dhyan se dekho, wo kabhi bhi palat sakta hai." },
+  { title: "Ek setup master karo", body: "10 strategies thodi-thodi jaanne se better hai 1 setup achhe se jaanna. Usi ko 50–100 baar journal ke saath trade karo. Consistency wahi se aati hai." },
+  { title: "Plan the trade, trade the plan", body: "Market khulne se pehle likh lo: kaunsa stock/index, entry level, stop-loss, target. Market ke beech me naya plan banana emotion se trade karna hai." },
+  { title: "FOMO se kaise bache", body: "Move miss ho gaya? Koi baat nahi, market kal bhi khulega. Bhagte hue train ke peeche bhaagna = upar entry, neeche stop. Agle setup ka wait karo." },
+  { title: "Capital bachana pehla kaam", body: "Trader ka pehla kaam paisa banana nahi, paisa bachana hai. Capital bacha rahega to mauke milte rahenge. Capital gaya to seekhne ka mauka bhi gaya." },
+  { title: "Leverage do-dhari talwar hai", body: "Leverage profit bhi badhata hai aur loss bhi. Naye trader ke liye kam leverage hi safe hai. Pehle process seekho, phir size badhao." },
+  { title: "Options buying ka time decay", body: "Option buyer ke against time chalta hai (theta). Price same rahe tab bhi premium ghatta hai, khaas kar expiry ke paas. Isliye option buying me timing aur stop-loss dono zaroori hain." },
+  { title: "Expiry day ka dhyan", body: "Expiry day pe premium bahut tezi se upar-neeche hota hai. Chhoti quantity, pakka stop-loss, aur 'lottery ticket' wali soch se door raho." },
+  { title: "Candlestick ek kahani hai", body: "Lambi wick batati hai ki price us level pe reject hua. Bada body batata hai ki ek side ka control strong hai. Ek candle akeli kuch nahi, uska location (support/resistance) matter karta hai." },
+  { title: "Higher timeframe pehle dekho", body: "5-minute chart pe trade lene se pehle daily aur 1-hour chart dekho. Bada trend jis taraf hai, chhote timeframe ka trade usi taraf lena zyada safe hai." },
+  { title: "Gap up / gap down me jaldi mat karo", body: "Opening ke pehle 15 minute bahut volatile hote hain. Pehli range banne do, phir uske breakout ya breakdown pe plan karo." },
+  { title: "Moving average ka use", body: "20 aur 50 moving average trend aur dynamic support dikhate hain. Price unke upar hai to bias bullish, neeche hai to bearish. Akela MA signal nahi, confirmation tool hai." },
+  { title: "RSI ko sahi samjho", body: "RSI 70 ke upar 'overbought' ka matlab turant girna nahi hota. Strong trend me RSI kaafi der tak upar reh sakta hai. RSI ko trend aur levels ke saath use karo." },
+  { title: "Trailing stop-loss", body: "Trade profit me jaane lage to stop-loss ko entry ya uske upar le aao. Isse jeeta hua trade loss me nahi badalta, aur bada move bhi pakad sakte ho." },
+  { title: "Partial profit booking", body: "Target 1 pe aadhi quantity book karo, baaki pe stop-loss entry pe kar do. Isse dimaag shaant rehta hai aur runner trade ka fayda bhi milta hai." },
+  { title: "News pe trade karne se pehle", body: "Badi news (results, RBI policy, Fed) ke time spread aur volatility dono badhte hain. Ya to quantity kam karo ya news ke baad direction clear hone do." },
+  { title: "Paper trading se shuruaat", body: "Naya setup seekh rahe ho to pehle 2–4 hafte paper trade ya bahut chhoti quantity se try karo. Rules pe chalna aa jaye, tab size badhao." },
+  { title: "Loss bhi plan ka hissa hai", body: "Sabse achhe traders ke bhi 40–50% trades loss me jaate hain. Loss lena galti nahi, bina stop-loss ke bada loss lena galti hai." },
+  { title: "Tips aur calls ka sach", body: "Free 'sure-shot' calls ka sach: na entry ka reason pata, na risk. Kisi aur ki call pe trade karoge to galti se seekh bhi nahi paoge. Process khud seekho." },
+  { title: "Sleep, health aur trading", body: "Thaka hua dimaag galat decisions leta hai. Achhi neend, thoda exercise aur screen se breaks bhi trading performance ka hissa hain." },
+  { title: "Weekly review karo", body: "Har weekend 30 minute nikalo: is hafte ke trades, kya sahi, kya galat, ek cheez jo agle hafte sudharni hai. Chhote sudhaar mahino me bada fark laate hain." },
+  { title: "Market structure break", body: "Uptrend me jab price pichhla higher low tod de, to trend kamzor ho raha hai. Isse structure break kehte hain. Yahan naye buy se bacho, confirmation ka wait karo." },
+  { title: "Liquidity zones", body: "Obvious support ke thik neeche bahut saare stop-loss hote hain. Kabhi-kabhi price wahan tak jaake wapas aata hai. Isliye stop-loss bilkul round number pe ya level ke thik neeche na rakho, thoda buffer do." },
+  { title: "Range market me kya kare", body: "Jab price ek box me upar-neeche ho raha ho, to box ke upar sell aur neeche buy zone hote hain, ya phir clean breakout ka wait. Range ke beech me trade lena sabse risky hai." },
+  { title: "Emotions ka checklist", body: "Trade se pehle khud se poocho: kya main gusse, dar ya jaldi me hoon? Agar haan, to 10 minute ruko. Shaant dimaag se liya trade hi plan wala trade hai." },
+  { title: "Brokerage aur charges ginno", body: "Chhote targets wale bahut saare trades me brokerage, STT aur charges profit kha jaate hain. Har trade ka net result journal me likho, gross nahi." },
+  { title: "Diversification aur trading capital", body: "Saari savings trading account me mat daalo. Trading capital wo ho jiska loss tumhari zindagi na hilaaye. Baaki long-term investing aur emergency fund me." },
+  { title: "Backtesting ka simple tareeka", body: "Apne setup ko pichhle 6 mahine ke chart pe manually check karo: kitni baar bana, kitni baar kaam kiya, average RR kya tha. Numbers confidence dete hain, ummeed nahi." },
+  { title: "Patience bhi ek position hai", body: "Kabhi-kabhi best trade koi trade na lena hota hai. Setup nahi bana to cash me baithna bhi ek decision hai, aur wo bhi paisa bachata hai." },
+  { title: "Consistency > big wins", body: "Ek bada jackpot trade se better hai mahine dar mahine chhota, steady profit. Consistent process hi compounding ka raasta hai." }
+];
