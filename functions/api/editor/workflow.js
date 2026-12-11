@@ -27,6 +27,7 @@ import {
   canMutateEditorUpload,
   creatorSafeItem,
   editorCanSee,
+  findRawMatch,
   EDITOR_STATUSES,
   emptyWorkflowDoc,
   latestVersion,
@@ -213,9 +214,33 @@ async function handler(event) {
           updatedAt: now
         });
         if (!item) return socialJson(event, { ok: false, error: "Could not create the video", code: "bad_input" }, 400);
-        logEvent(item, actor, "final_uploaded", { version: 1, note: "No raw recording linked" });
-        const created = await updateWorkflowDoc(event.env, actor.email, (items) => [item].concat(items));
-        return socialJson(event, { ok: true, item, items: scopedItems(actor, created.saved.items) });
+        let saved = item;
+        const created = await updateWorkflowDoc(event.env, actor.email, (items) => {
+          // desk343: the creator's raw video with the same title gets this edit — no second row.
+          const match = findRawMatch(items, creatorEmail, item.title);
+          if (match && (match.status === "under_review" || match.status === "editing")) {
+            const idx = items.indexOf(match);
+            const next = { ...match };
+            const versions = (next.versions || []).slice();
+            const n = versions.reduce((m, v) => Math.max(m, v.n || 0), 0) + 1;
+            versions.push({ ...item.versions[0], n });
+            next.versions = versions;
+            next.videoUrl = videoUrl;
+            next.status = "editing";
+            next.feedback = null;
+            next.creatorApproval = null;
+            next.editorEmail = next.editorEmail || actor.email;
+            next.updatedAt = now;
+            logEvent(next, actor, "final_uploaded", { version: n, note: `Matched “${name}” to the raw video` });
+            items[idx] = next;
+            saved = next;
+            return items;
+          }
+          saved = item;
+          logEvent(item, actor, "final_uploaded", { version: 1, note: "No raw recording linked" });
+          return [item].concat(items);
+        });
+        return socialJson(event, { ok: true, item: saved, items: scopedItems(actor, created.saved.items) });
       }
       let changed = null;
       const result = await updateWorkflowDoc(event.env, actor.email, (items) => {
