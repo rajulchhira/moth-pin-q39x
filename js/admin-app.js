@@ -3206,22 +3206,19 @@ function bootAdminUi() {
       if (typeof seedStaffAndAnalytics === "function") seedStaffAndAnalytics();
       AdminCore.seedControlPlane();
       try { if (AdminCore.purgeDemoCommerce) AdminCore.purgeDemoCommerce(); } catch { /* ignore */ }
-      // Shared KV staff roster: /control is source of truth across machines.
-      if (typeof hydrateStaffFromRemote === "function") {
-        await hydrateStaffFromRemote();
-      }
-      // Shared webinar catalog: prune demos + sync Control ↔ public via KV.
-      if (typeof hydrateWebinarsFromRemote === "function") {
-        try { await hydrateWebinarsFromRemote(); } catch { /* local prune still applies */ }
-      }
-      // Shared commerce ledger (orders/enrolls) — import digests + remote PAID sales.
-      if (typeof hydrateCommerceFromRemote === "function") {
-        try { await hydrateCommerceFromRemote(); } catch { /* local commerce still paints */ }
-      }
-      // Shared support inbox (tickets + WhatsApp + attachments) from KV.
-      if (typeof hydrateSupportFromRemote === "function") {
-        try { await hydrateSupportFromRemote(); } catch { /* local tickets still paint */ }
-      }
+      // desk358: the four shared-KV pulls used to run one after another, so the desk stayed
+      // unclickable for 4 round trips. Now they run together; commerce still waits for staff
+      // (commissions are matched to staff).
+      const safe = (fn) => (typeof fn === "function" ? Promise.resolve().then(fn).catch(() => {}) : Promise.resolve());
+      const staffAndCommerce = safe(typeof hydrateStaffFromRemote === "function" ? hydrateStaffFromRemote : null)
+        .then(() => safe(typeof hydrateCommerceFromRemote === "function" ? hydrateCommerceFromRemote : null));
+      await Promise.all([
+        staffAndCommerce,
+        // Shared webinar catalog: prune demos + sync Control ↔ public via KV.
+        safe(typeof hydrateWebinarsFromRemote === "function" ? hydrateWebinarsFromRemote : null),
+        // Shared support inbox (tickets + WhatsApp + attachments) from KV.
+        safe(typeof hydrateSupportFromRemote === "function" ? hydrateSupportFromRemote : null)
+      ]);
       // Grant bizgarh@gmail.com enroll/unlock for every public + Control catalog course (no fake PAID).
       try {
         if (typeof ensureCourseAccessGrants === "function") ensureCourseAccessGrants();
@@ -3488,3 +3485,4 @@ window.showAdmin = showAdmin;
 /* cache-bust desk332 */
 /* cache-bust desk335: fresh /img DP URLs + letter fallback */
 /* cache-bust desk341: Control sidebar — Approval & Review replaces Users/Leads */
+/* cache-bust desk358: shared-KV pulls in parallel */
