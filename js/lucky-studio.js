@@ -806,44 +806,23 @@
   }
 
   /** `where`: "upload" (creator upload page — picks the file here) or "queue" (opens the upload page). */
-  function queueRowHTML(it, where) {
+  /** desk340: Approval & Review rows show the video and its status only — no buttons. */
+  function queueRowHTML(it) {
     const cut = latestCut(it);
     const raw = it.raw || null;
-    const rawView = rawVideoUrl(it, false);
-    const rawBtns = rawView
-      ? `<button type="button" class="lucky-file-btn" data-lucky-video-view data-name="${esc(raw.name || it.title)}" data-src="${esc(rawView)}">View raw</button>
-         <a class="lucky-file-btn" href="${esc(rawVideoUrl(it, true))}" download="${esc(raw.name || "raw-video")}" rel="noopener">Download raw</a>`
-      : "";
-    const cutUrl = cut ? cut.videoUrl : "";
-    const own = isOwnMedia(cutUrl);
-    const cutBtns = cutUrl
-      ? (own
-        ? `<button type="button" class="lucky-file-btn" data-lucky-video-view data-name="${esc(it.title)} · v${esc(cut.n)}" data-src="${esc(withQuery(cutUrl, "download=0"))}">View final</button>
-           <a class="lucky-file-btn" href="${esc(cutUrl)}" download="${esc(cut.name || it.title || "final-video")}" rel="noopener">Download final</a>`
-        : `<a class="lucky-file-btn" href="${esc(cutUrl)}" target="_blank" rel="noopener noreferrer">View final</a>`)
-      : "";
-    const upload = canUploadCut(it) && it.raw
-      ? (where === "upload"
-        ? `<button type="button" class="lucky-file-btn lucky-file-btn-primary" data-lucky-final-for="${esc(it.id)}">${cut ? "Upload new cut" : "Upload final"}</button>`
-        : `<button type="button" class="lucky-file-btn lucky-file-btn-primary" data-lucky-upload-for="${esc(it.id)}" data-email="${esc(it.creatorEmail)}">${cut ? "Upload new cut" : "Upload final"}</button>`)
-      : "";
-    const remove = canRemoveCut(it)
-      ? `<button type="button" class="lucky-file-btn lucky-file-btn-danger" data-lucky-cut-remove="${esc(it.id)}" data-title="${esc(it.title)}">Remove cut</button>`
-      : canDeleteItem(it) && where === "upload"
-        ? `<button type="button" class="lucky-file-btn lucky-file-btn-danger" data-lucky-final-delete="${esc(it.id)}" data-title="${esc(it.title)}">Delete</button>`
-        : "";
     const sub = [
       raw ? (raw.deleted ? "Raw video deleted by creator" : `Raw: ${raw.name || "recording"}`) : "Final upload",
       fmtWhen(it.createdAt || it.updatedAt),
       cut ? `Cut v${cut.n}` : ""
     ].filter(Boolean).map(esc).join(" · ");
+    const key = STATUS_LABEL[it.status] ? it.status : "under_review";
     return `<li class="lucky-file-row lucky-queue-row">
         <div class="lucky-file-meta">
           <b title="${esc(it.title)}">${esc(it.title)}</b>
-          <span>${sub} · ${statusBadge(it.status)}</span>
+          <span>${sub}</span>
           ${feedbackHTML(it)}
         </div>
-        <div class="lucky-file-actions">${rawBtns}${cutBtns}${upload}${remove}</div>
+        <div class="lucky-file-actions"><span class="lucky-status lucky-status-${esc(key)}">${esc(STATUS_LABEL[key])}</span></div>
       </li>`;
   }
 
@@ -1168,7 +1147,7 @@
     return `<div class="crm-panel-view lucky-studio-view">
       <div class="ed-panel">
         <h3>Editing Queue</h3>
-        <p class="ed-lead">Under Review → Editing → Client Review → Completed. Download the raw video, upload the final cut, and the Main Admin reviews it before the creator sees it.</p>
+        <p class="ed-lead">Status of every video, by creator: Under Review → Editing → Client Review → Completed. Upload final videos from Final Video Uploads.</p>
         ${studioErrorHTML()}
         ${body}
       </div>
@@ -1508,3 +1487,4 @@
 /* cache-bust desk336: video editing workflow (Under Review → Editing → Client Review → Completed) */
 /* cache-bust desk338: Lucky can always upload a final video (new item when no raw recording) */
 /* cache-bust desk339: upload queue — add videos while uploading, cancel per file */
+/* cache-bust desk340: Approval & Review rows show a coloured status instead of buttons */
