@@ -108,34 +108,137 @@ export function normalizeStudioDoc(body, actorEmail) {
   };
 }
 
-export async function readStudioDoc(env, email) {
+/**
+ * desk328: the per-creator index lives in R2 when MEDIA is bound. KV reads are eventually
+ * consistent (edge-cached up to ~60s), so a read-modify-write on a stale copy could drop
+ * other items — e.g. deleting one recording wiped three that were uploaded just before.
+ * R2 is strongly consistent and supports etag-conditional writes, so concurrent edits retry
+ * instead of overwriting each other. KV stays as the fallback (no MEDIA) and as a mirror.
+ * The key starts with "_" so /api/media (keys must start alphanumeric) can never serve it.
+ */
+export const CREATOR_STUDIO_INDEX_R2_PREFIX = "_private/creator-studio-index/";
+
+export function studioIndexR2Key(email) {
+  const e = normEmail(email);
+  if (!e || !e.includes("@")) return "";
+  return CREATOR_STUDIO_INDEX_R2_PREFIX + e + ".json";
+}
+
+async function r2ObjectText(obj) {
+  if (!obj) return "";
+  if (typeof obj.text === "function") return obj.text();
+  const body = obj.body;
+  if (body == null) return "";
+  if (typeof body === "string") return body;
+  if (ArrayBuffer.isView(body) || body instanceof ArrayBuffer) return new TextDecoder().decode(body);
+  if (typeof body.arrayBuffer === "function") return new TextDecoder().decode(await body.arrayBuffer());
+  return String(body);
+}
+
+function parseStudioDoc(raw) {
+  const parsed = JSON.parse(raw);
+  const doc = normalizeStudioDoc(parsed, parsed?.updatedBy || "");
+  if (parsed?.updatedAt) doc.updatedAt = parsed.updatedAt;
+  return doc;
+}
+
+async function readStudioDocFromKv(env, email) {
   const kv = salesKv(env);
   const key = studioKvKey(email);
   if (!kv || !key) return { ok: false, missing: kv ? "email" : "kv", doc: emptyStudioDoc() };
   try {
     const raw = await kv.get(key);
     if (!raw) return { ok: true, missing: "empty", doc: emptyStudioDoc() };
-    const parsed = JSON.parse(raw);
-    const doc = normalizeStudioDoc(parsed, parsed?.updatedBy || "");
-    if (parsed?.updatedAt) doc.updatedAt = parsed.updatedAt;
-    return { ok: true, missing: null, doc };
+    return { ok: true, missing: null, doc: parseStudioDoc(raw) };
   } catch (err) {
     return { ok: false, missing: "parse", error: String(err?.message || err), doc: emptyStudioDoc() };
   }
 }
 
-export async function writeStudioDoc(env, email, body, actorEmail) {
+/** Returns { ok, missing, doc, etag } — etag is set when the doc came from R2. */
+export async function readStudioDoc(env, email) {
+  const bucket = mediaBucket(env);
+  const r2Key = studioIndexR2Key(email);
+  if (bucket && r2Key) {
+    try {
+      const obj = await bucket.get(r2Key);
+      if (obj) {
+        const raw = await r2ObjectText(obj);
+        return { ok: true, missing: null, doc: parseStudioDoc(raw), etag: obj.etag || "" };
+      }
+    } catch (err) {
+      return { ok: false, missing: "parse", error: String(err?.message || err), doc: emptyStudioDoc() };
+    }
+    // Not migrated yet: start from the legacy KV copy; the next write moves it to R2.
+    const legacy = await readStudioDocFromKv(env, email);
+    return { ...legacy, ok: legacy.ok || legacy.missing === "kv", etag: "" };
+  }
+  return readStudioDocFromKv(env, email);
+}
+
+/**
+ * Write the index. With R2 and an etag, the write only lands if nobody changed the doc since
+ * it was read; otherwise throws { code: "conflict" } so the caller can re-read and retry.
+ */
+export async function writeStudioDoc(env, email, body, actorEmail, opts) {
   const kv = salesKv(env);
   const key = studioKvKey(email);
-  if (!kv || !key) {
+  const bucket = mediaBucket(env);
+  const r2Key = studioIndexR2Key(email);
+  if (!(bucket && r2Key) && !(kv && key)) {
     const err = new Error("SALES KV binding missing");
     err.status = 503;
     err.code = "kv_missing";
     throw err;
   }
   const doc = normalizeStudioDoc(body, actorEmail);
-  await kv.put(key, JSON.stringify(doc));
+  const json = JSON.stringify(doc);
+  if (bucket && r2Key) {
+    const etag = opts && opts.etag;
+    const put = await bucket.put(r2Key, json, {
+      httpMetadata: { contentType: "application/json" },
+      ...(etag ? { onlyIf: { etagMatches: etag } } : {})
+    });
+    if (put === null) {
+      const err = new Error("Creator Studio changed while saving — please retry");
+      err.status = 409;
+      err.code = "conflict";
+      throw err;
+    }
+  }
+  if (kv && key) {
+    try { await kv.put(key, json); } catch (err) {
+      if (!(bucket && r2Key)) throw err; // KV is the only store — surface the failure
+    }
+  }
   return doc;
+}
+
+/**
+ * Read → change → write with retries on concurrent edits. `change(doc)` returns the next doc,
+ * or { error, status, code } to stop without writing.
+ */
+export async function updateStudioDoc(env, email, actorEmail, change, attempts = 4) {
+  let lastErr = null;
+  for (let i = 0; i < attempts; i += 1) {
+    const current = await readStudioDoc(env, email);
+    if (!current.ok && current.missing === "parse") {
+      const err = new Error(current.error || "Creator Studio index is unreadable");
+      err.status = 500;
+      err.code = "parse";
+      throw err;
+    }
+    const next = await change(current.doc || emptyStudioDoc());
+    if (next && next.error) return { stop: next };
+    try {
+      const saved = await writeStudioDoc(env, email, next, actorEmail, { etag: current.etag });
+      return { saved, before: current.doc };
+    } catch (err) {
+      if (err.code !== "conflict") throw err;
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error("Could not save Creator Studio changes");
 }
 
 export function publicStudioItem(row) {
