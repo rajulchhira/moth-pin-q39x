@@ -794,7 +794,7 @@
 
   /** Old final uploads that never had a raw recording can still be deleted outright. */
   function canDeleteItem(it) {
-    if (!it || it.raw) return false;
+    if (!it || it.raw || (it.status !== "editing" && it.status !== "under_review")) return false;
     return !it.editorEmail || String(it.editorEmail).toLowerCase() === myEmail();
   }
 
@@ -886,7 +886,8 @@
   }
 
   /** Raw videos a final cut can go to (Under Review, or Editing before the admin acts). */
-  const finalTargets = new Map(); // creator email -> queue item id
+  const NEW_VIDEO = "__new"; // desk338: final video with no raw recording to link
+  const finalTargets = new Map(); // creator email -> queue item id (or NEW_VIDEO)
   function uploadTargets(email) {
     return creatorItems(email).filter((it) => it.raw && canUploadCut(it));
   }
@@ -894,6 +895,7 @@
   function selectedTarget(email) {
     const list = uploadTargets(email);
     const want = finalTargets.get(email);
+    if (want === NEW_VIDEO) return "";
     if (want && list.some((it) => it.id === want)) return want;
     const first = list.find((it) => it.status === "under_review") || list[0];
     return first ? first.id : "";
@@ -913,13 +915,12 @@
       : items.length
         ? `<ul class="lucky-file-list">${items.map((it) => queueRowHTML(it, "upload")).join("")}</ul>`
         : `<p class="ed-empty lucky-creator-empty">No videos from ${esc(name)} yet. Raw recordings appear here as soon as ${esc(name)} uploads them.</p>`;
-    const picker = targets.length
-      ? `<label class="lucky-final-target">Final cut for raw video
+    const picker = `<label class="lucky-final-target">Final video for
           <select data-lucky-final-target>
-            ${targets.map((it) => `<option value="${esc(it.id)}"${it.id === target ? " selected" : ""}>${esc(it.title)} — ${esc(STATUS_LABEL[it.status] || it.status)}${it.feedback ? " · changes required" : ""}</option>`).join("")}
+            ${targets.map((it) => `<option value="${esc(it.id)}"${it.id === target ? " selected" : ""}>Raw: ${esc(it.title)} — ${esc(STATUS_LABEL[it.status] || it.status)}${it.feedback ? " · changes required" : ""}</option>`).join("")}
+            <option value="${NEW_VIDEO}"${target ? "" : " selected"}>New video (no raw recording)</option>
           </select>
-        </label>`
-      : `<p class="ed-lead" style="margin:0 0 10px">No raw video is waiting for an edit right now.</p>`;
+        </label>`;
     return `<div class="crm-panel-view lucky-studio-view lucky-creator-detail">
       <div class="lucky-creator-detail-head">
         <button type="button" class="lucky-back-btn" data-lucky-nav="uploads">← Final Video Uploads</button>
@@ -936,11 +937,11 @@
       </div>
       <section class="ed-panel lucky-creator-section">
         ${picker}
-        <label class="lucky-final-drop${targets.length ? "" : " is-disabled"}" data-lucky-final-drop>
-          <input type="file" accept="video/*" hidden data-lucky-final-input${targets.length ? "" : " disabled"}>
+        <label class="lucky-final-drop" data-lucky-final-drop>
+          <input type="file" accept="video/*" hidden data-lucky-final-input>
           <span class="lucky-final-drop-ico" aria-hidden="true">${navIcon("upload")}</span>
           <strong>Drag &amp; drop the final video here</strong>
-          <span>or click to browse — it is linked to the raw video above and goes to the Main Admin for review</span>
+          <span>or click to browse — it is linked to the choice above and goes to the Main Admin for review</span>
         </label>
         <div id="luckyFinalUpload" aria-live="polite">${finalUploadHTML(email)}</div>
       </section>
@@ -973,8 +974,9 @@
     }
     const target = targetId || selectedTarget(mail);
     const item = (cache.items || []).find((it) => it.id === target);
-    if (!item || !canUploadCut(item)) {
-      alert("Pick the raw video this final cut belongs to.");
+    // desk338: no raw video picked → this final video starts a new queue item for the creator.
+    if (target && (!item || !canUploadCut(item))) {
+      alert("That raw video can no longer take a final cut. Pick another one.");
       return;
     }
     if (finalUpload) {
@@ -1006,7 +1008,7 @@
       }
     };
     try {
-      const key = finalMediaKey(mail, `${item.id}-v${Date.now().toString(36)}`, f.name);
+      const key = finalMediaKey(mail, `${item ? item.id : finalUid()}-v${Date.now().toString(36)}`, f.name);
       const typed = f.type ? f : new File([f], f.name || "video.mp4", { type: "video/mp4" });
       await putMediaRemote(key, typed, (frac) => {
         entry.loaded = Math.round(entry.size * Math.max(0, Math.min(1, frac)));
@@ -1015,7 +1017,9 @@
       });
       entry.state = "saving";
       tick(true);
-      const res = await api("POST", { id: item.id, videoUrl: mediaUrlFor(key), name: f.name || "" });
+      const res = await api("POST", item
+        ? { id: item.id, videoUrl: mediaUrlFor(key), name: f.name || "" }
+        : { creatorEmail: mail, title: titleFromFile(f.name), videoUrl: mediaUrlFor(key), name: f.name || "" });
       if (!res.ok) throw new Error(res.error || "Could not save the video");
       if (Array.isArray(res.items)) cache.items = res.items;
       entry.loaded = entry.size;
@@ -1410,3 +1414,4 @@
 /* cache-bust desk334: creator DPs from the live staff doc + fresh stock photo URLs */
 /* cache-bust desk335: fresh /img DP URLs + roster fallback and error note when studio data fails */
 /* cache-bust desk336: video editing workflow (Under Review → Editing → Client Review → Completed) */
+/* cache-bust desk338: Lucky can always upload a final video (new item when no raw recording) */

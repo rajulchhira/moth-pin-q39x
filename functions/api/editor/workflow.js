@@ -26,6 +26,7 @@ import {
   emptyWorkflowDoc,
   latestVersion,
   logEvent,
+  normalizeItem,
   normalizeHashtags,
   readWorkflowDoc,
   updateWorkflowDoc,
@@ -180,9 +181,34 @@ async function handler(event) {
       const body = parseJsonBody(event) || {};
       const id = String(body.id || "").trim();
       const videoUrl = String(body.videoUrl || "").trim().slice(0, 2000);
-      if (!id) return socialJson(event, { ok: false, error: "Pick the raw video this final cut belongs to", code: "bad_input" }, 400);
       if (!finalVideoMediaKey(videoUrl) && !/^https:\/\//i.test(videoUrl)) {
         return socialJson(event, { ok: false, error: "Upload the final video file first", code: "bad_input" }, 400);
+      }
+      // desk338: no raw recording to link to — the final video starts its own queue item in "Editing",
+      // then follows the same admin → creator → Completed path.
+      if (!id) {
+        const creatorEmail = normEmail(body.creatorEmail);
+        const staffRes = await readStaffDoc(event.env).catch(() => null);
+        const creator = creatorDirectory(staffRes && staffRes.doc && staffRes.doc.staff).find((c) => c.email === creatorEmail);
+        if (!creator) return socialJson(event, { ok: false, error: "Pick a creator first", code: "bad_input" }, 400);
+        const now = new Date().toISOString();
+        const name = String(body.name || "").trim().slice(0, 200);
+        const item = normalizeItem({
+          flow: 2,
+          creatorEmail,
+          creatorName: creator.name,
+          title: String(body.title || name.replace(/\.[a-z0-9]{2,5}$/i, "") || "Final video").trim().slice(0, 200),
+          status: "editing",
+          raw: null,
+          versions: [{ n: 1, videoUrl, name, note: String(body.note || "").trim().slice(0, 2000), uploadedAt: now, uploadedBy: actor.email }],
+          editorEmail: actor.email,
+          createdAt: now,
+          updatedAt: now
+        });
+        if (!item) return socialJson(event, { ok: false, error: "Could not create the video", code: "bad_input" }, 400);
+        logEvent(item, actor, "final_uploaded", { version: 1, note: "No raw recording linked" });
+        const created = await updateWorkflowDoc(event.env, actor.email, (items) => [item].concat(items));
+        return socialJson(event, { ok: true, item, items: scopedItems(actor, created.saved.items) });
       }
       let changed = null;
       const result = await updateWorkflowDoc(event.env, actor.email, (items) => {
@@ -334,7 +360,8 @@ async function handler(event) {
           removedUrls = [latest.videoUrl];
           return items;
         }
-        const allowed = actor.isOwner || (!item.raw && canMutateEditorUpload(actor, item));
+        // Editors may delete only their own unlinked upload, and only before it reaches the creator.
+        const allowed = actor.isOwner || (!item.raw && canMutateEditorUpload(actor, item) && (item.status === "editing" || item.status === "under_review"));
         if (!allowed) return { error: "Forbidden", status: 403, code: "forbidden" };
         removedUrls = (item.versions || []).map((v) => v.videoUrl);
         // Keep the backfill from bringing a deleted raw recording back.
