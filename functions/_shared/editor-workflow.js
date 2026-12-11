@@ -208,7 +208,9 @@ export function normalizeWorkflowDoc(body, actorEmail) {
     version: 2,
     updatedAt: new Date().toISOString(),
     updatedBy: normEmail(actorEmail),
-    items
+    items,
+    // desk337: recordings whose queue item the admin deleted — never re-added by the backfill.
+    skipRaw: (Array.isArray(src.skipRaw) ? src.skipRaw : []).map((x) => String(x || "").slice(0, 120)).filter(Boolean).slice(-5000)
   };
 }
 
@@ -324,7 +326,7 @@ export async function updateWorkflowDoc(env, actorEmail, change, attempts = 6) {
     const next = await change(items, current.doc);
     if (next && !Array.isArray(next) && next.error) return { stop: next };
     try {
-      const saved = await writeWorkflowDoc(env, { items: next }, actorEmail, { etag: current.etag });
+      const saved = await writeWorkflowDoc(env, { items: next, skipRaw: current.doc.skipRaw }, actorEmail, { etag: current.etag });
       return { saved };
     } catch (err) {
       if (err.code !== "conflict") throw err;
@@ -494,4 +496,46 @@ export function canAdminReview(actor) {
 /** Only the creator the video belongs to approves it or asks for changes. */
 export function canCreatorDecide(actor, item) {
   return !!(actor && item && actor.email && normEmail(item.creatorEmail) === normEmail(actor.email));
+}
+
+/**
+ * desk337: recordings uploaded before the queue existed (or while it was unavailable) get their
+ * "Under Review" item here. One item per recording; recordings the admin removed are skipped.
+ * `recordingsByCreator`: [{ creatorEmail, creatorName, recordings: [...] }]
+ */
+export async function backfillRawQueue(env, recordingsByCreator, actorEmail) {
+  const groups = Array.isArray(recordingsByCreator) ? recordingsByCreator : [];
+  let added = 0;
+  const result = await updateWorkflowDoc(env, actorEmail, (items, doc) => {
+    added = 0;
+    const have = new Set(items.filter((x) => x.raw && x.raw.recordingId).map((x) => `${x.creatorEmail}|${x.raw.recordingId}`));
+    const skip = new Set(Array.isArray(doc.skipRaw) ? doc.skipRaw : []);
+    const fresh = [];
+    for (const g of groups) {
+      const mail = normEmail(g.creatorEmail);
+      for (const rec of Array.isArray(g.recordings) ? g.recordings : []) {
+        if (!mail || !rec || !rec.id || skip.has(rec.id) || have.has(`${mail}|${rec.id}`)) continue;
+        have.add(`${mail}|${rec.id}`);
+        const at = rec.uploadedAt || new Date().toISOString();
+        const item = normalizeItem({
+          id: `wq_${rec.id}`.slice(0, 120),
+          flow: 2,
+          creatorEmail: mail,
+          creatorName: g.creatorName || "",
+          title: String(rec.name || "Recording").replace(/\.[a-z0-9]{2,5}$/i, "").trim() || "Recording",
+          status: "under_review",
+          raw: { recordingId: rec.id, name: rec.name, mediaKey: rec.mediaKey, size: rec.size, mime: rec.mime, uploadedAt: at },
+          createdAt: at,
+          updatedAt: at
+        });
+        if (!item) continue;
+        logEvent(item, { email: rec.uploadedBy || mail }, "raw_uploaded", { note: rec.name || "" });
+        fresh.push(item);
+      }
+    }
+    if (!fresh.length) return { error: "nothing", status: 200, code: "nothing" };
+    added = fresh.length;
+    return fresh.concat(items);
+  });
+  return result.saved ? added : 0;
 }
