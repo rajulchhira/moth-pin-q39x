@@ -812,7 +812,7 @@
     const denied = it && it.status === "client_review" && it.creatorDenial;
     if (denied) {
       // desk345: the creator pressed Deny — upload a new edit for it from Final Video Uploads.
-      return `<div class="lucky-feedback" role="note"><b>Denied by the creator</b><span>${esc(denied.note || "No reason given. Upload a new edit from Final Video Uploads.")}</span></div>`;
+      return `<div class="lucky-feedback" role="note"><b>Denied by the creator</b><span>Upload a new edit from Final Video Uploads.</span></div>`;
     }
     if (!fb || !fb.note) return "";
     return `<div class="lucky-feedback" role="note"><b>Changes required · from ${fb.from === "creator" ? "Creator" : "Admin"}</b><span>${esc(fb.note)}</span></div>`;
@@ -1544,3 +1544,4 @@
 /* cache-bust desk346: Post Review label never falls back to Under Review */
 /* cache-bust desk348: saved edits list, no Clear */
 /* cache-bust desk350: no intro line / creator heading in Editing Queue */
+/* cache-bust desk355: Deny without a reason */

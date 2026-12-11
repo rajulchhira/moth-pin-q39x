@@ -1401,13 +1401,7 @@
       }
       return `${eqPreviewHTML(cutUrl, "Watch")}
         <button type="button" class="crm-btn crm-btn-primary crm-btn-sm crm-eq-approve" data-eq-action="creator_approve" data-eq-id="${esc(r.id)}">Approve</button>
-        <details class="crm-eq-more crm-eq-deny">
-          <summary class="crm-btn crm-btn-sm crm-eq-deny-btn">Deny</summary>
-          <form class="crm-eq-form" data-eq-form="creator_deny" data-eq-id="${esc(r.id)}">
-            <textarea name="note" rows="3" maxlength="2000" placeholder="Why? (optional)"></textarea>
-            <button type="submit" class="crm-btn crm-btn-sm crm-eq-deny-btn">Deny the video</button>
-          </form>
-        </details>`;
+        <button type="button" class="crm-btn crm-btn-sm crm-eq-deny-btn" data-eq-action="creator_deny" data-eq-id="${esc(r.id)}">Deny</button>`;
     }
     if (r.statusKey === "completed") return eqPreviewHTML(cutUrl, "Watch");
     return "—";
@@ -1510,7 +1504,7 @@
       return `<span class="ad-ap-decision ad-ap-decision-ok">Approved</span>`;
     }
     if (x.creatorDenial && x.creatorDenial.version === v) {
-      return `<span class="ad-ap-decision ad-ap-decision-no">Denied</span>${x.creatorDenial.note ? `<small class="ad-ap-decision-note">${esc(x.creatorDenial.note)}</small>` : ""}`;
+      return `<span class="ad-ap-decision ad-ap-decision-no">Denied</span>`; // desk355: no reason asked or shown
     }
     return `<span class="ad-ap-decision ad-ap-decision-wait">Waiting</span>`;
   }
@@ -1793,6 +1787,7 @@
       const id = btn.getAttribute("data-eq-id");
       if (action === "send_to_client" && !confirm("Send this edited video to the creator for approval?")) return;
       if (action === "creator_approve" && !confirm("Approve this video? Bizgarh will then publish it to your Content Library.")) return;
+      if (action === "creator_deny" && !confirm("Deny this video? Lucky will make a new edit.")) return; // desk355: no reason asked
       eqRun(btn, id, action, "", undefined, btn.getAttribute("data-eq-status") || "");
     });
     document.addEventListener("submit", (e) => {
@@ -6050,3 +6045,4 @@
 /* cache-bust desk352: desk351 URL was cached with the old file */
 /* cache-bust desk353: Completed form + client decision beside Actions */
 /* cache-bust desk354: Client column in Approval & Review */
+/* cache-bust desk355: Deny without a reason */
