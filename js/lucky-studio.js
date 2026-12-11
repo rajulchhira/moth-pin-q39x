@@ -889,7 +889,7 @@
     const running = list.some(isActiveEntry);
     return `<div class="crm-upload-progress lucky-upload-progress">
       <div class="crm-upload-progress-head"><b>${running ? "Uploading" : "Uploaded"} ${total} video${total === 1 ? "" : "s"}</b>
-        <span>${done} of ${total} done${running ? "" : ` <button type="button" class="lucky-file-btn" data-lucky-upload-clear>Clear</button>`}</span></div>
+        <span>${done} of ${total} done</span></div>
       <ul class="crm-upload-rows">${list.map(finalUploadRowHTML).join("")}</ul>
       ${running ? `<p class="crm-upload-progress-note">Keep this page open until the upload finishes. You can add more videos any time.</p>` : ""}
     </div>`;
@@ -928,6 +928,38 @@
     return ""; // desk338: only when picked from Approval & Review; otherwise a new video
   }
 
+  /**
+   * desk348: Lucky's saved edits for this creator — read from the database, so they stay after a
+   * refresh. Newest first; the name is the file Lucky uploaded, the status is where it is now.
+   */
+  function savedEditsHTML(email) {
+    const list = creatorItems(email)
+      .filter((it) => latestCut(it))
+      .sort((a, b) => String((latestCut(b) || {}).uploadedAt || b.updatedAt || "").localeCompare(String((latestCut(a) || {}).uploadedAt || a.updatedAt || "")));
+    const rows = list.map((it) => {
+      const cut = latestCut(it);
+      const fileTitle = String(cut.name || "").replace(/\.[a-z0-9]{2,5}$/i, "").trim() || it.title;
+      const sub = [
+        it.raw && videoKey(it.title) !== videoKey(fileTitle) ? `For: ${it.title}` : "",
+        `Edit v${cut.n}`,
+        fmtWhen(cut.uploadedAt || it.updatedAt)
+      ].filter(Boolean).map(esc).join(" · ");
+      const key = String(it.status || "post_review");
+      return `<li class="lucky-file-row lucky-queue-row">
+          <div class="lucky-file-meta"><b title="${esc(fileTitle)}">${esc(fileTitle)}</b><span>${sub}</span>${feedbackHTML(it)}</div>
+          <div class="lucky-file-actions"><span class="lucky-status lucky-status-${esc(key)}">${esc(statusLabel(key))}</span></div>
+        </li>`;
+    }).join("");
+    return `<div class="lucky-saved-edits">
+      <h4>Uploaded edits <span class="lucky-count">${list.length}</span></h4>
+      ${rows ? `<ul class="lucky-file-list">${rows}</ul>` : `<p class="ed-lead">No edits uploaded for this creator yet.</p>`}
+    </div>`;
+  }
+
+  function videoKey(s) {
+    return String(s || "").toLowerCase().replace(/\.[a-z0-9]{2,5}$/i, "").replace(/[^a-z0-9]+/g, "");
+  }
+
   function renderUploadDetail() {
     const email = currentUploadEmail();
     const creator = (cache.creators || []).find((c) => String(c.email || "").toLowerCase() === email) || { email, name: email };
@@ -963,6 +995,7 @@
           <span>or click to browse — add more any time, even while others upload. They go to the Main Admin for review; track them in Approval &amp; Review.</span>
         </label>
         <div id="luckyFinalUpload" aria-live="polite">${finalUploadHTML(email)}</div>
+        ${savedEditsHTML(email)}
       </section>
     </div>`;
   }
@@ -1038,6 +1071,8 @@
     if (!anyFinalUploadActive()) {
       window.removeEventListener("beforeunload", warnLeaveFinalUpload);
       await refreshData().catch(() => {});
+      // desk348: saved edits now show in "Uploaded edits" below; keep only failed / cancelled rows here.
+      for (let i = finalQueue.length - 1; i >= 0; i -= 1) if (finalQueue[i].state === "done") finalQueue.splice(i, 1);
       if (active) renderShell({ force: true });
       const failed = finalQueue.filter((e) => e.state === "error" && !e.reported);
       failed.forEach((e) => { e.reported = true; });
@@ -1099,12 +1134,6 @@
     tickFinalUpload(true);
   }
 
-  function clearFinishedUploads(email) {
-    for (let i = finalQueue.length - 1; i >= 0; i -= 1) {
-      if (finalQueue[i].email === email && !isActiveEntry(finalQueue[i])) finalQueue.splice(i, 1);
-    }
-    paintFinalUpload();
-  }
 
   async function removeLatestCut(id, title) {
     if (!id) return;
@@ -1334,11 +1363,6 @@
         cancelFinalUpload(upCancel.getAttribute("data-lucky-upload-cancel"));
         return;
       }
-      if (e.target.closest("[data-lucky-upload-clear]")) {
-        e.preventDefault();
-        clearFinishedUploads(currentUploadEmail());
-        return;
-      }
       if (e.target.closest("[data-lucky-final-unlink]")) {
         e.preventDefault();
         finalTargets.set(currentUploadEmail(), NEW_VIDEO);
@@ -1520,3 +1544,4 @@
 /* cache-bust desk342: Approval & Review status menu; Lucky sees videos after Editing */
 /* cache-bust desk345: Post Review */
 /* cache-bust desk346: Post Review label never falls back to Under Review */
+/* cache-bust desk348: saved edits list, no Clear */
