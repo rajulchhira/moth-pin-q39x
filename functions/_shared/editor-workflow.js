@@ -22,6 +22,7 @@ export const EDITOR_WORKFLOW_KV_KEY = "editor:workflow:v1";
 export const EDITOR_STATUSES = Object.freeze([
   "under_review",
   "editing",
+  "post_review", // desk345: Lucky uploaded the edit — the Main Admin checks it
   "client_review",
   "completed"
 ]);
@@ -29,6 +30,7 @@ export const EDITOR_STATUSES = Object.freeze([
 export const STATUS_LABELS = Object.freeze({
   under_review: "Under Review",
   editing: "Editing",
+  post_review: "Post Review",
   client_review: "Client Review",
   completed: "Completed"
 });
@@ -133,7 +135,7 @@ function normalizeHistory(list) {
 
 export function normalizeItem(raw) {
   if (!raw || typeof raw !== "object") return null;
-  const flow2 = Number(raw.flow) === 2;
+  const flow2 = Number(raw.flow) >= 2;
   const creatorEmail = normEmail(raw.creatorEmail);
   const title = str(raw.title, 200);
   if (!creatorEmail || !creatorEmail.includes("@")) return null;
@@ -154,10 +156,16 @@ export function normalizeItem(raw) {
   // desk342: "Under Review" now means the Main Admin is checking the raw video (Lucky can't see it).
   // Items sent back with feedback used to sit in Under Review — they are with Lucky, so Editing.
   if (status === "under_review" && feedback && versions.length) status = "editing";
+  // desk345: an edit Lucky uploaded now waits in "Post Review" for the Main Admin. Items saved before
+  // (flow 2) that sat in Editing with an edit and no open feedback move there once; flow 3 is kept as-is.
+  if (Number(raw.flow) < 3 && status === "editing" && versions.length && !feedback) status = "post_review";
+  const denial = status === "client_review" && raw.creatorDenial && typeof raw.creatorDenial === "object"
+    ? { at: str(raw.creatorDenial.at, 40), by: normEmail(raw.creatorDenial.by), version: Math.max(0, Math.floor(Number(raw.creatorDenial.version) || 0)), note: str(raw.creatorDenial.note, 2000) }
+    : null;
   const latest = versions[versions.length - 1] || null;
   return {
     id: str(raw.id, 120) || uid("edv"),
-    flow: 2,
+    flow: 3,
     creatorEmail,
     creatorName: str(raw.creatorName, 120),
     title,
@@ -167,6 +175,7 @@ export function normalizeItem(raw) {
     status,
     feedback: status === "under_review" || status === "editing" ? feedback : null,
     creatorApproval: status === "client_review" || status === "completed" ? approval : null,
+    creatorDenial: denial, // desk345: the creator pressed Deny (status stays Client Review)
     meta: normalizeMeta(raw.meta),
     note: str(raw.note, 2000),
     editorEmail: normEmail(raw.editorEmail),
@@ -216,7 +225,37 @@ export function findRawMatch(items, creatorEmail, title) {
   return hits.length === 1 ? hits[0] : null;
 }
 
-const STATUS_RANK = { under_review: 0, editing: 1, client_review: 2, completed: 3 };
+const STATUS_RANK = { under_review: 0, editing: 1, post_review: 2, client_review: 3, completed: 4 };
+
+/** Lucky may (re)upload an edit while the video is with him, waiting for the admin, or denied by the creator. */
+export function editorCanUploadTo(item) {
+  if (!item) return false;
+  if (item.status === "editing" || item.status === "post_review") return true;
+  return item.status === "client_review" && !!item.creatorDenial;
+}
+
+/**
+ * desk345: which of the creator's videos an edit from Final Video Uploads belongs to, when Lucky
+ * didn't pick one. Only videos Lucky can work on count. Same title first ("1 rule.mp4" → "1 rule"),
+ * then a title contained in the file name ("1 rule final.mp4"), then the creator's only such video.
+ */
+export function findEditTarget(items, creatorEmail, title) {
+  const mail = normEmail(creatorEmail);
+  const key = videoTitleKey(title);
+  const pool = (Array.isArray(items) ? items : []).filter((x) => x && x.creatorEmail === mail && editorCanUploadTo(x)
+    && !(x.raw && x.raw.deleted));
+  if (!pool.length) return null;
+  const exact = pool.filter((x) => videoTitleKey(x.title) === key);
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) return null;
+  const inside = key ? pool.filter((x) => {
+    const k = videoTitleKey(x.title);
+    return k.length >= 2 && (key.includes(k) || k.includes(key));
+  }) : [];
+  if (inside.length === 1) return inside[0];
+  if (inside.length > 1) return null;
+  return pool.length === 1 ? pool[0] : null;
+}
 
 /**
  * desk343: a final video Lucky uploaded without picking the raw recording made a second item
@@ -396,6 +435,7 @@ export function workflowStats(items) {
   return {
     underReview: count("under_review"),
     editing: count("editing"),
+    postReview: count("post_review"),
     clientReview: count("client_review"),
     completed: count("completed"),
     totalItems: list.length
@@ -490,6 +530,7 @@ export function creatorSafeItem(item) {
     versions: visible && latest ? [latest] : [],
     feedback: item.feedback && item.feedback.from === "creator" ? item.feedback : null,
     creatorApproval: item.creatorApproval,
+    creatorDenial: item.creatorDenial || null,
     meta: item.status === "completed" ? item.meta : null,
     history: (item.history || []).filter((h) => h.role === "creator"),
     completedAt: item.completedAt,
@@ -636,5 +677,6 @@ export async function backfillRawQueue(env, recordingsByCreator, actorEmail) {
 export function isCreatorVideoRow(item) {
   if (!item) return false;
   if (item.raw) return !item.raw.deleted || item.status === "client_review" || item.status === "completed";
-  return item.status === "client_review" || item.status === "completed";
+  // desk345: an edit Lucky uploaded for a creator (no matching recording) still comes to the admin.
+  return item.status === "post_review" || item.status === "client_review" || item.status === "completed";
 }

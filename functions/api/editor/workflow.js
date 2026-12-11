@@ -28,6 +28,8 @@ import {
   creatorSafeItem,
   editorCanSee,
   findRawMatch,
+  findEditTarget,
+  editorCanUploadTo,
   isCreatorVideoRow,
   EDITOR_STATUSES,
   emptyWorkflowDoc,
@@ -164,12 +166,14 @@ async function handler(event) {
         totalCreators: creators.length,
         underReview: itemStats.underReview,
         editing: itemStats.editing,
+        postReview: itemStats.postReview,
         clientReview: itemStats.clientReview,
         completed: itemStats.completed,
         display: {
           totalCreators: padStat(creators.length),
           underReview: padStat(itemStats.underReview),
           editing: padStat(itemStats.editing),
+          postReview: padStat(itemStats.postReview),
           clientReview: padStat(itemStats.clientReview),
           completed: padStat(itemStats.completed)
         }
@@ -213,11 +217,11 @@ async function handler(event) {
         const now = new Date().toISOString();
         const name = String(body.name || "").trim().slice(0, 200);
         const item = normalizeItem({
-          flow: 2,
+          flow: 3,
           creatorEmail,
           creatorName: creator.name,
           title: String(body.title || name.replace(/\.[a-z0-9]{2,5}$/i, "") || "Final video").trim().slice(0, 200),
-          status: "editing",
+          status: "post_review",
           raw: null,
           versions: [{ n: 1, videoUrl, name, note: String(body.note || "").trim().slice(0, 2000), uploadedAt: now, uploadedBy: actor.email }],
           editorEmail: actor.email,
@@ -227,22 +231,26 @@ async function handler(event) {
         if (!item) return socialJson(event, { ok: false, error: "Could not create the video", code: "bad_input" }, 400);
         let saved = item;
         const created = await updateWorkflowDoc(event.env, actor.email, (items) => {
-          // desk343: the creator's raw video with the same title gets this edit — no second row.
-          const match = findRawMatch(items, creatorEmail, item.title);
-          if (match && (match.status === "under_review" || match.status === "editing")) {
+          // desk343 + desk345: the edit joins the creator's video it belongs to — no second row —
+          // and goes to the Main Admin as "Post Review".
+          const match = findEditTarget(items, creatorEmail, item.title)
+            || (() => { const m = findRawMatch(items, creatorEmail, item.title); return m && m.status === "under_review" ? m : null; })();
+          if (match) {
             const idx = items.indexOf(match);
             const next = { ...match };
             const versions = (next.versions || []).slice();
             const n = versions.reduce((m, v) => Math.max(m, v.n || 0), 0) + 1;
             versions.push({ ...item.versions[0], n });
+            const answered = next.feedback || next.creatorDenial;
             next.versions = versions;
             next.videoUrl = videoUrl;
-            next.status = "editing";
+            next.status = "post_review";
             next.feedback = null;
             next.creatorApproval = null;
+            next.creatorDenial = null;
             next.editorEmail = next.editorEmail || actor.email;
             next.updatedAt = now;
-            logEvent(next, actor, "final_uploaded", { version: n, note: `Matched “${name}” to the raw video` });
+            logEvent(next, actor, "final_uploaded", { version: n, note: answered && answered.note ? `Revision for: ${answered.note}` : `“${name}”` });
             items[idx] = next;
             saved = next;
             return items;
@@ -263,7 +271,7 @@ async function handler(event) {
         if (!actor.isOwner && item.status === "under_review") {
           return { error: "The Main Admin hasn't moved this video to Editing yet", status: 409, code: "bad_state" };
         }
-        if (item.status !== "under_review" && item.status !== "editing") {
+        if (item.status !== "under_review" && !editorCanUploadTo(item)) {
           return { error: `A final cut can't be uploaded while the video is in ${STATUS_LABELS[item.status] || item.status}`, status: 409, code: "bad_state" };
         }
         const versions = (item.versions || []).slice();
@@ -276,15 +284,16 @@ async function handler(event) {
           uploadedAt: new Date().toISOString(),
           uploadedBy: actor.email
         });
-        const answered = item.feedback;
+        const answered = item.feedback || item.creatorDenial;
         item.versions = versions;
         item.videoUrl = videoUrl;
-        item.status = "editing";
+        item.status = "post_review"; // desk345: the admin checks Lucky's edit next
         item.feedback = null;
         item.creatorApproval = null;
+        item.creatorDenial = null;
         item.editorEmail = item.editorEmail || actor.email;
         item.updatedAt = new Date().toISOString();
-        logEvent(item, actor, "final_uploaded", { version: n, note: answered ? `Revision for: ${answered.note}` : "" });
+        logEvent(item, actor, "final_uploaded", { version: n, note: answered && answered.note ? `Revision for: ${answered.note}` : "" });
         items[idx] = item;
         changed = item;
         return items;
@@ -320,7 +329,8 @@ async function handler(event) {
           const to = String(body.status || "").trim().toLowerCase();
           if (!EDITOR_STATUSES.includes(to)) return { error: "Pick a status", status: 400, code: "bad_input" };
           if (to === item.status) return wrong(`This video is already in ${STATUS_LABELS[to]}`);
-          if (to === "client_review" && !latest) return wrong("Lucky hasn't uploaded the edited video yet");
+          if ((to === "client_review" || to === "post_review") && !latest) return wrong("Lucky hasn't uploaded the edited video yet");
+          item.creatorDenial = null; // desk345: a new status starts a fresh creator decision
           if (to === "completed") {
             if (!latest) return wrong("Lucky hasn't uploaded the edited video yet");
             if (!item.creatorApproval || item.creatorApproval.version !== latest.n) {
@@ -354,13 +364,13 @@ async function handler(event) {
           logEvent(item, actor, "status_changed", { version: latest ? latest.n : 0, note: `${STATUS_LABELS[from] || from} → ${STATUS_LABELS[to]}${note ? `: ${note}` : ""}` });
         } else if (action === "send_to_client") {
           if (!canAdminReview(actor)) return deny("Only the Main Admin can send a video to the creator");
-          if (item.status !== "editing" || !latest) return wrong("Only an edited video waiting for admin review can be sent to the creator");
+          if ((item.status !== "editing" && item.status !== "post_review") || !latest) return wrong("Only an edited video waiting for admin review can be sent to the creator");
           item.status = "client_review";
           item.creatorApproval = null;
           logEvent(item, actor, "sent_to_client", { version: latest.n, note });
         } else if (action === "admin_feedback") {
           if (!canAdminReview(actor)) return deny("Only the Main Admin can send feedback to the editor");
-          if (item.status !== "editing" && item.status !== "client_review") return wrong("Feedback can be sent only on an edited video");
+          if (item.status !== "editing" && item.status !== "post_review" && item.status !== "client_review") return wrong("Feedback can be sent only on an edited video");
           if (!note) return { error: "Write what needs to change", status: 400, code: "bad_input" };
           item.status = "editing"; // desk342: back with Lucky
           item.feedback = { from: "admin", note, at: now, by: actor.email, version: latest ? latest.n : 0 };
@@ -371,7 +381,16 @@ async function handler(event) {
           if (item.status !== "client_review" || !latest) return wrong("This video is not waiting for your approval");
           if (item.creatorApproval && item.creatorApproval.version === latest.n) return wrong("You already approved this video");
           item.creatorApproval = { at: now, by: actor.email, version: latest.n };
+          item.creatorDenial = null;
           logEvent(item, actor, "creator_approved", { version: latest.n, note });
+        } else if (action === "creator_deny") {
+          // desk345: the creator turns the edit down. It stays in Client Review; the admin sees "Denied".
+          if (!canCreatorDecide(actor, item)) return deny("Only the creator of this video can deny it");
+          if (item.status !== "client_review" || !latest) return wrong("This video is not waiting for your decision");
+          if (item.creatorDenial && item.creatorDenial.version === latest.n) return wrong("You already denied this video");
+          item.creatorApproval = null;
+          item.creatorDenial = { at: now, by: actor.email, version: latest.n, note };
+          logEvent(item, actor, "creator_denied", { version: latest.n, note });
         } else if (action === "creator_request_changes") {
           if (!canCreatorDecide(actor, item)) return deny("Only the creator of this video can request changes");
           if (item.status !== "client_review" || !latest) return wrong("This video is not waiting for your approval");
@@ -432,7 +451,7 @@ async function handler(event) {
         if (onlyLatest) {
           const latest = latestVersion(item);
           if (!latest) return { error: "No final video to remove", status: 409, code: "bad_state" };
-          if (item.status !== "editing") return { error: "This cut is already with the admin or creator and can't be removed", status: 409, code: "bad_state" };
+          if (item.status !== "editing" && item.status !== "post_review") return { error: "This cut is already with the creator and can't be removed", status: 409, code: "bad_state" };
           if (!actor.isOwner && latest.uploadedBy && latest.uploadedBy !== actor.email) return { error: "Forbidden", status: 403, code: "forbidden" };
           if (!actor.isOwner && !actor.isLucky && !actor.isEditor) return { error: "Forbidden", status: 403, code: "forbidden" };
           item.versions = item.versions.slice(0, -1);
