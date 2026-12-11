@@ -1569,15 +1569,13 @@
       .filter((r) => st.filter === "all" || r.status === st.filter)
       .sort((a, b) => (APPROVAL_ORDER[a.status] ?? 9) - (APPROVAL_ORDER[b.status] ?? 9)
         || String(b.x.updatedAt || b.x.createdAt || "").localeCompare(String(a.x.updatedAt || a.x.createdAt || "")));
-    const waiting = all.filter(approvalNeedsAdmin).length;
     const chip = (k, label) => `<button type="button" class="ad-ap-chip${st.filter === k ? " on" : ""}${k !== "all" ? " ad-ap-chip-" + k : ""}" data-ap-filter="${k}">${esc(label)} <b>${counts[k] || 0}</b></button>`;
     const rows = list.map((row) => {
       const name = approvalCreatorName(st, row.x);
       const open = st.open && st.open.key === row.key;
-      const tag = row.kind === "edit" ? `<span class="ad-ap-tag">Lucky's edit</span>` : "";
       return `<tr data-key="${esc(row.key)}"${open ? ' class="is-open"' : ""}>
           <td class="ad-ap-creator"><span class="ad-ap-avatar" aria-hidden="true">${esc(String(name).trim().charAt(0).toUpperCase() || "?")}</span><b>${esc(name)}</b></td>
-          <td class="crm-eq-title"><b>${esc(row.title)}</b>${tag}${approvalNotesHTML(row)}</td>
+          <td class="crm-eq-title"><b>${esc(row.title)}</b>${approvalNotesHTML(row)}</td>
           <td class="ad-ap-status-cell">${approvalStatusSelectHTML(row)}${approvalClientDecisionHTML(row)}</td>
           <td class="ad-ap-actions">
             <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm${open ? " on" : ""}" data-ap-view>View</button>
@@ -1587,9 +1585,6 @@
         </tr>${open ? `<tr class="ad-ap-panel-row"><td colspan="4">${approvalViewHTML(row)}</td></tr>` : ""}`;
     }).join("");
     st.host.innerHTML = `<div class="ad-approval">
-      <p class="ad-approval-lead">${waiting
-        ? `<b>${waiting}</b> video${waiting === 1 ? " needs" : "s need"} you. Creator's video: Under Review → <b>Editing</b>. Lucky's edit: Post Review → <b>Client Review</b>.`
-        : "Nothing is waiting for you right now."}</p>
       <div class="ad-ap-chips" role="toolbar" aria-label="Filter by status">
         ${chip("all", "All")}${APPROVAL_STATUSES.filter((k) => k !== "completed" || counts[k]).map((k) => chip(k, WORKFLOW_STATUS_LABEL[k])).join("")}
       </div>
@@ -6014,3 +6009,4 @@
 /* cache-bust desk345: Post Review + creator Approve / Deny */
 /* cache-bust desk346: status fallback + new-version banner */
 /* cache-bust desk347: creator row + Lucky's edit row */
+/* cache-bust desk351: no lead line / Lucky's edit tag in Approval & Review */
