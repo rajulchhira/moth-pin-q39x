@@ -935,6 +935,13 @@ function paint() {
       return;
     }
     if (Ad.crmEmail) {
+      // desk332: a repaint (session check, live refresh) must not rebuild an open CRM —
+      // that reset it to Overview and dropped whatever section the owner was on.
+      if (typeof CreatorCrm !== "undefined" && CreatorCrm.ownerDeskMountedFor
+        && CreatorCrm.ownerDeskMountedFor(Ad.crmEmail)
+        && document.getElementById("adminView")?.contains(document.getElementById("ownerCrmHost"))) {
+        return;
+      }
       document.getElementById("adminView").innerHTML = `<div id="ownerCrmHost" class="owner-crm-host" aria-live="polite"></div>`;
       const host = document.getElementById("ownerCrmHost");
       try {
@@ -3447,3 +3454,4 @@ window.showAdmin = showAdmin;
 /* cache-bust desk318: staff-drawer Post script uses crm-dropzone */
 /* cache-bust desk319: script uploads fall back to SALES KV when MEDIA unbound */
 /* cache-bust desk316: Control post script to creator (durable studio) */
+/* cache-bust desk332 */

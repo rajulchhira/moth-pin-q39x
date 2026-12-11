@@ -2104,6 +2104,7 @@
       if (isOwnerDesk()) return;
       return showLogin();
     }
+    if (isOwnerDesk()) rememberOwnerView();
     // Lucky's custom desk owns the shell when active — keep standard Creator CRM untouched otherwise.
     if (usesLuckyStudio(s) && window.LuckyStudio && LuckyStudio.isActive && LuckyStudio.isActive()) {
       LuckyStudio.render();
@@ -4858,6 +4859,32 @@
    * Embed the same Creator CRM screens inside Control for one creator.
    * Requires owner/superadmin — enforced here, not only by hiding the menu.
    */
+  /* desk332: Control may re-mount the owner desk (session check, route repaint). Remember the
+   * section per creator so a re-mount reopens it instead of jumping back to Overview. */
+  const OWNER_VIEW_KEY = "crmOwnerDeskViewV1";
+  function rememberOwnerView() {
+    if (!ownerMode || !ownerMode.staff) return;
+    try {
+      sessionStorage.setItem(OWNER_VIEW_KEY, JSON.stringify({
+        email: studioEmailKey(ownerMode.staff.email),
+        view: ownerMode.view || "dashboard"
+      }));
+    } catch { /* private mode */ }
+  }
+  function rememberedOwnerView(email) {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(OWNER_VIEW_KEY) || "null");
+      if (saved && saved.view && saved.email === studioEmailKey(email)) return saved.view;
+    } catch { /* ignore */ }
+    return "";
+  }
+  /** True when the desk is already on screen in `host`'s document for this creator. */
+  function ownerDeskMountedFor(email) {
+    if (!ownerMode || !ownerMode.staff || !ownerMode.host || !ownerMode.host.isConnected) return false;
+    if (!ownerMode.host.querySelector("#crmApp")) return false;
+    return studioEmailKey(ownerMode.staff.email) === studioEmailKey(email);
+  }
+
   function mountOwnerDesk(host, opts) {
     opts = opts || {};
     if (!host) throw new Error("forbidden:crm:host");
@@ -4866,6 +4893,9 @@
     }
     const staff = AdminCore.setCrmViewAs(opts.email || opts.staff);
     if (!staff) throw new Error("forbidden:crm:staff");
+    const prevView = ownerMode && ownerMode.staff && studioEmailKey(ownerMode.staff.email) === studioEmailKey(staff.email)
+      ? ownerMode.view
+      : rememberedOwnerView(staff.email);
     ensureCreatorSeed();
     ensureHandlers();
     unmountOwnerDesk();
@@ -4873,7 +4903,7 @@
     const theme = getTheme();
     ownerMode = {
       staff,
-      view: normalizeCrmViewId(opts.view || "dashboard"),
+      view: normalizeCrmViewId(opts.view || prevView || "dashboard"),
       host,
       onBack: typeof opts.onBack === "function" ? opts.onBack : null
     };
@@ -5397,6 +5427,7 @@
     mountOwnerDesk,
     unmountOwnerDesk,
     isOwnerMounted: () => isOwnerDesk(),
+    ownerDeskMountedFor,
     ownerHasFullEdit,
     usesLuckyStudio,
     renderShell,
@@ -5422,3 +5453,4 @@
 /* cache-bust desk329: live Creator Studio views + Editing Queue / Content Library from workflow */
 /* cache-bust desk330: per-file upload progress for recordings + scripts */
 /* cache-bust desk331: scripts upload straight away (no Post script step) */
+/* cache-bust desk332: owner desk keeps its section across Control repaints */
