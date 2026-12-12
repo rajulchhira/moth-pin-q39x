@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/widgets.dart';
@@ -48,6 +51,9 @@ class AuthState extends ChangeNotifier {
 
   static const _sessionEmailKey = 'bizgarh_session_email';
   static const _sessionNameKey = 'bizgarh_session_name';
+  // Set when the session came from the website's accounts (server), not this phone's list.
+  static const _sessionServerKey = 'bizgarh_session_server';
+  static const _origin = 'https://www.bizgarh.com';
 
   bool _signedIn;
   String _name = '';
@@ -68,7 +74,13 @@ class AuthState extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     final email = (prefs.getString(_sessionEmailKey) ?? '').trim().toLowerCase();
     final name = (prefs.getString(_sessionNameKey) ?? '').trim();
-    if (email.isNotEmpty) {
+    final fromServer = prefs.getBool(_sessionServerKey) ?? false;
+    if (email.isNotEmpty && fromServer) {
+      // Website account: it lives on the server, not in this phone's list.
+      _signedIn = true;
+      _email = email;
+      _name = name.isNotEmpty ? name : email.split('@').first;
+    } else if (email.isNotEmpty) {
       final user = await LocalUsers.find(email);
       if (user != null && user.status == 'active') {
         _signedIn = true;
@@ -90,8 +102,37 @@ class AuthState extends ChangeNotifier {
     final key = email.trim().toLowerCase();
     final pass = password;
     if (key.isEmpty || pass.isEmpty) return 'Enter email and password';
+
+    // The same accounts as www.bizgarh.com: learner login first, then staff (Control / CRM).
+    final learner = await _postJson('/api/auth/login', {'email': key, 'password': pass});
+    if (learner != null && learner['ok'] == true) {
+      final u = learner['user'];
+      final n = u is Map ? '${u['name'] ?? ''}'.trim() : '';
+      await _setSession(name: n.isNotEmpty ? n : key.split('@').first, email: key, fromServer: true);
+      return null;
+    }
+    final learnerCode = learner == null ? '' : '${learner['code'] ?? ''}';
+    if (learnerCode == 'rate_limited' || learnerCode == 'account_pending' || learnerCode == 'account_blocked') {
+      return '${learner!['error'] ?? 'Could not sign in'}';
+    }
+    final staff = await _postJson('/api/auth/staff-login', {'email': key, 'password': pass});
+    if (staff != null && staff['ok'] == true) {
+      final s = staff['staff'];
+      final n = s is Map ? '${s['name'] ?? ''}'.trim() : '';
+      await _setSession(name: n.isNotEmpty ? n : key.split('@').first, email: key, fromServer: true);
+      return null;
+    }
+    final staffCode = staff == null ? '' : '${staff['code'] ?? ''}';
+    if (staffCode == 'locked' || staffCode == 'inactive' || staffCode == 'password_reset_required') {
+      return '${staff!['error'] ?? 'Could not sign in'}';
+    }
+
+    // Accounts made on this phone (offline / demo).
     final user = await LocalUsers.find(key);
     if (user == null || user.password != pass) {
+      if (learner == null && staff == null) {
+        return 'No internet connection. Check your network and try again.';
+      }
       return 'Wrong email or password';
     }
     if (user.status == 'pending') {
@@ -220,14 +261,51 @@ class AuthState extends ChangeNotifier {
     return null;
   }
 
-  Future<void> _setSession({required String name, required String email}) async {
+  Future<void> _setSession({
+    required String name,
+    required String email,
+    bool fromServer = false,
+  }) async {
     _signedIn = true;
     _name = name;
     _email = email.toLowerCase();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_sessionEmailKey, _email);
     await prefs.setString(_sessionNameKey, _name);
+    await prefs.setBool(_sessionServerKey, fromServer);
     notifyListeners();
+  }
+
+  /// POST JSON to the live site. Returns the decoded body, or null when offline / no answer.
+  Future<Map<String, dynamic>?> _postJson(String path, Map<String, dynamic> body) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+    try {
+      final req = await client.postUrl(Uri.parse('$_origin$path'));
+      req.headers.contentType = ContentType.json;
+      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      req.write(jsonEncode(body));
+      final res = await req.close().timeout(const Duration(seconds: 15));
+      final text = await res.transform(utf8.decoder).join();
+      final out = <String, dynamic>{};
+      try {
+        final decoded = jsonDecode(text);
+        if (decoded is Map) out.addAll(Map<String, dynamic>.from(decoded));
+      } catch (_) {
+        // not JSON (e.g. an error page) — treated as a failed answer below
+      }
+      out['httpStatus'] = res.statusCode;
+      return out;
+    } on SocketException {
+      return null;
+    } on TimeoutException {
+      return null;
+    } on HandshakeException {
+      return null;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
   }
 
   Future<void> signOut() async {
@@ -238,6 +316,7 @@ class AuthState extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_sessionEmailKey);
     await prefs.remove(_sessionNameKey);
+    await prefs.remove(_sessionServerKey);
     notifyListeners();
   }
 }
