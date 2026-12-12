@@ -211,11 +211,11 @@ test("mail.js: sendTransactionalEmail uses Resend when SMTP_PASS missing and rep
   assert.equal(shouldInlineSupportAttachments({ SUPPORT_INLINE_ATTACHMENTS: "1" }), true);
 });
 
-test("support-mail.js: payload includes Name, Email, replyTo, WhatsApp wa.me link, Ticket ID, Message, and full clickable attachment URLs", () => {
+test("support-mail.js: with SUPPORT_EMAIL_FILE_LINKS=1 the payload carries full clickable attachment URLs", () => {
   clearMailProcessEnv();
   const payload = buildSupportEmailPayload({
     origin: "https://www.bizgarh.com",
-    env: {},
+    env: { SUPPORT_EMAIL_FILE_LINKS: "1" },
     attachedIds: ["att_img1"],
     ticket: {
       id: "tk-12345",
@@ -318,7 +318,11 @@ test("POST /api/support dispatches email to desk@bizgarh.com with replyTo + atta
   assert.ok(sentEmails[0].replyTo.includes("tester@example.com"));
   // Default: link-only notification (attachment stored in KV/R2; URL in HTML body).
   assert.equal(sentEmails[0].attachments.length, 0);
-  assert.ok(sentEmails[0].html.includes("/api/support/attachment/"));
+  // desk365: the desk mail names the file but carries no file URL / remote image (mail filters quarantined those).
+  assert.ok(sentEmails[0].html.includes("issue.png"));
+  assert.ok(!sentEmails[0].html.includes("/api/support/attachment/"));
+  assert.ok(!/<img\b/i.test(sentEmails[0].html));
+  assert.ok(!sentEmails[0].text.includes("/api/support/attachment/"));
 
   const stored = JSON.parse(await kv.get(SUPPORT_TICKETS_KV_KEY));
   assert.equal(stored.tickets.length, 1);
@@ -464,7 +468,7 @@ test("POST /api/support saves ticket & records emailDelivery failed when mail fa
   // Retry keeps link-only by default; ticket attachment remains in KV for Control.
   assert.equal(retryCalls.length, 1);
   assert.equal(retryCalls[0].attachments.length, 0);
-  assert.ok(retryCalls[0].html.includes("/api/support/attachment/"));
+  assert.ok(!retryCalls[0].html.includes("/api/support/attachment/"));
 });
 
 test("support-mail.js: publicSupportDeliveryError never exposes secrets and covers auth failure", () => {
