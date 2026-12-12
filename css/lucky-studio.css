@@ -857,7 +857,6 @@ body.lucky-studio-body .lucky-file-btn-primary { border-color: rgba(129, 140, 24
 html[data-crm-theme="light"] body.lucky-studio-body .lucky-file-btn-primary { color: #4338ca; }
 body.lucky-studio-body .lucky-queue-group + .lucky-queue-group { margin-top: 18px; }
 body.lucky-studio-body .lucky-queue-group h4 { margin: 0 0 8px; font-size: 0.98rem; display: flex; align-items: center; gap: 8px; }
-body.lucky-studio-body .lucky-queue-count { font-size: 0.74rem; font-weight: 700; padding: 2px 9px; border-radius: 999px; background: rgba(148, 163, 184, 0.22); border: 1px solid rgba(148, 163, 184, 0.35); color: inherit; opacity: 0.85; }
 body.lucky-studio-body .lucky-queue-row .lucky-file-actions { flex-wrap: wrap; }
 body.lucky-studio-body .lucky-final-link { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; }
 /* desk339: cancel button inside each upload row */
@@ -981,4 +980,40 @@ html[data-crm-theme="light"] body.lucky-studio-body .lucky-stat-emerald { --acc:
   body.lucky-studio-body .lucky-stat:hover { transform: none; }
 }
 /* cache-bust desk356 */
-/* cache-bust desk363 */
+
+/* desk364: Editing Queue row = title/details · creator name (centre) · status */
+body.lucky-studio-body .lucky-queue-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr);
+  align-items: center;
+}
+body.lucky-studio-body .lucky-queue-row .lucky-file-actions { justify-self: end; }
+body.lucky-studio-body .lucky-queue-creator {
+  display: grid;
+  justify-items: center;
+  gap: 1px;
+  min-width: 0;
+  max-width: 260px;
+  text-align: center;
+}
+body.lucky-studio-body .lucky-queue-creator small {
+  color: var(--lucky-chrome-muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+body.lucky-studio-body .lucky-queue-creator b {
+  max-width: 100%;
+  color: var(--lucky-chrome-ink);
+  font-size: 0.9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  body.lucky-studio-body .lucky-queue-row { grid-template-columns: 1fr; justify-items: start; }
+  body.lucky-studio-body .lucky-queue-row .lucky-file-actions { justify-self: start; }
+  body.lucky-studio-body .lucky-queue-creator { justify-items: start; text-align: left; }
+}
+/* cache-bust desk364 */
