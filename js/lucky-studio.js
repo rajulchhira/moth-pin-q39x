@@ -1189,6 +1189,7 @@
       .map((mail) => groups.get(mail))
       .filter((g) => g.items.length)
       .map((g) => `<section class="lucky-queue-group">
+          <h4>${esc(g.name)} <span class="lucky-queue-count">${g.items.length} video${g.items.length === 1 ? "" : "s"}</span></h4>
           <ul class="lucky-file-list">${g.items.map((it) => queueRowHTML(it, "queue")).join("")}</ul>
         </section>`)
       .join("");
@@ -1555,3 +1556,4 @@
 /* cache-bust desk350: no intro line / creator heading in Editing Queue */
 /* cache-bust desk355: Deny without a reason */
 /* cache-bust desk356: new dashboard cards, no snapshot */
+/* cache-bust desk363: creator name heading in Editing Queue */
