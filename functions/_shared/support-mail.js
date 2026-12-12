@@ -24,6 +24,11 @@ export function shouldInlineSupportAttachments(env) {
   return envFlag(env, "SUPPORT_INLINE_ATTACHMENTS", false);
 }
 
+/** desk365: per-file Open/Download links + image preview in the desk mail — off by default. */
+export function supportEmailFileLinks(env) {
+  return envFlag(env, "SUPPORT_EMAIL_FILE_LINKS", false);
+}
+
 function esc(s) {
   return String(s || "").replace(/[&<>"']/g, (ch) => ({
     "&": "&amp;",
@@ -112,8 +117,14 @@ export function buildSupportEmailPayload({ ticket, origin, env, attachedIds }) {
     : `[Bizgarh Support · ${id}] ${name}${snippet ? " — " + snippet : ""}`;
 
   const attachments = Array.isArray(ticket?.attachments) ? ticket.attachments : [];
+  // desk365: queries with a photo/file reached the desk's mail server ("Sent") but never the inbox,
+  // not even Spam — the mail filter silently quarantined them. Only those mails carried a remote
+  // <img> and per-file Open/Download URLs. So by default the desk mail lists the files by name
+  // and they are opened from Control → Support Inbox, exactly like a query without files.
+  // SUPPORT_EMAIL_FILE_LINKS=1 brings the links back.
+  const fileLinks = supportEmailFileLinks(env);
   const enrichedAtts = attachments.map((att) => {
-    const viewUrl = fullAttachmentUrl(siteOrigin, att.url, att.id);
+    const viewUrl = fileLinks ? fullAttachmentUrl(siteOrigin, att.url, att.id) : "";
     const dlUrl = viewUrl
       ? viewUrl + (viewUrl.includes("?") ? "&" : "?") + "download=1"
       : "";
@@ -138,7 +149,7 @@ export function buildSupportEmailPayload({ ticket, origin, env, attachedIds }) {
                 : "";
               const note = a.isAttached
                 ? "Attached to this email &amp; hosted on Bizgarh"
-                : "Hosted on Bizgarh (open or download below)";
+                : (a.viewUrl ? "Hosted on Bizgarh (open or download below)" : "Open it in Control → Support Inbox");
               return `<tr>
                 <td style="padding:12px 16px;${border}font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#0f172a;">
                   <div style="font-weight:700;">${esc(a.name)} <span style="color:#64748b;font-weight:400;">(${esc(a.sizeLabel)} · ${esc(a.kind || "file")})</span></div>
