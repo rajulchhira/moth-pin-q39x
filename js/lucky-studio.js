@@ -839,12 +839,17 @@
     ].filter(Boolean).map(esc).join(" · ");
     // desk346: never show an unknown status as "Under Review" — print its own name instead.
     const key = String(it.status || "under_review");
+    // desk364: the creator's name sits in the middle of the row (title · creator · status).
+    const mail = String(it.creatorEmail || "").toLowerCase();
+    const who = ((cache.creators || []).find((c) => String(c.email || "").toLowerCase() === mail) || {}).name
+      || it.creatorName || mail || "Creator";
     return `<li class="lucky-file-row lucky-queue-row">
         <div class="lucky-file-meta">
           <b title="${esc(it.title)}">${esc(it.title)}</b>
           <span>${sub}</span>
           ${feedbackHTML(it)}
         </div>
+        <div class="lucky-queue-creator" title="${esc(mail)}"><small>Creator</small><b>${esc(who)}</b></div>
         <div class="lucky-file-actions"><span class="lucky-status lucky-status-${esc(key)}">${esc(statusLabel(key))}</span></div>
       </li>`;
   }
@@ -1189,7 +1194,6 @@
       .map((mail) => groups.get(mail))
       .filter((g) => g.items.length)
       .map((g) => `<section class="lucky-queue-group">
-          <h4>${esc(g.name)} <span class="lucky-queue-count">${g.items.length} video${g.items.length === 1 ? "" : "s"}</span></h4>
           <ul class="lucky-file-list">${g.items.map((it) => queueRowHTML(it, "queue")).join("")}</ul>
         </section>`)
       .join("");
@@ -1557,3 +1561,4 @@
 /* cache-bust desk355: Deny without a reason */
 /* cache-bust desk356: new dashboard cards, no snapshot */
 /* cache-bust desk363: creator name heading in Editing Queue */
+/* cache-bust desk364: creator name in the middle of each Editing Queue row */
