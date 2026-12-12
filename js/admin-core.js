@@ -676,6 +676,7 @@ AdminCore.purgeDemoMentorStaff = (opts) => {
     return false;
   });
   if (!removed.length) return { changed: false, removed: [] };
+  if (typeof queueStaffRemoved === "function") removed.forEach((m) => queueStaffRemoved(m)); // desk366
   writeList(STAFF_KEY, next);
   if (push) {
     if (typeof scheduleStaffPush === "function") scheduleStaffPush();
@@ -906,6 +907,10 @@ AdminCore.deleteStaff = (email) => {
   const self = AdminCore.session()?.email;
   if (self && String(self).toLowerCase() === mail) {
     throw new Error("You cannot delete your own login");
+  }
+  if (typeof queueStaffRemoved === "function") queueStaffRemoved(mail); // desk366: explicit delete for the server
+  if (typeof setGrantedAdminEmails === "function" && typeof grantedAdminEmails === "function") {
+    setGrantedAdminEmails(grantedAdminEmails().filter((e) => e !== mail));
   }
   writeList(STAFF_KEY, staffList().filter((s) => String(s.email || "").toLowerCase() !== mail));
   if (typeof affiliates === "function" && typeof AFFILIATE_KEY === "string") {
@@ -2268,3 +2273,4 @@ window.commerceOnEnroll = commerceOnEnroll;
 /* cache-bust desk316: Lucky Studio dark-theme contrast (shared desk bump) */
 
 /* cache-bust desk316: Lucky Creators tiles (shared desk bump) */
+/* cache-bust desk366: staff saves never reset passwords or drop admins */

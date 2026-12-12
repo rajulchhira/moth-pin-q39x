@@ -65,17 +65,35 @@ export function stripStaffSecrets(row) {
 export async function prepareStaffRosterForWrite(env, body) {
   const prev = await readStaffDoc(env).catch(() => null);
   const prevRows = Array.isArray(prev && prev.doc && prev.doc.staff) ? prev.doc.staff : [];
+  const prevGranted = Array.isArray(prev && prev.doc && prev.doc.grantedEmails) ? prev.doc.grantedEmails : [];
   const byEmail = new Map(prevRows.map((r) => [normEmail(r && r.email), r]));
   const incoming = Array.isArray(body && body.staff) ? body.staff : [];
+  // desk366: a Control tab with an old or half-loaded roster used to overwrite everyone —
+  // stale browser-held passwords re-hashed over the real ones, and rows / granted emails it
+  // didn't have were dropped. Now only an explicit Delete removes a row or a granted email,
+  // and a plaintext password is only applied as an explicit reset (or for a row with no secret).
+  const removed = new Set((Array.isArray(body && body.removed) ? body.removed : [])
+    .map(normEmail).filter((e) => e.includes("@") && !OWNER_EMAILS.has(e)));
+  const grantedRemoved = new Set((Array.isArray(body && body.grantedRemoved) ? body.grantedRemoved : [])
+    .map(normEmail).filter((e) => e.includes("@")));
   const staff = [];
+  const seen = new Set();
   for (const raw of incoming) {
     if (!raw || typeof raw !== "object") continue;
     const row = { ...raw };
-    const old = byEmail.get(normEmail(row.email)) || {};
+    const mail = normEmail(row.email);
+    if (!mail || seen.has(mail) || removed.has(mail)) continue;
+    seen.add(mail);
+    const old = byEmail.get(mail) || {};
+    const explicitReset = row.passwordReset === true;
+    const oldHasSecret = !!((old.passwordHash && old.passwordSalt && !(await storedSecretIsLeaked(old)))
+      || (old.password && !isLeakedPassword(old.password)));
     let plain = typeof row.password === "string" ? row.password : "";
-    if (isLeakedPassword(plain) || OWNER_EMAILS.has(normEmail(row.email))) plain = "";
+    if (isLeakedPassword(plain) || OWNER_EMAILS.has(mail)) plain = "";
+    if (oldHasSecret && !explicitReset) plain = ""; // a stale browser copy never replaces the real password
     delete row.password;
     delete row.hasPassword;
+    delete row.passwordReset;
     if (plain) {
       const salt = generatePasswordSalt();
       row.passwordSalt = salt;
@@ -100,7 +118,20 @@ export async function prepareStaffRosterForWrite(env, body) {
     }
     staff.push(row);
   }
-  return { ...(body || {}), staff };
+  // Rows the sender didn't know about stay exactly as stored (only an explicit Delete removes one).
+  for (const old of prevRows) {
+    const mail = normEmail(old && old.email);
+    if (!mail || seen.has(mail) || removed.has(mail)) continue;
+    seen.add(mail);
+    staff.push(old);
+  }
+  const incomingGranted = Array.isArray(body && body.grantedEmails) ? body.grantedEmails : [];
+  const grantedEmails = Array.from(new Set([...prevGranted, ...incomingGranted].map(normEmail)))
+    .filter((e) => e.includes("@") && !removed.has(e) && !grantedRemoved.has(e));
+  const out = { ...(body || {}), staff, grantedEmails };
+  delete out.removed;
+  delete out.grantedRemoved;
+  return out;
 }
 
 const PASSWORD_RESET_REQUIRED = {

@@ -1894,16 +1894,57 @@ function setRemoteStaff(doc) {
   return next;
 }
 
+/* desk366: deletes are sent explicitly — the server never drops a row just because this
+ * browser's roster doesn't have it, and never applies a password unless it is a typed reset. */
+const STAFF_REMOVED_KEY = "tradeshalaStaffRemoved";
+function staffRemovedQueue() {
+  try { return JSON.parse(localStorage.getItem(STAFF_REMOVED_KEY) || "[]").map(normEmail).filter((e) => e.includes("@")); } catch { return []; }
+}
+function queueStaffRemoved(email) {
+  const mail = normEmail(email);
+  if (!mail.includes("@")) return;
+  const next = Array.from(new Set(staffRemovedQueue().concat([mail])));
+  try { localStorage.setItem(STAFF_REMOVED_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+}
 function buildStaffPushPayload() {
   let staff = typeof staffList === "function" ? staffList() : [];
   // Never write seeded MENTORS[] demo Sub-admins back to KV.
+  const demo = [];
   if (typeof AdminCore !== "undefined" && AdminCore.isDemoMentorStaffEmail) {
-    staff = staff.filter((s) => !AdminCore.isDemoMentorStaffEmail(s?.email));
+    staff = staff.filter((s) => {
+      if (!AdminCore.isDemoMentorStaffEmail(s?.email)) return true;
+      demo.push(normEmail(s?.email));
+      return false;
+    });
   }
+  // Only a password typed into Control (passwordReset) travels; any other copy stays home.
+  staff = staff.map((s) => {
+    if (!s || typeof s !== "object") return s;
+    const { password, passwordReset, ...rest } = s;
+    return passwordReset && password ? { ...rest, password, passwordReset: true } : rest;
+  });
+  const removed = Array.from(new Set(staffRemovedQueue().concat(demo.filter(Boolean))));
   return {
     staff,
-    grantedEmails: grantedAdminEmails()
+    grantedEmails: grantedAdminEmails(),
+    removed,
+    grantedRemoved: removed
   };
+}
+/** After a successful push: forget sent deletes and drop typed passwords from this browser. */
+function settleStaffPush(sent) {
+  const sentRemoved = new Set((sent && sent.removed) || []);
+  const left = staffRemovedQueue().filter((e) => !sentRemoved.has(e));
+  try { localStorage.setItem(STAFF_REMOVED_KEY, JSON.stringify(left)); } catch { /* ignore */ }
+  if (typeof staffList !== "function" || typeof writeList !== "function") return;
+  const list = staffList();
+  if (!list.some((s) => s && s.passwordReset)) return;
+  // Only the row whose reset was just sent changes: the flag goes, so it is never re-sent.
+  writeList(STAFF_KEY, list.map((s) => {
+    if (!s || typeof s !== "object" || !s.passwordReset) return s;
+    const { passwordReset, ...rest } = s;
+    return rest;
+  }));
 }
 
 function applyPublicStaffRoster(roster, granted) {
@@ -2009,6 +2050,7 @@ async function pushStaffRemote(opts) {
       if (!silent) console.warn("[staff] push failed", data?.error || res.status);
       return { ok: false, error: data?.error || String(res.status) };
     }
+    settleStaffPush(payload);
     setRemoteStaff(data);
     const dropped = Array.isArray(data.staff)
       ? data.staff.filter((s) => s && s.photoInlineDropped).length
@@ -13756,3 +13798,4 @@ else setTimeout(startPublicBootThenReveal, 0);
 
 /* cache-bust desk316: Lucky Yadav Creator Studio (Lucky-only desk) */
 /* cache-bust desk339: putMediaRemote accepts { signal } to cancel an upload */
+/* cache-bust desk366: staff saves never reset passwords or drop admins */

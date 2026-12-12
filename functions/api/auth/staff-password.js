@@ -44,7 +44,7 @@ export async function onRequest(context) {
     return otpJson(request, { ok: false, code: "owner_env", error: "The owner password is set in Cloudflare (OWNER_PASSWORD), not here." }, 400);
   }
   const staff = rows.map((r) => (r && String(r.email || "").toLowerCase() === session.email
-    ? { ...r, password: next, googleAuth: false }
+    ? { ...r, password: next, passwordReset: true, googleAuth: false } // desk366: explicit change
     : r));
   const prepared = await prepareStaffRosterForWrite(context.env, { ...res.doc, staff });
   await writeStaffDoc(context.env, prepared, session.email);
