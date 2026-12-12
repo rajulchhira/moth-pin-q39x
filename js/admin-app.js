@@ -1750,37 +1750,7 @@ function staffDrawer(email) {
       <label>Phone</label><input name="phone" value="${adEsc(s.phone)}">
       <label>Password reset</label><input name="password" placeholder="Leave blank to keep">
       <label>Creator functionality</label><select name="creatorEnabled"><option value="1" ${s.creatorEnabled?"selected":""}>Enabled</option><option value="0" ${!s.creatorEnabled?"selected":""}>Disabled</option></select>
-      ${s.creatorEnabled ? (() => {
-        const prod = AdminCore.normalizeContentProduction(s.contentProduction);
-        return `<h4>Content Production (Creator CRM)</h4>
-      <p class="muted">CRM dashboard shows these counts read-only for this creator. Edit here only.</p>
-      <label>Scripts Pending</label><input name="prodScriptsPending" type="number" min="0" step="1" value="${prod.scriptsPending}">
-      <label>In Editing</label><input name="prodInEditing" type="number" min="0" step="1" value="${prod.inEditing}">
-      <label>Awaiting Approval</label><input name="prodAwaitingApproval" type="number" min="0" step="1" value="${prod.awaitingApproval}">
-      <label>Videos Delivered</label><input name="prodVideosDelivered" type="number" min="0" step="1" value="${prod.videosDelivered}">
-      <h4>Post script</h4>
-      <p class="muted">Upload a PDF or Word script for this creator. It appears in their CRM Scripts (read-only) and in Lucky Studio under their name.</p>
-      <div class="crm-dropzone" data-control-script-drop tabindex="0" role="button" aria-label="Accepts PDF, DOC and DOCX files (up to 25MB)">
-        <input type="file" id="controlScriptFile" class="crm-drop-input" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
-        <div class="crm-drop-visual">
-          <span class="crm-drop-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/><path d="M14 3v5h5"/></svg></span>
-          <strong>Drag &amp; drop files here</strong>
-          <p>Accepts PDF, DOC and DOCX files (up to 25MB)</p>
-          <button type="button" class="btn btn-ghost crm-drop-browse" data-control-script-browse style="width:auto;padding:8px 14px">Browse files</button>
-        </div>
-      </div>
-      <div class="crm-file-row crm-drop-pending" id="controlScriptPending" hidden>
-        <div class="crm-file-meta">
-          <b id="controlScriptPendingName"></b>
-          <span id="controlScriptPendingMeta"></span>
-        </div>
-        <div class="crm-file-actions">
-          <button type="button" class="btn btn-primary" data-post-script="${adEsc(s.email)}">Post script</button>
-          <button type="button" class="btn btn-ghost" data-control-script-cancel>Cancel</button>
-        </div>
-      </div>
-      <p class="muted" id="controlScriptStatus" aria-live="polite"></p>`;
-      })() : ""}
+      <!-- desk367: Content Production counts and Post script removed from the admin edit page -->
       <label>Student scope</label><select name="studentScope"><option value="own" ${s.studentScope==="own"?"selected":""}>Own referrals/courses</option><option value="all" ${s.studentScope==="all"?"selected":""}>All students</option></select>
       <label>Commission type</label><select name="ctype"><option value="percent" ${s.commission.type==="percent"?"selected":""}>Percent</option><option value="fixed" ${s.commission.type==="fixed"?"selected":""}>Fixed ₹</option></select>
       <label>New sale</label><input name="newSale" type="number" value="${s.commission.newSale||20}">
@@ -2573,12 +2543,8 @@ function bindApp() {
           referralCode: row.referralCode || (creatorEnabled ? makeCode(name.slice(0,5).toUpperCase()) : row.referralCode),
           creatorId: row.creatorId || (creatorEnabled ? "CR-" + (row.referralCode || "") : row.creatorId),
           photoInlineDropped: false,
-          contentProduction: creatorEnabled && keepRole !== "editor" ? {
-            scriptsPending: f.prodScriptsPending?.value,
-            inEditing: f.prodInEditing?.value,
-            awaitingApproval: f.prodAwaitingApproval?.value,
-            videosDelivered: f.prodVideosDelivered?.value
-          } : (row.contentProduction || {})
+          // desk367: no Content Production fields on this page any more — keep the stored counts.
+          contentProduction: row.contentProduction || {},
         });
         AdminCore.saveStaff(next);
         syncStaffInstructor(next, face);
@@ -3489,3 +3455,4 @@ window.showAdmin = showAdmin;
 /* cache-bust desk341: Control sidebar — Approval & Review replaces Users/Leads */
 /* cache-bust desk358: shared-KV pulls in parallel */
 /* cache-bust desk366: staff saves never reset passwords or drop admins */
+/* cache-bust desk367: no Content Production / Post script on admin edit */
