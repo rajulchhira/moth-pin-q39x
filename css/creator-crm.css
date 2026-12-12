@@ -2737,21 +2737,32 @@ body.crm-body {
 }
 /* cache-bust desk357 */
 
-/* desk361: Cancel on upload rows */
+/* desk361/362: Cancel on upload rows — solid red so it reads on dark and light themes */
+.crm-upload-progress-head { align-items: center; }
+.crm-upload-progress-head > b { margin-right: auto; }
 .crm-upload-cancel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   flex-shrink: 0;
-  margin-left: 10px;
-  padding: 3px 10px;
-  border: 1px solid rgba(220, 38, 38, 0.35);
-  border-radius: 999px;
-  background: rgba(220, 38, 38, 0.06);
-  color: #dc2626;
+  margin-left: 4px;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: #dc2626;
+  color: #fff;
   font: inherit;
-  font-size: 0.78rem;
-  font-weight: 700;
+  font-size: 0.82rem;
+  font-weight: 800;
+  line-height: 1;
   cursor: pointer;
+  box-shadow: 0 2px 8px rgba(220, 38, 38, 0.35);
+  transition: background 0.15s ease, transform 0.15s ease;
 }
-.crm-upload-cancel:hover { background: rgba(220, 38, 38, 0.14); }
+.crm-upload-cancel::before { content: "\2715"; font-size: 0.78rem; }
+.crm-upload-cancel:hover { background: #b91c1c; }
+.crm-upload-cancel:active { transform: translateY(1px); }
+.crm-upload-cancel:focus-visible { outline: 2px solid #fca5a5; outline-offset: 2px; }
 .crm-upload-row.is-cancelled { opacity: 0.6; }
-.crm-upload-row.is-cancelled .crm-upload-progress-head span { color: #b45309; }
-/* cache-bust desk361 */
+.crm-upload-row.is-cancelled .crm-upload-progress-head span { color: #f59e0b; }
+/* cache-bust desk362 */
