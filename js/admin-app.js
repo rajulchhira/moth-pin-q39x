@@ -2488,7 +2488,7 @@ function bindApp() {
         const bio = (f.bio?.value || "").trim();
         const face = staffFaceFromForm(f);
         const row = AdminCore.normalizeStaff({
-          name, email, password: f.password.value, role: "subadmin", status: "active",
+          name, email, password: f.password.value, passwordReset: !!f.password.value, role: "subadmin", status: "active",
           photo, bio, faceKey: instructorSlug(name),
           // Mirror "Show on the public Instructors page" into experts strip flag.
           showAsExpert: !face.hidden,
@@ -2560,7 +2560,9 @@ function bindApp() {
           photo,
           bio,
           faceKey: row.faceKey || instructorSlug(row.name || name),
+          // desk366: only a password typed here is sent (passwordReset); a stale copy never leaves this browser.
           password: f.password.value || row.password,
+          passwordReset: !!f.password.value || !!row.passwordReset, // a reset not yet sent stays queued
           creatorEnabled: keepRole === "editor" ? false : creatorEnabled,
           // Same checkbox as create: showPublic → !hidden → experts strip.
           showAsExpert: keepRole === "editor" ? false : !face.hidden,
@@ -3486,3 +3488,4 @@ window.showAdmin = showAdmin;
 /* cache-bust desk335: fresh /img DP URLs + letter fallback */
 /* cache-bust desk341: Control sidebar — Approval & Review replaces Users/Leads */
 /* cache-bust desk358: shared-KV pulls in parallel */
+/* cache-bust desk366: staff saves never reset passwords or drop admins */
