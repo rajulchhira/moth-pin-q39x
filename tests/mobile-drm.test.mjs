@@ -228,7 +228,7 @@ test("Samsung Internet, Android Firefox, and Android Edge play with Widevine and
   }
 });
 
-test("iOS Instagram and Facebook in-app WebViews are blocked with consistent Safari-only copy (never Chrome)", async () => {
+test("iOS Instagram and Facebook in-app WebViews try to play (desk370) and keep Safari-only fallback copy (never Chrome)", async () => {
   const loc = {
     protocol: "https:",
     host: "www.bizgarh.com",
@@ -241,9 +241,10 @@ test("iOS Instagram and Facebook in-app WebViews are blocked with consistent Saf
   for (const ua of [UAS.iosInstagram, UAS.iosFacebook]) {
     assert.equal(Drm.isRestrictedInAppBrowser(ua), true);
     const res = await Drm.probeDrmSupport({ navigator: { userAgent: ua, maxTouchPoints: 5 }, window: {} });
-    assert.equal(res.ok, false);
+    assert.equal(res.ok, true); // desk370: try to play; a non-blocking Safari tip is shown
     assert.equal(res.inApp, true);
-    assert.equal(res.reason, "IN_APP_WEBVIEW");
+    assert.equal(res.system, "fairplay");
+    assert.equal(res.unverified, true);
 
     const copy = Drm.drmFallbackCopy({ ua, maxTouchPoints: 5, inApp: res.inApp });
     assert.equal(copy.platform, "ios");
