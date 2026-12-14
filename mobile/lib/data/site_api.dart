@@ -22,7 +22,7 @@ class SiteResponse {
 }
 
 /// Talks to the live site the way the website does, and keeps its session cookies
-/// (bg_session for learners, bg_staff for staff) so the app stays signed in.
+/// (bg_s for learners, bg_staff for staff) so the app stays signed in.
 class SiteApi {
   SiteApi({this.origin = 'https://www.bizgarh.com', this.fake});
 
@@ -38,7 +38,8 @@ class SiteApi {
   final Map<String, String> _cookies = {};
   bool _loaded = false;
 
-  bool get hasSession => _cookies.containsKey('bg_session') || _cookies.containsKey('bg_staff');
+  /// bg_s = learner session, bg_staff = staff session (names from functions/_shared/session.js).
+  bool get hasSession => _cookies.containsKey('bg_s') || _cookies.containsKey('bg_staff');
 
   Future<void> load() async {
     if (_loaded || fake != null) return;
