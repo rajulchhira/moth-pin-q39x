@@ -11218,3 +11218,24 @@ html.bg-loading body > :not(#bgWait) { opacity: 0 !important; }
 }
 
 /* cache-bust desk291: checkout contact field errors + soft phone prompt banner */
+
+/* desk370: non-blocking "open in Safari / Chrome" bar under the player inside social apps */
+.drm-inapp-tip {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  border: 1px solid rgba(79, 70, 229, 0.25);
+  border-radius: 12px;
+  background: rgba(79, 70, 229, 0.06);
+  color: #1e293b;
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+.drm-inapp-tip-actions { display: inline-flex; flex-wrap: wrap; gap: 8px; }
+.drm-inapp-tip .btn { width: auto; padding: 7px 12px; font-size: 0.82rem; }
+.drm-copy-link { min-width: 11rem; color: #e2e8f0; border-color: rgba(226, 232, 240, 0.4); }
+/* cache-bust desk370 */

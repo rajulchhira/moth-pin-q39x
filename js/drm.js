@@ -94,7 +94,7 @@ function drmFallbackCopy({ ua, maxTouchPoints, inApp, brave } = {}) {
       targetBrowser: "Safari",
       title: "Open in Safari to watch",
       message: isInApp
-        ? "This in-app browser cannot play protected lessons. Continue in Safari — your login stays the same."
+        ? "This app's browser cannot play protected lessons. Open this page in Safari — you may need to log in once there."
         : "Protected lessons need Safari on iPhone and iPad. Open this page in Safari to watch.",
       buttonLabel: "Open in Safari",
       hint: isInApp
@@ -109,7 +109,7 @@ function drmFallbackCopy({ ua, maxTouchPoints, inApp, brave } = {}) {
       targetBrowser: "Chrome",
       title: "Open in Chrome to watch",
       message: isInApp
-        ? "This in-app browser cannot play protected lessons. Continue in Chrome — your login stays the same."
+        ? "This app's browser cannot play protected lessons. Open this page in Chrome — you may need to log in once there."
         : "Protected lessons need Chrome, Firefox, or Edge on Android with Protected Content enabled.",
       buttonLabel: "Open in Chrome",
       hint: isInApp
@@ -263,6 +263,20 @@ async function probeDrmSupportNow(env) {
   const ios = isIOSDevice(ua, maxTouchPoints);
   const appleWebKit = isAppleWebKitBrowser(ua, maxTouchPoints);
 
+  // desk370: iOS social apps (Instagram / Facebook …) browse with the same WebKit as Safari, and
+  // VdoCipher's iframe negotiates FairPlay itself. Hard-blocking them stopped students who open
+  // links from Instagram every time — so try to play; the page also shows a non-blocking
+  // "open in Safari" tip in case this app's browser can't.
+  if (isSocialInAppBrowser(ua) && ios) {
+    return {
+      ok: true,
+      system: "fairplay",
+      level: "FairPlay (iOS in-app WebView, unverified)",
+      hardware: true,
+      inApp: true,
+      unverified: true
+    };
+  }
   if (isSocialInAppBrowser(ua)) {
     return {
       ok: false,
@@ -1949,13 +1963,72 @@ ${statusLine}`;
       <p class="drm-fallback-title">${escapeHtml(copy.title)}</p>
       <p class="drm-fallback-msg">${escapeHtml(copy.message)}</p>
       ${copy.buttonLabel ? `<button type="button" class="btn btn-orange drm-open-browser" id="drmOpenBrowser">${escapeHtml(copy.buttonLabel)}</button>` : ""}
+      ${inApp ? `<button type="button" class="btn btn-ghost drm-copy-link" data-drm-copy-link>Copy link</button>` : ""}
       ${copy.hint ? `<p class="drm-fallback-hint">${escapeHtml(copy.hint)}</p>` : ""}
     </div>`;
     drmError.querySelector("#drmOpenBrowser")?.addEventListener("click", (e) => {
       e.preventDefault();
       openLessonInSystemBrowser();
     });
+    drmError.querySelector("[data-drm-copy-link]")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      copyLessonLink(copy.targetBrowser);
+    });
     return copy;
+  }
+  /* desk370: copy the lesson link — works even where an app blocks "Open in Safari / Chrome". */
+  function copyLessonLink(browser) {
+    const href = String(location.href || "");
+    const done = () => toast(`Link copied — paste it in ${browser || "your browser"}`);
+    const fallback = () => {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = href;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+        done();
+      } catch {
+        window.prompt("Copy this link:", href);
+      }
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(href).then(done, fallback);
+    } else {
+      fallback();
+    }
+  }
+  /* desk370: inside Instagram / Facebook … the lesson still tries to play; this small bar under
+   * the player (never on top of it) offers Safari / Chrome in case this app's browser can't. */
+  function paintInAppTip(drmResult) {
+    const old = document.getElementById("drmInAppTip");
+    if (!drmResult || !drmResult.ok || !drmResult.inApp) {
+      if (old) old.remove();
+      return;
+    }
+    if (old) return;
+    const copy = drmFallbackCopy({
+      ua: navigator.userAgent || "",
+      maxTouchPoints: navigator.maxTouchPoints || 0,
+      inApp: true,
+      brave: false
+    });
+    const tip = document.createElement("div");
+    tip.id = "drmInAppTip";
+    tip.className = "drm-inapp-tip";
+    tip.setAttribute("role", "note");
+    tip.innerHTML = `<span>Video not playing? Open this page in ${escapeHtml(copy.targetBrowser)} (you may need to log in once).</span>
+      <span class="drm-inapp-tip-actions">
+        <button type="button" class="btn btn-orange btn-sm" data-drm-tip-open>${escapeHtml(copy.buttonLabel)}</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-drm-tip-copy>Copy link</button>
+      </span>`;
+    tip.querySelector("[data-drm-tip-open]").addEventListener("click", (e) => { e.preventDefault(); openLessonInSystemBrowser(); });
+    tip.querySelector("[data-drm-tip-copy]").addEventListener("click", (e) => { e.preventDefault(); copyLessonLink(copy.targetBrowser); });
+    stage.insertAdjacentElement("afterend", tip);
   }
   function hideDrmError() {
     if (drmError) {
@@ -2249,6 +2322,7 @@ ${statusLine}`;
       err.drm = drm;
       throw err;
     }
+    paintInAppTip(drm);
     const badgeLabel = drmBadgeLabel(drm);
     const frame = createFreshVdoFrame();
     vdoFrame = frame;
@@ -3173,3 +3247,4 @@ if (typeof document !== "undefined") {
   document.addEventListener("DOMContentLoaded", mountLearnIfNeeded);
   mountLearnIfNeeded();
 }
+/* cache-bust desk370: social in-app browsers try to play, with a Safari/Chrome tip */
