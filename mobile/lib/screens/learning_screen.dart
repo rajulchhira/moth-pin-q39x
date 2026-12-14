@@ -24,10 +24,17 @@ class _LearningScreenState extends State<LearningScreen> {
   @override
   Widget build(BuildContext context) {
     final auth = AuthScope.of(context);
+    final catalog = CatalogScope.of(context);
 
     return SafeArea(
       bottom: false,
-      child: ListView(
+      child: RefreshIndicator(
+        color: BgColors.indigo,
+        onRefresh: () async {
+          if (auth.isSignedIn) await catalog.loadMine(auth.api);
+        },
+        child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
         children: [
           Text(
@@ -108,7 +115,36 @@ class _LearningScreenState extends State<LearningScreen> {
           ] else ...[
             Builder(
               builder: (context) {
-                final items = CatalogScope.of(context).enrolledForDemo();
+                if (!catalog.mineLoaded && catalog.mineLoading) {
+                  return const Padding(
+                    padding: EdgeInsets.only(top: 48),
+                    child: Center(child: CircularProgressIndicator()),
+                  );
+                }
+                if (!catalog.mineLoaded && catalog.mineError != null) {
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 24),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          catalog.mineError!,
+                          style: bgText(fontWeight: FontWeight.w700, color: BgColors.muted),
+                        ),
+                        const SizedBox(height: 12),
+                        FilledButton(
+                          onPressed: () => catalog.loadMine(auth.api),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: BgColors.indigo,
+                            foregroundColor: Colors.white,
+                          ),
+                          child: Text('Try again', style: bgText(fontWeight: FontWeight.w800)),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+                final items = catalog.enrolled();
                 final ongoing =
                     items.where((e) => e.progress < 1).toList(growable: false);
                 final completed =
@@ -215,6 +251,7 @@ class _LearningScreenState extends State<LearningScreen> {
             ),
           ],
         ],
+        ),
       ),
     );
   }

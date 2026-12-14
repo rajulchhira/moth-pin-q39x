@@ -1,8 +1,53 @@
-import 'package:bizgarh_mobile/data/local_users.dart';
+import 'package:bizgarh_mobile/data/site_api.dart';
 import 'package:bizgarh_mobile/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+const _email = 'learner@gmail.com';
+const _password = 'secret123';
+
+/// A stand-in for www.bizgarh.com: one learner who owns Slingshot with [lessonsDone] finished.
+SiteApi fakeSite({int lessonsDone = 2, List<String>? calls}) {
+  return SiteApi(fake: (method, path, body) async {
+    calls?.add('$method $path');
+    switch (path) {
+      case '/api/auth/login':
+        final ok = body?['email'] == _email && body?['password'] == _password;
+        return ok
+            ? const SiteResponse(200, {'ok': true, 'user': {'name': 'Ritesh Kulkarni', 'email': _email}})
+            : const SiteResponse(401, {'ok': false, 'code': 'invalid_credentials', 'error': 'Incorrect email or password.'});
+      case '/api/auth/staff-login':
+        return const SiteResponse(401, {'ok': false, 'code': 'invalid'});
+      case '/api/auth/send-otp':
+        return const SiteResponse(200, {'ok': true, 'sent': true});
+      case '/api/auth/verify-otp':
+        return body?['code'] == '123456'
+            ? SiteResponse(200, {'ok': true, 'verified': true, 'purpose': body?['purpose'], if (body?['purpose'] == 'reset') 'resetToken': 'tok'})
+            : const SiteResponse(400, {'ok': false, 'code': 'otp_invalid', 'error': 'Incorrect verification code. 4 attempts left.'});
+      case '/api/auth/register':
+        return SiteResponse(200, {'ok': true, 'user': {'name': body?['name'], 'email': body?['email']}});
+      case '/api/catalog/commerce':
+        return const SiteResponse(200, {
+          'ok': true,
+          'enrolls': [
+            {'courseId': 'slingshot', 'at': '2026-08-12T11:00:00.000Z', 'source': 'purchase'},
+          ],
+          'courseIds': ['slingshot'],
+        });
+      case '/api/progress':
+        return SiteResponse(200, {
+          'ok': true,
+          'courses': {
+            'slingshot': {'done': {for (var i = 0; i < lessonsDone; i++) 'l$i': '2026-08-12'}},
+          },
+        });
+      case '/api/auth/logout':
+        return const SiteResponse(200, {'ok': true});
+    }
+    return const SiteResponse(404, {'ok': false});
+  });
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -11,10 +56,10 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  Future<void> pumpApp(WidgetTester tester) async {
+  Future<void> pumpApp(WidgetTester tester, {SiteApi? site}) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(const BizgarhApp());
+    await tester.pumpWidget(BizgarhApp(api: site ?? fakeSite()));
     await tester.pump();
     // Boot + restore session
     await tester.pump(const Duration(milliseconds: 200));
@@ -30,8 +75,10 @@ void main() {
     expect(find.text('Welcome back'), findsOneWidget);
     final fields = find.byType(TextField);
     expect(fields, findsWidgets);
-    await tester.enterText(fields.at(0), LocalUsers.demoEmail);
-    await tester.enterText(fields.at(1), LocalUsers.demoPassword);
+    expect(find.text('Continue with Google'), findsOneWidget);
+    await tester.enterText(fields.at(0), _email);
+    await tester.enterText(fields.at(1), _password);
+    await tester.ensureVisible(find.widgetWithText(FilledButton, 'Login'));
     await tester.tap(find.widgetWithText(FilledButton, 'Login'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
@@ -59,7 +106,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('Most popular courses'), findsOneWidget);
     expect(find.text('Upcoming live classes'), findsOneWidget);
-    expect(find.text('LIVE'), findsOneWidget);
+    // No webinar scheduled: an honest empty card, not a LIVE badge over nothing.
+    expect(find.text('LIVE'), findsNothing);
+    expect(find.text('No live class scheduled right now'), findsOneWidget);
     expect(find.text('Gap & Go for Nifty Options'), findsNothing);
     expect(find.text('Learn from Stock Market Experts'), findsOneWidget);
     expect(find.text('Home'), findsOneWidget);
@@ -154,7 +203,7 @@ void main() {
 
   testWidgets('Profile My certificates opens completed classroom',
       (tester) async {
-    await pumpApp(tester);
+    await pumpApp(tester, site: fakeSite(lessonsDone: 99));
     await signInDemo(tester);
     await tester.tap(find.text('My certificates').hitTestable());
     await tester.pump();
@@ -166,7 +215,7 @@ void main() {
     );
   });
 
-  testWidgets('Profile purchases open purchase detail with TXN', (tester) async {
+  testWidgets('Profile purchases list what the account really owns', (tester) async {
     await pumpApp(tester);
     await signInDemo(tester);
     expect(find.text('Edit Profile'), findsOneWidget);
@@ -178,10 +227,10 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('Transaction ID'), findsOneWidget);
-    expect(find.text('TXNDEMOSLING01'), findsOneWidget);
-    expect(find.text('Amount'), findsOneWidget);
-    expect(find.text('Date of purchase'), findsOneWidget);
+    expect(find.text('TXNDEMOSLING01'), findsNothing);
+    expect(find.text('Date'), findsOneWidget);
+    expect(find.text('12 Aug 2026'), findsOneWidget);
+    expect(find.text('Active'), findsOneWidget);
   });
 
   testWidgets('Edit Profile shows dd-mm-yyyy DOB and no retired fields',
@@ -209,5 +258,70 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Do I need an account?'), findsOneWidget);
+  });
+
+  testWidgets('Wrong password shows the error and stays signed out', (tester) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('Profile'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Sign in').hitTestable().first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), _email);
+    await tester.enterText(fields.at(1), 'nope');
+    await tester.ensureVisible(find.widgetWithText(FilledButton, 'Login'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Login'));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.text('Wrong email or password'), findsOneWidget);
+    expect(find.text('Welcome back'), findsOneWidget);
+  });
+
+  testWidgets('Create account sends a real email code and never shows it on screen',
+      (tester) async {
+    final calls = <String>[];
+    await pumpApp(tester, site: fakeSite(calls: calls));
+    await tester.tap(find.text('Profile'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Sign in').hitTestable().first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.ensureVisible(find.text('Create account'));
+    await tester.pump();
+    await tester.tap(find.text('Create account'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Invite / affiliate code'), findsNothing);
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), 'Asha Rao');
+    await tester.enterText(fields.at(1), 'asha@outlook.com');
+    await tester.enterText(fields.at(2), 'pass1234');
+    await tester.ensureVisible(find.widgetWithText(FilledButton, 'Send code to my email'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Send code to my email'));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.text('Check your email'), findsOneWidget);
+    expect(find.text('Gmail · Inbox'), findsNothing);
+    expect(calls, contains('POST /api/auth/send-otp'));
+
+    await tester.enterText(find.byType(TextField).first, '000000');
+    await tester.tap(find.widgetWithText(FilledButton, 'Verify & continue'));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.textContaining('Incorrect verification code'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).first, '123456');
+    await tester.tap(find.widgetWithText(FilledButton, 'Verify & continue'));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(calls, contains('POST /api/auth/register'));
+    expect(find.text('Asha Rao'), findsWidgets);
+    expect(find.text('Sign out'), findsOneWidget);
+  });
+
+  testWidgets('My Learning shows the classroom the account owns, with real progress',
+      (tester) async {
+    await pumpApp(tester);
+    await signInDemo(tester);
+    await tester.tap(find.text('My Learning').last);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Slingshot: The 5-Minute Trading Edge'), findsWidgets);
+    expect(find.textContaining('lesson 3 of'), findsWidgets);
   });
 }

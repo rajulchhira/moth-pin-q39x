@@ -31,11 +31,9 @@ class _AuthScreenState extends State<AuthScreen> {
   final _signName = TextEditingController();
   final _signEmail = TextEditingController();
   final _signPass = TextEditingController();
-  final _signCode = TextEditingController();
   final _forgotEmail = TextEditingController();
   final _resetPass = TextEditingController();
-  final _otpDigits = List.generate(6, (_) => TextEditingController());
-  final _otpFocus = List.generate(6, (_) => FocusNode());
+  final _otp = TextEditingController();
   bool _busy = false;
   bool _obscureLogin = true;
   bool _obscureSign = true;
@@ -49,15 +47,9 @@ class _AuthScreenState extends State<AuthScreen> {
     _signName.dispose();
     _signEmail.dispose();
     _signPass.dispose();
-    _signCode.dispose();
     _forgotEmail.dispose();
     _resetPass.dispose();
-    for (final c in _otpDigits) {
-      c.dispose();
-    }
-    for (final f in _otpFocus) {
-      f.dispose();
-    }
+    _otp.dispose();
     super.dispose();
   }
 
@@ -82,7 +74,25 @@ class _AuthScreenState extends State<AuthScreen> {
     });
   }
 
-  String get _otpTyped => _otpDigits.map((c) => c.text).join();
+  String get _otpTyped => _otp.text;
+
+  Future<void> _google(AuthState auth) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final err = await auth.signInWithGoogle();
+    if (!mounted) return;
+    if (err == null) {
+      _applyProfile(auth);
+      Navigator.of(context).pop(true);
+      return;
+    }
+    setState(() {
+      _busy = false;
+      _error = err == AuthState.cancelled ? null : err;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -100,11 +110,11 @@ class _AuthScreenState extends State<AuthScreen> {
         subtitle = 'Create an account to enroll and track progress.';
       case _AuthPane.forgot:
         title = 'Forgot password';
-        subtitle = 'We will send a Gmail OTP to reset it.';
+        subtitle = 'We will email you a 6-digit code to reset it.';
       case _AuthPane.otp:
-        title = 'Verify OTP';
+        title = 'Check your email';
         subtitle =
-            'Enter the 6-digit code sent to ${pending?.email ?? 'your Gmail'}';
+            'Enter the 6-digit code we sent to ${pending?.email ?? 'your email'}. Check Spam if it is not in the inbox.';
       case _AuthPane.reset:
         title = 'Set a new password';
         subtitle = 'Choose a password for ${pending?.email ?? 'your account'}';
@@ -169,6 +179,8 @@ class _AuthScreenState extends State<AuthScreen> {
 
   List<Widget> _loginFields(AuthState auth) {
     return [
+      _googleButton(auth),
+      _orDivider(),
       _field(
         label: 'Email',
         controller: _loginEmail,
@@ -235,13 +247,14 @@ class _AuthScreenState extends State<AuthScreen> {
 
   List<Widget> _signupFields(AuthState auth) {
     return [
+      _googleButton(auth),
+      _orDivider(),
       _field(label: 'Name', controller: _signName, autofill: const [AutofillHints.name]),
       const SizedBox(height: 12),
       _field(
         label: 'Email',
         controller: _signEmail,
         keyboardType: TextInputType.emailAddress,
-        hint: 'you@gmail.com',
         autofill: const [AutofillHints.email],
       ),
       const SizedBox(height: 12),
@@ -257,15 +270,9 @@ class _AuthScreenState extends State<AuthScreen> {
           ),
         ),
       ),
-      const SizedBox(height: 12),
-      _field(
-        label: 'Invite / affiliate code',
-        controller: _signCode,
-        hint: 'Optional unless invite-only',
-      ),
       const SizedBox(height: 18),
       _primary(
-        label: 'Send Gmail OTP',
+        label: 'Send code to my email',
         onPressed: _busy
             ? null
             : () => _run(() async {
@@ -273,10 +280,10 @@ class _AuthScreenState extends State<AuthScreen> {
                     name: _signName.text,
                     email: _signEmail.text,
                     password: _signPass.text,
-                    inviteCode: _signCode.text,
                   );
                   if (err != null) return err;
                   if (!mounted) return null;
+                  _otp.clear();
                   setState(() => _pane = _AuthPane.otp);
                   return null;
                 }),
@@ -302,13 +309,14 @@ class _AuthScreenState extends State<AuthScreen> {
       ),
       const SizedBox(height: 18),
       _primary(
-        label: 'Send OTP',
+        label: 'Send code',
         onPressed: _busy
             ? null
             : () => _run(() async {
                   final err = await auth.beginPasswordReset(_forgotEmail.text);
                   if (err != null) return err;
                   if (!mounted) return null;
+                  _otp.clear();
                   setState(() => _pane = _AuthPane.otp);
                   return null;
                 }),
@@ -327,93 +335,29 @@ class _AuthScreenState extends State<AuthScreen> {
 
   List<Widget> _otpFields(AuthState auth, PendingOtp? pending) {
     return [
-      if (pending != null) ...[
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: BgColors.white,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: BgColors.line),
+      TextField(
+        controller: _otp,
+        autofocus: true,
+        textAlign: TextAlign.center,
+        keyboardType: TextInputType.number,
+        maxLength: 6,
+        autofillHints: const [AutofillHints.oneTimeCode],
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+        decoration: InputDecoration(
+          counterText: '',
+          hintText: '------',
+          filled: true,
+          fillColor: BgColors.white,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide(color: BgColors.line),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Gmail · Inbox',
-                style: bgText(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 12,
-                  color: BgColors.muted,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'From Bizgarh <desk@bizgarh.com>\nTo ${pending.email}',
-                style: bgText(fontWeight: FontWeight.w600, fontSize: 12, height: 1.35),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                'Your verification code',
-                style: bgText(fontWeight: FontWeight.w800, fontSize: 15),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                pending.code,
-                style: bgText(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 28,
-                  letterSpacing: 4,
-                  color: BgColors.indigo,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'This code expires in 5 minutes. Do not share it.',
-                style: bgText(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 12,
-                  color: BgColors.muted,
-                ),
-              ),
-            ],
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide(color: BgColors.line),
           ),
         ),
-        const SizedBox(height: 18),
-      ],
-      Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          for (var i = 0; i < 6; i++)
-            SizedBox(
-              width: 46,
-              child: TextField(
-                controller: _otpDigits[i],
-                focusNode: _otpFocus[i],
-                textAlign: TextAlign.center,
-                keyboardType: TextInputType.number,
-                maxLength: 1,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: InputDecoration(
-                  counterText: '',
-                  filled: true,
-                  fillColor: BgColors.white,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide(color: BgColors.line),
-                  ),
-                ),
-                style: bgText(fontWeight: FontWeight.w800, fontSize: 18),
-                onChanged: (v) {
-                  if (v.isNotEmpty && i < 5) {
-                    _otpFocus[i + 1].requestFocus();
-                  }
-                  if (v.isEmpty && i > 0) {
-                    _otpFocus[i - 1].requestFocus();
-                  }
-                },
-              ),
-            ),
-        ],
+        style: bgText(fontWeight: FontWeight.w800, fontSize: 26, letterSpacing: 10),
       ),
       const SizedBox(height: 18),
       _primary(
@@ -437,23 +381,23 @@ class _AuthScreenState extends State<AuthScreen> {
       TextButton(
         onPressed: _busy
             ? null
-            : () {
-                auth.resendOtp();
-                for (final c in _otpDigits) {
-                  c.clear();
-                }
-                setState(() => _error = null);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      'OTP sent to your Gmail',
-                      style: bgText(fontWeight: FontWeight.w600),
+            : () => _run(() async {
+                  final err = await auth.resendOtp();
+                  if (err != null) return err;
+                  _otp.clear();
+                  if (!mounted) return null;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        'New code sent to ${pending?.email ?? 'your email'}',
+                        style: bgText(fontWeight: FontWeight.w600),
+                      ),
                     ),
-                  ),
-                );
-              },
+                  );
+                  return null;
+                }),
         child: Text(
-          'Resend OTP',
+          'Send a new code',
           style: bgText(fontWeight: FontWeight.w700, color: BgColors.indigo),
         ),
       ),
@@ -526,6 +470,57 @@ class _AuthScreenState extends State<AuthScreen> {
           style: bgText(fontWeight: FontWeight.w600, fontSize: 15),
         ),
       ],
+    );
+  }
+
+  Widget _googleButton(AuthState auth) {
+    return OutlinedButton(
+      onPressed: _busy ? null : () => _google(auth),
+      style: OutlinedButton.styleFrom(
+        backgroundColor: BgColors.white,
+        foregroundColor: BgColors.ink,
+        minimumSize: const Size.fromHeight(50),
+        side: BorderSide(color: BgColors.line),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            'G',
+            style: bgText(fontWeight: FontWeight.w800, fontSize: 20, color: const Color(0xFF4285F4)),
+          ),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Text(
+              'Continue with Google',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: bgText(fontWeight: FontWeight.w800, fontSize: 15, color: BgColors.ink),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _orDivider() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 16),
+      child: Row(
+        children: [
+          Expanded(child: Divider(color: BgColors.line)),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Text(
+              'or use email',
+              style: bgText(fontWeight: FontWeight.w700, fontSize: 12, color: BgColors.muted),
+            ),
+          ),
+          Expanded(child: Divider(color: BgColors.line)),
+        ],
+      ),
     );
   }
 

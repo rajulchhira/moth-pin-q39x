@@ -16,6 +16,23 @@ class CourseDetailScreen extends StatelessWidget {
 
   final Course course;
 
+  /// Buying and watching happen on www.bizgarh.com (the same account works there).
+  Future<void> _openOnWebsite(BuildContext context) async {
+    final origin = CatalogScope.read(context).origin;
+    final uri = Uri.parse('$origin/course?id=${Uri.encodeComponent(course.id)}');
+    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!ok && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Could not open www.bizgarh.com',
+            style: bgText(fontWeight: FontWeight.w600),
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> _openCommunity(BuildContext context, CommunityRoom room) async {
     final uri = Uri.tryParse(room.url);
     if (uri == null) return;
@@ -36,11 +53,10 @@ class CourseDetailScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final auth = AuthScope.of(context);
     final catalog = CatalogScope.of(context);
-    final enrolled = catalog
-        .enrolledForDemo()
-        .where((e) => e.course.id == course.id)
-        .toList(growable: false);
-    final owned = auth.isSignedIn && enrolled.isNotEmpty;
+    final enrolled = auth.isSignedIn
+        ? catalog.enrolled().where((e) => e.course.id == course.id).toList(growable: false)
+        : const <EnrolledCourse>[];
+    final owned = enrolled.isNotEmpty;
     final progress = owned ? enrolled.first.progress : 0.0;
     final liveRooms =
         course.communityRooms.where((r) => r.live && r.url.isNotEmpty).toList();
@@ -53,7 +69,7 @@ class CourseDetailScreen extends StatelessWidget {
       backgroundColor: BgColors.canvas,
       appBar: AppBar(
         title: Text(
-          'Classroom',
+          owned ? 'Classroom' : 'Course',
           style: bgText(fontWeight: FontWeight.w800),
         ),
         backgroundColor: BgColors.canvas,
@@ -137,16 +153,7 @@ class CourseDetailScreen extends StatelessWidget {
                 return;
               }
               if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    owned
-                        ? 'Opening next lesson…'
-                        : 'Enrollment queued for ${course.title}',
-                    style: bgText(fontWeight: FontWeight.w600),
-                  ),
-                ),
-              );
+              await _openOnWebsite(context);
             },
             style: FilledButton.styleFrom(
               backgroundColor: BgColors.indigo,
@@ -165,6 +172,17 @@ class CourseDetailScreen extends StatelessWidget {
               style: bgText(fontWeight: FontWeight.w800, color: Colors.white),
             ),
           ),
+          if (auth.isSignedIn)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                owned
+                    ? 'Lessons play on www.bizgarh.com — log in there with this same account.'
+                    : 'Opens www.bizgarh.com to enroll — use this same account there.',
+                textAlign: TextAlign.center,
+                style: bgText(fontWeight: FontWeight.w600, fontSize: 12, color: BgColors.muted),
+              ),
+            ),
           if (owned) ...[
             const SizedBox(height: 18),
             Text(

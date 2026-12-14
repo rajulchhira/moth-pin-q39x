@@ -278,29 +278,4 @@ abstract final class SampleData {
           c.coverLabel.toLowerCase().contains(q);
     }).toList();
   }
-
-  static List<EnrolledCourse> enrolled = [
-    EnrolledCourse(
-      course: courses.firstWhere((c) => c.id == 'slingshot', orElse: () => courses.first),
-      progress: 0.42,
-      nextLesson: 'Lesson 5 · The 5-minute edge checklist',
-      status: 'In progress',
-      txnId: 'TXNDEMOSLING01',
-      orderId: 'ord-demo-slingshot',
-      purchasedAt: '2026-08-12T11:00:00.000Z',
-      amount: 449,
-      paymentMethod: 'UPI',
-    ),
-    EnrolledCourse(
-      course: courses.firstWhere((c) => c.id == 'slingshot', orElse: () => courses.first),
-      progress: 1.0,
-      nextLesson: 'Completed · Review your journal',
-      status: 'Completed',
-      txnId: 'TXNDEMOSLING02',
-      orderId: 'ord-demo-slingshot-2',
-      purchasedAt: '2026-09-04T14:00:00.000Z',
-      amount: 449,
-      paymentMethod: 'UPI',
-    ),
-  ];
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../data/sample_data.dart';
 import '../models/course.dart';
@@ -284,7 +285,8 @@ class _HomeScreenState extends State<HomeScreen>
                           ),
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      if (live.isNotEmpty) const SizedBox(width: 8),
+                      if (live.isNotEmpty)
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 8,
@@ -320,6 +322,8 @@ class _HomeScreenState extends State<HomeScreen>
               ),
             ),
           ),
+          if (live.isEmpty)
+            const SliverToBoxAdapter(child: _NoLiveCard()),
           if (live.isNotEmpty)
             SliverToBoxAdapter(
               child: SizedBox(
@@ -570,6 +574,67 @@ class _HeroCta extends StatelessWidget {
           fontWeight: FontWeight.w800,
           fontSize: 12,
           color: Colors.white,
+        ),
+      ),
+    );
+  }
+}
+
+/// Shown when no live class is scheduled: points to the channel where new ones are announced.
+class _NoLiveCard extends StatelessWidget {
+  const _NoLiveCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: BgColors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: BgColors.line),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: BgColors.indigoSoft,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(Icons.event_available_rounded, color: BgColors.indigo),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'No live class scheduled right now',
+                    style: bgText(fontWeight: FontWeight.w800, fontSize: 14),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    'New sessions are announced first on our Telegram channel.',
+                    style: bgText(fontWeight: FontWeight.w600, fontSize: 12, color: BgColors.muted, height: 1.35),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            TextButton(
+              onPressed: () => launchUrl(
+                Uri.parse('https://t.me/bizgarh'),
+                mode: LaunchMode.externalApplication,
+              ),
+              child: Text(
+                'Join',
+                style: bgText(fontWeight: FontWeight.w800, color: BgColors.indigo),
+              ),
+            ),
+          ],
         ),
       ),
     );

@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/catalog_api.dart';
 import '../data/catalog_merge.dart';
+import '../data/site_api.dart';
 import '../data/sample_data.dart';
 import '../models/course.dart';
 
@@ -28,6 +29,13 @@ class CatalogState extends ChangeNotifier {
   List<LiveClass> _upcomingLive = List<LiveClass>.from(SampleData.upcomingLive);
   bool _loading = false;
   bool _hydrated = false;
+
+  // The signed-in learner's own classrooms, from the site (what they bought or were given).
+  List<_Owned> _mine = const [];
+  Map<String, int> _doneByCourse = const {};
+  bool _mineLoading = false;
+  bool _mineLoaded = false;
+  String? _mineError;
   String? _error;
   DateTime? _updatedAt;
 
@@ -39,6 +47,9 @@ class CatalogState extends ChangeNotifier {
   String? get error => _error;
   DateTime? get updatedAt => _updatedAt;
   String get origin => _api.origin;
+  bool get mineLoading => _mineLoading;
+  bool get mineLoaded => _mineLoaded;
+  String? get mineError => _mineError;
 
   List<Course> featuredCourses() => List<Course>.from(_courses);
   List<Course> popularCourses() => List<Course>.from(_courses);
@@ -63,23 +74,98 @@ class CatalogState extends ChangeNotifier {
     return null;
   }
 
-  /// Resolve enrolled demo rows against the live course objects when possible.
-  List<EnrolledCourse> enrolledForDemo() {
-    return SampleData.enrolled.map((e) {
-      final live = byId(e.course.id);
-      if (live == null) return e;
-      return EnrolledCourse(
-        course: live,
-        progress: e.progress,
-        nextLesson: e.nextLesson,
-        status: e.status,
-        txnId: e.txnId,
-        orderId: e.orderId,
-        purchasedAt: e.purchasedAt,
-        amount: e.amount,
-        paymentMethod: e.paymentMethod,
+  bool owns(String courseId) => _mine.any((m) => m.courseId == courseId);
+
+  /// The learner's classrooms, resolved against the live course list.
+  List<EnrolledCourse> enrolled() {
+    final out = <EnrolledCourse>[];
+    for (final m in _mine) {
+      final course = byId(m.courseId);
+      if (course == null) continue;
+      final total = course.lessons;
+      final done = _doneByCourse[m.courseId] ?? 0;
+      final progress = total > 0 ? (done / total).clamp(0.0, 1.0).toDouble() : 0.0;
+      out.add(
+        EnrolledCourse(
+          course: course,
+          progress: progress,
+          nextLesson: total <= 0
+              ? 'Open the classroom to start'
+              : progress >= 1
+                  ? 'All $total lessons finished'
+                  : done == 0
+                      ? 'Start with lesson 1 of $total'
+                      : 'Next: lesson ${done + 1} of $total',
+          status: progress >= 1 ? 'Completed' : 'In progress',
+          purchasedAt: m.at,
+        ),
       );
-    }).toList(growable: false);
+    }
+    return out;
+  }
+
+  /// Load what the signed-in learner owns and how far they got (www My Learning).
+  Future<void> loadMine(SiteApi site) async {
+    if (_mineLoading) return;
+    _mineLoading = true;
+    _mineError = null;
+    notifyListeners();
+    try {
+      final res = await site.post('/api/catalog/commerce', {'action': 'my_enrolls'});
+      if (res == null) {
+        _mineError = 'No internet connection. Pull down to try again.';
+        return;
+      }
+      if (res.status == 401) {
+        _mineError = 'Please log out and log in again to see your classrooms.';
+        return;
+      }
+      if (!res.ok) {
+        _mineError = res.error('Could not load your classrooms.');
+        return;
+      }
+      final rows = res.body['enrolls'] is List ? res.body['enrolls'] as List : const [];
+      final seen = <String>{};
+      final mine = <_Owned>[];
+      for (final raw in rows) {
+        if (raw is! Map) continue;
+        final id = '${raw['courseId'] ?? ''}'.trim();
+        if (id.isEmpty || !seen.add(id)) continue;
+        mine.add(_Owned(id, '${raw['at'] ?? ''}', '${raw['source'] ?? ''}'));
+      }
+      final ids = res.body['courseIds'] is List ? res.body['courseIds'] as List : const [];
+      for (final raw in ids) {
+        final id = '$raw'.trim();
+        if (id.isNotEmpty && seen.add(id)) mine.add(_Owned(id, '', ''));
+      }
+      _mine = mine;
+      _mineLoaded = true;
+      await _loadProgress(site);
+    } finally {
+      _mineLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _loadProgress(SiteApi site) async {
+    final res = await site.get('/api/progress');
+    if (res == null || !res.ok || res.body['courses'] is! Map) return;
+    final out = <String, int>{};
+    (res.body['courses'] as Map).forEach((id, row) {
+      if (row is! Map) return;
+      final done = row['done'] is Map ? (row['done'] as Map).length : 0;
+      final idx = row['doneIdx'] is Map ? (row['doneIdx'] as Map).length : 0;
+      out['$id'] = done > idx ? done : idx;
+    });
+    _doneByCourse = out;
+  }
+
+  void clearMine() {
+    _mine = const [];
+    _doneByCourse = const {};
+    _mineLoaded = false;
+    _mineError = null;
+    notifyListeners();
   }
 
   Future<void> boot() async {
@@ -194,6 +280,14 @@ class CatalogState extends ChangeNotifier {
     }
     _mentors = CatalogMerge.mentorsFromCourses(_courses);
   }
+}
+
+class _Owned {
+  const _Owned(this.courseId, this.at, this.source);
+
+  final String courseId;
+  final String at;
+  final String source; // purchase | free | test_access | ...
 }
 
 class CatalogScope extends InheritedNotifier<CatalogState> {

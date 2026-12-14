@@ -194,7 +194,11 @@ class _SearchScreenState extends State<SearchScreen> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Text(
-                                'No courses match that filter.',
+                                _query.trim().isNotEmpty
+                                    ? 'No course matches "${_query.trim()}".'
+                                    : _category == 'all'
+                                        ? 'No courses yet.'
+                                        : 'No $libraryTitle course yet — new classrooms are on the way.',
                                 textAlign: TextAlign.center,
                                 style: bgText(
                                   fontWeight: FontWeight.w700,
@@ -203,7 +207,11 @@ class _SearchScreenState extends State<SearchScreen> {
                               ),
                               const SizedBox(height: 12),
                               TextButton(
-                                onPressed: () => _setCategory('all'),
+                                onPressed: () {
+                                  _controller.clear();
+                                  _setQuery('');
+                                  _setCategory('all');
+                                },
                                 child: Text(
                                   'Show all courses',
                                   style: bgText(

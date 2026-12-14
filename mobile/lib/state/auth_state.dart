@@ -1,12 +1,9 @@
-import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
-import 'dart:math';
-
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../data/local_users.dart';
+import '../data/site_api.dart';
 
 class AuthSession {
   const AuthSession({required this.name, required this.email});
@@ -20,40 +17,49 @@ class PendingSignup {
     required this.name,
     required this.email,
     required this.password,
-    this.inviteCode = '',
   });
 
   final String name;
   final String email;
   final String password;
-  final String inviteCode;
 }
 
+/// An email code the site has sent and the app is waiting for.
 class PendingOtp {
   PendingOtp({
     required this.email,
-    required this.code,
     required this.purpose,
-    required this.expiresAt,
     this.signup,
+    this.resetToken,
   });
 
   final String email;
-  final String code;
   final String purpose; // signup | reset
-  final DateTime expiresAt;
   final PendingSignup? signup;
+
+  /// Set once a reset code is verified: the server's one-time token for the new password.
+  String? resetToken;
 }
 
-/// Learner auth — mirrors www login / create-account / Gmail OTP overlays.
+/// Learner sign-in — the same accounts as www.bizgarh.com, kept on the site's server.
 class AuthState extends ChangeNotifier {
-  AuthState({bool signedIn = false}) : _signedIn = signedIn;
+  AuthState({bool signedIn = false, SiteApi? api})
+      : _signedIn = signedIn,
+        api = api ?? SiteApi.shared;
 
   static const _sessionEmailKey = 'bizgarh_session_email';
   static const _sessionNameKey = 'bizgarh_session_name';
-  // Set when the session came from the website's accounts (server), not this phone's list.
+  // Set when the session came from the website's accounts (server).
   static const _sessionServerKey = 'bizgarh_session_server';
-  static const _origin = 'https://www.bizgarh.com';
+  // Accounts older versions kept only on the phone (and their demo logins).
+  static const _oldLocalUsersKey = 'bizgarh_local_users_v1';
+
+  /// Returned by [signInWithGoogle] when the person closed the Google window.
+  static const cancelled = '__cancelled__';
+
+  static const _offline = 'No internet connection. Check your network and try again.';
+
+  final SiteApi api;
 
   bool _signedIn;
   String _name = '';
@@ -70,26 +76,21 @@ class AuthState extends ChangeNotifier {
   PendingOtp? get pendingOtp => _pendingOtp;
 
   Future<void> restore() async {
-    await LocalUsers.load();
+    await api.load();
     final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_oldLocalUsersKey);
     final email = (prefs.getString(_sessionEmailKey) ?? '').trim().toLowerCase();
     final name = (prefs.getString(_sessionNameKey) ?? '').trim();
     final fromServer = prefs.getBool(_sessionServerKey) ?? false;
     if (email.isNotEmpty && fromServer) {
-      // Website account: it lives on the server, not in this phone's list.
       _signedIn = true;
       _email = email;
       _name = name.isNotEmpty ? name : email.split('@').first;
     } else if (email.isNotEmpty) {
-      final user = await LocalUsers.find(email);
-      if (user != null && user.status == 'active') {
-        _signedIn = true;
-        _email = user.email;
-        _name = name.isNotEmpty ? name : user.name;
-      } else {
-        await prefs.remove(_sessionEmailKey);
-        await prefs.remove(_sessionNameKey);
-      }
+      // A phone-only account from an older version: it never existed on the website.
+      await prefs.remove(_sessionEmailKey);
+      await prefs.remove(_sessionNameKey);
+      await prefs.remove(_sessionServerKey);
     }
     _ready = true;
     notifyListeners();
@@ -100,111 +101,105 @@ class AuthState extends ChangeNotifier {
     required String password,
   }) async {
     final key = email.trim().toLowerCase();
-    final pass = password;
-    if (key.isEmpty || pass.isEmpty) return 'Enter email and password';
+    if (key.isEmpty || password.isEmpty) return 'Enter email and password';
 
-    // The same accounts as www.bizgarh.com: learner login first, then staff (Control / CRM).
-    final learner = await _postJson('/api/auth/login', {'email': key, 'password': pass});
-    if (learner != null && learner['ok'] == true) {
-      final u = learner['user'];
-      final n = u is Map ? '${u['name'] ?? ''}'.trim() : '';
-      await _setSession(name: n.isNotEmpty ? n : key.split('@').first, email: key, fromServer: true);
+    // Learner login first, then staff (Control / CRM) — the same order as the website.
+    final learner = await api.post('/api/auth/login', {'email': key, 'password': password});
+    if (learner != null && learner.ok) {
+      await _setSession(name: _nameFrom(learner.body['user'], key), email: key);
       return null;
     }
-    final learnerCode = learner == null ? '' : '${learner['code'] ?? ''}';
+    final learnerCode = learner?.code ?? '';
     if (learnerCode == 'rate_limited' || learnerCode == 'account_pending' || learnerCode == 'account_blocked') {
-      return '${learner!['error'] ?? 'Could not sign in'}';
+      return learner!.error('Could not sign in');
     }
-    final staff = await _postJson('/api/auth/staff-login', {'email': key, 'password': pass});
-    if (staff != null && staff['ok'] == true) {
-      final s = staff['staff'];
-      final n = s is Map ? '${s['name'] ?? ''}'.trim() : '';
-      await _setSession(name: n.isNotEmpty ? n : key.split('@').first, email: key, fromServer: true);
+    final staff = await api.post('/api/auth/staff-login', {'email': key, 'password': password});
+    if (staff != null && staff.ok) {
+      await _setSession(name: _nameFrom(staff.body['staff'], key), email: key);
       return null;
     }
-    final staffCode = staff == null ? '' : '${staff['code'] ?? ''}';
+    final staffCode = staff?.code ?? '';
     if (staffCode == 'locked' || staffCode == 'inactive' || staffCode == 'password_reset_required') {
-      return '${staff!['error'] ?? 'Could not sign in'}';
+      return staff!.error('Could not sign in');
     }
+    if (learner == null && staff == null) return _offline;
+    return 'Wrong email or password';
+  }
 
-    // Accounts made on this phone (offline / demo).
-    final user = await LocalUsers.find(key);
-    if (user == null || user.password != pass) {
-      if (learner == null && staff == null) {
-        return 'No internet connection. Check your network and try again.';
-      }
-      return 'Wrong email or password';
+  /// Google sign-in through the website: Chrome opens Google, the site checks the account and
+  /// sends the app a one-time ticket (bizgarh://auth?ticket=...).
+  Future<String?> signInWithGoogle() async {
+    String result;
+    try {
+      result = await FlutterWebAuth2.authenticate(
+        url: '${api.origin}/auth/google?next=app-login',
+        callbackUrlScheme: 'bizgarh',
+      );
+    } on PlatformException catch (e) {
+      if (e.code == 'CANCELED') return cancelled;
+      return 'Google login could not open. Try again.';
+    } catch (_) {
+      return 'Google login could not open. Try again.';
     }
-    if (user.status == 'pending') {
-      return 'This account is waiting for admin approval';
-    }
-    if (user.status == 'blocked') return 'This account is blocked';
-    await _setSession(name: user.name, email: user.email);
+    final back = Uri.tryParse(result);
+    final err = back?.queryParameters['error'] ?? '';
+    if (err.isNotEmpty) return err;
+    final ticket = back?.queryParameters['ticket'] ?? '';
+    if (ticket.isEmpty) return 'Google login did not finish. Try again.';
+    final res = await api.get('/api/auth/ticket/${Uri.encodeComponent(ticket)}');
+    if (res == null) return _offline;
+    final user = res.body['user'];
+    final mail = user is Map ? '${user['email'] ?? ''}'.trim().toLowerCase() : '';
+    if (!res.ok || mail.isEmpty) return res.error('Google login failed. Try again.');
+    await _setSession(name: _nameFrom(user, mail), email: mail);
     return null;
   }
 
-  /// Start signup → OTP (Gmail-only, same rule as www).
+  /// Start signup: the site emails a 6-digit code to the address.
   Future<String?> beginSignup({
     required String name,
     required String email,
     required String password,
-    String inviteCode = '',
   }) async {
     final n = name.trim();
     final key = email.trim().toLowerCase();
     if (n.isEmpty) return 'Enter your name';
-    if (!key.endsWith('@gmail.com')) {
-      return 'Sign up with a Gmail address. We send the OTP there.';
-    }
+    if (!key.contains('@') || !key.contains('.')) return 'Enter a valid email address';
     if (password.length < 4) return 'Password must be at least 4 characters';
-    final existing = await LocalUsers.find(key);
-    if (existing != null) {
-      return 'This email already has an account. Login instead.';
-    }
-    _issueOtp(
+    final res = await api.post('/api/auth/send-otp', {'email': key, 'purpose': 'signup', 'name': n});
+    if (res == null) return _offline;
+    if (!res.ok) return res.error('Could not send the code. Try again.');
+    _pendingOtp = PendingOtp(
       email: key,
       purpose: 'signup',
-      signup: PendingSignup(
-        name: n,
-        email: key,
-        password: password,
-        inviteCode: inviteCode.trim(),
-      ),
+      signup: PendingSignup(name: n, email: key, password: password),
     );
+    notifyListeners();
     return null;
   }
 
   Future<String?> beginPasswordReset(String email) async {
     final key = email.trim().toLowerCase();
-    final user = await LocalUsers.find(key);
-    if (user == null) return 'No account found for this email';
-    if (user.password.isEmpty) {
-      return 'This account uses a social login. Continue with that instead.';
-    }
-    _issueOtp(email: key, purpose: 'reset');
+    if (!key.contains('@')) return 'Enter your email address';
+    final res = await api.post('/api/auth/send-otp', {'email': key, 'purpose': 'reset'});
+    if (res == null) return _offline;
+    if (!res.ok) return res.error('Could not send the code. Try again.');
+    _pendingOtp = PendingOtp(email: key, purpose: 'reset');
+    notifyListeners();
     return null;
   }
 
-  void _issueOtp({
-    required String email,
-    required String purpose,
-    PendingSignup? signup,
-  }) {
-    final code = (100000 + Random().nextInt(900000)).toString();
-    _pendingOtp = PendingOtp(
-      email: email,
-      code: code,
-      purpose: purpose,
-      expiresAt: DateTime.now().add(const Duration(minutes: 5)),
-      signup: signup,
-    );
-    notifyListeners();
-  }
-
-  void resendOtp() {
+  Future<String?> resendOtp() async {
     final cur = _pendingOtp;
-    if (cur == null) return;
-    _issueOtp(email: cur.email, purpose: cur.purpose, signup: cur.signup);
+    if (cur == null) return 'Start again';
+    final res = await api.post('/api/auth/send-otp', {
+      'email': cur.email,
+      'purpose': cur.purpose,
+      if (cur.signup != null) 'name': cur.signup!.name,
+    });
+    if (res == null) return _offline;
+    if (!res.ok) return res.error('Could not send the code. Try again.');
+    return null;
   }
 
   void clearOtp() {
@@ -215,97 +210,71 @@ class AuthState extends ChangeNotifier {
   Future<String?> verifyOtp(String typed) async {
     final row = _pendingOtp;
     if (row == null) return 'Start again';
-    if (DateTime.now().isAfter(row.expiresAt)) {
-      return 'OTP expired. Resend it.';
-    }
-    if (typed.trim() != row.code) return 'Wrong OTP';
-    if (row.purpose == 'signup') {
-      final s = row.signup;
-      if (s == null) return 'Start again';
-      await LocalUsers.upsert(
-        LocalUser(
-          name: s.name,
-          email: s.email,
-          password: s.password,
-          status: 'active',
-        ),
-      );
-      _pendingOtp = null;
-      await _setSession(name: s.name, email: s.email);
-      return null;
-    }
+    final code = typed.trim();
+    if (code.length != 6) return 'Enter the 6-digit code';
+    final res = await api.post('/api/auth/verify-otp', {
+      'email': row.email,
+      'code': code,
+      'purpose': row.purpose,
+    });
+    if (res == null) return _offline;
+    if (!res.ok) return res.error('Wrong code');
+
     if (row.purpose == 'reset') {
-      // Stay on OTP flow — caller collects new password next.
-      return null;
+      final token = '${res.body['resetToken'] ?? ''}';
+      if (token.isEmpty) return 'Could not verify. Request a new code.';
+      row.resetToken = token;
+      return null; // the screen asks for the new password next
     }
-    return 'Start again';
+
+    final s = row.signup;
+    if (s == null) return 'Start again';
+    final reg = await api.post('/api/auth/register', {
+      'email': s.email,
+      'password': s.password,
+      'name': s.name,
+    });
+    if (reg == null) return _offline;
+    // The code proved the email, so an existing account simply signs in.
+    if (!reg.ok && reg.code != 'account_exists') return reg.error('Could not create the account');
+    _pendingOtp = null;
+    await _setSession(name: _nameFrom(reg.body['user'], s.email, fallback: s.name), email: s.email);
+    return null;
   }
 
   Future<String?> completePasswordReset(String newPassword) async {
     final row = _pendingOtp;
-    if (row == null || row.purpose != 'reset') return 'Start again';
+    final token = row?.resetToken ?? '';
+    if (row == null || row.purpose != 'reset' || token.isEmpty) return 'Start again';
     if (newPassword.length < 4) return 'Password must be at least 4 characters';
-    final user = await LocalUsers.find(row.email);
-    if (user == null) return 'No account found for this email';
-    await LocalUsers.upsert(
-      LocalUser(
-        name: user.name,
-        email: user.email,
-        password: newPassword,
-        status: user.status,
-        created: user.created,
-      ),
-    );
+    final res = await api.post('/api/auth/reset-password', {
+      'email': row.email,
+      'resetToken': token,
+      'password': newPassword,
+    });
+    if (res == null) return _offline;
+    if (!res.ok) return res.error('Could not update the password');
     _pendingOtp = null;
-    await _setSession(name: user.name, email: user.email);
+    await _setSession(name: _nameFrom(res.body['user'], row.email), email: row.email);
     return null;
   }
 
-  Future<void> _setSession({
-    required String name,
-    required String email,
-    bool fromServer = false,
-  }) async {
+  static String _nameFrom(Object? user, String email, {String fallback = ''}) {
+    final n = user is Map ? '${user['name'] ?? ''}'.trim() : '';
+    if (n.isNotEmpty && n.toLowerCase() != email) return n;
+    if (fallback.trim().isNotEmpty) return fallback.trim();
+    return email.split('@').first;
+  }
+
+  Future<void> _setSession({required String name, required String email}) async {
     _signedIn = true;
     _name = name;
     _email = email.toLowerCase();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_sessionEmailKey, _email);
     await prefs.setString(_sessionNameKey, _name);
-    await prefs.setBool(_sessionServerKey, fromServer);
+    await prefs.setBool(_sessionServerKey, true);
     notifyListeners();
-  }
-
-  /// POST JSON to the live site. Returns the decoded body, or null when offline / no answer.
-  Future<Map<String, dynamic>?> _postJson(String path, Map<String, dynamic> body) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
-    try {
-      final req = await client.postUrl(Uri.parse('$_origin$path'));
-      req.headers.contentType = ContentType.json;
-      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
-      req.write(jsonEncode(body));
-      final res = await req.close().timeout(const Duration(seconds: 15));
-      final text = await res.transform(utf8.decoder).join();
-      final out = <String, dynamic>{};
-      try {
-        final decoded = jsonDecode(text);
-        if (decoded is Map) out.addAll(Map<String, dynamic>.from(decoded));
-      } catch (_) {
-        // not JSON (e.g. an error page) — treated as a failed answer below
-      }
-      out['httpStatus'] = res.statusCode;
-      return out;
-    } on SocketException {
-      return null;
-    } on TimeoutException {
-      return null;
-    } on HandshakeException {
-      return null;
-    } catch (_) {
-      return null;
-    } finally {
-      client.close(force: true);
-    }
   }
 
   Future<void> signOut() async {
@@ -313,6 +282,9 @@ class AuthState extends ChangeNotifier {
     _name = '';
     _email = '';
     _pendingOtp = null;
+    // Best effort: also end the session on the site; the phone forgets it either way.
+    // ignore: unawaited_futures
+    api.post('/api/auth/logout', const {}).whenComplete(api.clear);
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_sessionEmailKey);
     await prefs.remove(_sessionNameKey);

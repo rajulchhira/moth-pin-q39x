@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../data/sample_data.dart';
 import '../models/course.dart';
@@ -768,7 +769,7 @@ class _CertificatesScreen extends StatelessWidget {
     final auth = AuthScope.of(context);
     final certs = auth.isSignedIn
         ? CatalogScope.of(context)
-            .enrolledForDemo()
+            .enrolled()
             .where((e) => e.progress >= 1)
             .toList()
         : <EnrolledCourse>[];
@@ -866,13 +867,10 @@ class _CertificatesScreen extends StatelessWidget {
                         ),
                         FilledButton(
                           onPressed: () {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  'Certificate download queued for ${item.course.title}',
-                                  style: bgText(fontWeight: FontWeight.w600),
-                                ),
-                              ),
+                            final origin = CatalogScope.read(context).origin;
+                            launchUrl(
+                              Uri.parse('$origin/certificate?course=${Uri.encodeComponent(item.course.id)}'),
+                              mode: LaunchMode.externalApplication,
                             );
                           },
                           style: FilledButton.styleFrom(
@@ -903,7 +901,7 @@ class _PurchasesScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final auth = AuthScope.of(context);
     final items = auth.isSignedIn
-        ? CatalogScope.of(context).enrolledForDemo()
+        ? CatalogScope.of(context).enrolled()
         : <EnrolledCourse>[];
 
     return _SubpageScaffold(
@@ -961,7 +959,7 @@ class _PurchasesScreen extends StatelessWidget {
           else
             ...items.map((item) {
               final course = item.course;
-              final amt = item.amount ?? course.price;
+              final amt = item.amount;
               final when = _formatPurchaseDate(item.purchasedAt);
               return Padding(
                 padding: const EdgeInsets.only(bottom: 12),
@@ -999,8 +997,9 @@ class _PurchasesScreen extends StatelessWidget {
                                 const SizedBox(height: 4),
                                 Text(
                                   [
-                                    '₹${amt.toString()}',
+                                    if (amt != null) '₹$amt',
                                     if (when.isNotEmpty) when,
+                                    if (amt == null && when.isEmpty) 'Unlocked on your account',
                                   ].join(' · '),
                                   style: bgText(
                                     fontWeight: FontWeight.w600,
@@ -1061,16 +1060,16 @@ class _PurchaseDetailScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final course = item.course;
     final profile = ProfileScope.of(context);
-    final amt = item.amount ?? course.price;
+    final amt = item.amount;
     final when = _formatPurchaseDate(item.purchasedAt);
     final rows = <(String, String)>[
       ('Item', course.title),
-      ('Transaction ID', item.txnId?.isNotEmpty == true ? item.txnId! : '—'),
+      if (item.txnId?.isNotEmpty == true) ('Transaction ID', item.txnId!),
       if (item.orderId != null && item.orderId!.isNotEmpty)
         ('Order ID', item.orderId!),
-      ('Date of purchase', when.isEmpty ? '—' : when),
-      ('Amount', '₹$amt'),
-      ('Status', 'Paid'),
+      ('Date', when.isEmpty ? '—' : when),
+      if (amt != null) ('Amount', '₹$amt'),
+      ('Status', 'Active'),
       if (item.paymentMethod != null && item.paymentMethod!.isNotEmpty)
         ('Payment method', item.paymentMethod!),
     ];
