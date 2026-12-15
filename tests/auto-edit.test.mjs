@@ -1,0 +1,193 @@
+/** desk377: Auto Edit — Lucky uploads, the signed edit desk returns a cut, Lucky sends it to the queue. */
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import "./cloudflare-sockets-loader.mjs";
+
+process.env.SESSION_SECRET = "test-session-secret-0123456789";
+const { onRequest: luckyApi } = await import("../functions/api/editor/auto-edit.js");
+const { onRequest: deskApi } = await import("../functions/api/editor/auto-edit-desk.js");
+const { onRequest: workflowApi } = await import("../functions/api/editor/workflow.js");
+const { readStudioDoc, updateStudioDoc } = await import("../functions/_shared/creator-studio.js");
+const { STAFF_KV_KEY } = await import("../functions/_shared/catalog.js");
+const { prepareStaffRosterForWrite } = await import("../functions/_shared/staff-auth.js");
+const { staffCookie } = await import("../functions/_shared/session.js");
+
+const b64 = (bytes) => Buffer.from(bytes).toString("base64");
+const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+const PUB = b64(await crypto.subtle.exportKey("raw", pair.publicKey));
+const CREATOR = "creator-a@bizgarh.in";
+const LUCKY = { email: "lucky@bizgarh.in", role: "subadmin" };
+const OWNER = { email: "owner@bizgarh.in", role: "owner" };
+
+function bucket() {
+  const objects = new Map();
+  const ups = new Map();
+  let n = 0;
+  const b = {
+    objects,
+    async put(key, body, opts = {}) {
+      const cur = objects.get(key);
+      if (opts.onlyIf && opts.onlyIf.etagMatches !== (cur && cur.etag)) return null;
+      const buf = typeof body === "string" ? Buffer.from(body) : Buffer.from(await new Response(body).arrayBuffer());
+      const row = { body: buf, size: buf.length, etag: `e${n += 1}`, httpMetadata: opts.httpMetadata || {} };
+      objects.set(key, row);
+      return row;
+    },
+    async get(key) { return objects.get(key) || null; },
+    async head(key) { return objects.get(key) || null; },
+    async delete(key) { objects.delete(key); },
+    async createMultipartUpload(key) { const uploadId = `u${n += 1}`; ups.set(uploadId, { key, parts: new Map() }); return { uploadId }; },
+    resumeMultipartUpload(key, uploadId) {
+      const up = ups.get(uploadId);
+      return {
+        async uploadPart(i, bytes) { up.parts.set(i, Buffer.from(bytes)); return { etag: `p${i}` }; },
+        async complete(parts) { await b.put(key, Buffer.concat(parts.map((p) => up.parts.get(p.partNumber)))); }
+      };
+    }
+  };
+  return b;
+}
+
+async function makeEnv() {
+  const store = new Map();
+  const env = {
+    AUTO_EDIT_PUBLIC_KEY: PUB,
+    SESSION_SECRET: process.env.SESSION_SECRET,
+    MEDIA: bucket(),
+    SALES: {
+      async get(k) { return store.get(k) ?? null; },
+      async put(k, v) { store.set(k, String(v)); },
+      async delete(k) { store.delete(k); }
+    }
+  };
+  const staff = await prepareStaffRosterForWrite(env, {
+    staff: [
+      { email: CREATOR, name: "Creator A", role: "subadmin", password: "creator-a-pass-1", status: "active", creatorEnabled: true },
+      { email: LUCKY.email, name: "Lucky Yadav", role: "subadmin", password: "lucky-pass-123", status: "active", creatorEnabled: true }
+    ]
+  });
+  store.set(STAFF_KV_KEY, JSON.stringify({ version: 1, ...staff }));
+  return env;
+}
+
+async function call(api, env, who, method, body) {
+  const headers = { "Content-Type": "application/json", Origin: "https://www.bizgarh.com" };
+  if (who) headers.Cookie = String(staffCookie(who.email, who.role, who.role === "owner")).split(";")[0];
+  const init = { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) };
+  const res = await api({ env, request: new Request("https://www.bizgarh.com/api/x", init), params: {}, waitUntil() {} });
+  return { status: res.status, ...(await res.json()) };
+}
+
+async function sign(text, ts = Date.now()) {
+  const sig = await crypto.subtle.sign({ name: "Ed25519" }, pair.privateKey, new TextEncoder().encode(`${ts}.${text}`));
+  return { "X-Desk-Timestamp": String(ts), "X-Desk-Signature": b64(sig) };
+}
+
+async function desk(env, body, { signText } = {}) {
+  const raw = JSON.stringify(body);
+  const res = await deskApi({ env, request: new Request("https://www.bizgarh.com/api/x", { method: "POST", headers: await sign(signText ?? raw), body: raw }) });
+  return { status: res.status, ...(await res.json()) };
+}
+
+async function deskUpload(env, id, text) {
+  const start = await desk(env, { action: "upload-start", id, name: "final 1080.mp4" });
+  const bytes = Buffer.from(text);
+  const hash = createHash("sha256").update(bytes).digest("hex");
+  const q = `key=${encodeURIComponent(start.key)}&uploadId=${start.uploadId}&part=1`;
+  const put = async (headers) => (await deskApi({ env, request: new Request(`https://www.bizgarh.com/api/x?${q}`, { method: "PUT", headers, body: bytes }) })).json();
+  assert.equal((await put(await sign(`PUT.${start.key}.${start.uploadId}.1.${"0".repeat(64)}`))).code, "unauthorized"); // other bytes
+  const part = await put(await sign(`PUT.${start.key}.${start.uploadId}.1.${hash}`));
+  assert.equal((await desk(env, { action: "upload-finish", key: start.key, uploadId: start.uploadId, parts: [part] })).ok, true);
+  return start.key;
+}
+
+async function addVideo(env, over = {}) {
+  const mediaKey = over.mediaKey || "creator-studio/auto-edit/abc/video.mp4";
+  await env.MEDIA.put(mediaKey, "raw video");
+  return call(luckyApi, env, LUCKY, "POST", { creatorEmail: CREATOR, name: "1 rule.mp4", mediaKey, note: "show the chart", ...over });
+}
+
+test("only Lucky, editors and the owner may open Auto Edit; the desk needs its signature", async () => {
+  const env = await makeEnv();
+  assert.equal((await call(luckyApi, env, null, "GET")).status, 401);
+  assert.equal((await call(luckyApi, env, { email: CREATOR, role: "subadmin" }, "GET")).status, 403);
+  assert.deepEqual((await call(luckyApi, env, LUCKY, "GET")).jobs, []);
+  assert.equal((await call(luckyApi, env, OWNER, "GET")).ok, true);
+  assert.equal((await desk(env, { action: "sync" }, { signText: "{}" })).status, 401);
+  const bare = await deskApi({ env, request: new Request("https://www.bizgarh.com/api/x", { method: "POST", body: "{}" }) });
+  assert.equal(bare.status, 401);
+});
+
+test("a video needs a real upload in its own folder and a real creator", async () => {
+  const env = await makeEnv();
+  assert.equal((await call(luckyApi, env, LUCKY, "POST", { creatorEmail: CREATOR, name: "x.mp4", mediaKey: "creator-studio/auto-edit/none/video.mp4" })).code, "bad_input");
+  await env.MEDIA.put("pdfs/secret.pdf", "x");
+  assert.equal((await call(luckyApi, env, LUCKY, "POST", { creatorEmail: CREATOR, name: "x.mp4", mediaKey: "pdfs/secret.pdf" })).code, "bad_input");
+  assert.equal((await addVideo(env, { creatorEmail: "nobody@bizgarh.in" })).code, "bad_input");
+  assert.equal((await addVideo(env)).ok, true);
+  assert.equal((await addVideo(env)).code, "exists");
+});
+
+test("upload → edit → changes → edit → Main Admin, with the creator seeing nothing before that", async () => {
+  const env = await makeEnv();
+  let r = await addVideo(env);
+  const id = r.jobs[0].id;
+  assert.equal(r.jobs[0].held, true); // no style for this creator yet
+  let s = await desk(env, { action: "sync", styles: { [CREATOR]: { ready: true, name: "Blue" } } });
+  assert.deepEqual(s.jobs.map((j) => [j.id, j.round, j.note]), [[id, 1, "show the chart"]]);
+  r = await call(luckyApi, env, LUCKY, "GET");
+  assert.equal(r.jobs[0].held, false);
+
+  assert.equal((await call(luckyApi, env, LUCKY, "PATCH", { id, action: "send" })).code, "bad_state");
+  await desk(env, { action: "update", id, round: 1, state: "editing", stage: "Cutting pauses" });
+  assert.equal((await call(luckyApi, env, LUCKY, "DELETE", { id })).code, "bad_state");
+  const key = await deskUpload(env, id, "cut one");
+  assert.equal((await desk(env, { action: "update", id, round: 1, state: "ready", outputs: [{ label: "x", key: "pdfs/secret.pdf" }] })).code, "bad_input");
+  assert.equal((await desk(env, { action: "update", id, round: 1, state: "ready", summary: "ok", outputs: [{ label: "Instagram", key, size: 7 }] })).ok, true);
+
+  assert.equal((await call(luckyApi, env, LUCKY, "PATCH", { id, action: "changes", note: " " })).code, "bad_input");
+  r = await call(luckyApi, env, LUCKY, "PATCH", { id, action: "changes", note: "bigger text" });
+  assert.equal(r.jobs[0].state, "waiting");
+  assert.equal((await desk(env, { action: "update", id, round: 1, state: "ready", outputs: [{ key }] })).code, "moved_on");
+  s = await desk(env, { action: "sync" });
+  assert.deepEqual([s.jobs[0].round, s.jobs[0].note, s.jobs[0].history.length], [2, "bigger text", 2]);
+  const key2 = await deskUpload(env, id, "cut two");
+  await desk(env, { action: "update", id, round: 2, state: "ready", outputs: [{ label: "Instagram", key: key2 }, { label: "YouTube", key }] });
+
+  assert.deepEqual((await call(workflowApi, env, { email: CREATOR, role: "subadmin" }, "GET")).items, []);
+  r = await call(luckyApi, env, LUCKY, "PATCH", { id, action: "send" });
+  assert.equal(r.jobs[0].state, "sent");
+  const queue = (await call(workflowApi, env, OWNER, "GET")).items;
+  assert.equal(queue.length, 1);
+  assert.deepEqual([queue[0].status, queue[0].title, queue[0].videoUrl], ["post_review", "1 rule", `/api/media/${key2}`]);
+  assert.equal((await call(luckyApi, env, LUCKY, "DELETE", { id })).code, "bad_state");
+
+  // The Main Admin wants a change: Lucky asks again, and the new cut lands on the same queue row.
+  await call(luckyApi, env, LUCKY, "PATCH", { id, action: "changes", note: "softer music" });
+  const key3 = await deskUpload(env, id, "cut three");
+  await desk(env, { action: "update", id, round: 3, state: "ready", outputs: [{ label: "Instagram", key: key3 }] });
+  await call(luckyApi, env, LUCKY, "PATCH", { id, action: "send" });
+  const again = (await call(workflowApi, env, OWNER, "GET")).items;
+  assert.deepEqual([again.length, again[0].versions.length], [1, 2]);
+});
+
+test("a failed video can be retried, and delete removes its files", async () => {
+  const env = await makeEnv();
+  const id = (await addVideo(env)).jobs[0].id;
+  await desk(env, { action: "update", id, round: 1, state: "failed", error: "The video has no sound" });
+  let r = await call(luckyApi, env, LUCKY, "GET");
+  assert.deepEqual([r.jobs[0].state, r.jobs[0].error], ["failed", "The video has no sound"]);
+  r = await call(luckyApi, env, LUCKY, "PATCH", { id, action: "retry" });
+  assert.deepEqual([r.jobs[0].state, r.jobs[0].error], ["waiting", ""]);
+  r = await call(luckyApi, env, LUCKY, "DELETE", { id });
+  assert.deepEqual(r.jobs, []);
+  assert.equal(env.MEDIA.objects.has("creator-studio/auto-edit/abc/video.mp4"), false);
+});
+
+test("scripts saved under the older ids come back with the neutral ones", async () => {
+  const env = await makeEnv();
+  await updateStudioDoc(env, CREATOR, OWNER.email, (d) => ({ ...d, scripts: [{ id: "factory_yt_7", name: "a.docx", mediaKey: "creator-studio/x/a.docx", source: "control", uploadedBy: "old@bizgarh.in" }] }));
+  const [row] = (await readStudioDoc(env, CREATOR)).doc.scripts;
+  assert.deepEqual([row.id, row.format, row.uploadedBy], ["posted_yt_7", "long", "studio@bizgarh.in"]);
+});

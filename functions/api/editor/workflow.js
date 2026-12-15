@@ -53,7 +53,7 @@ function creatorPhoto(raw) {
   return /^(\/|https:\/\/)/.test(v) ? v.slice(0, 2000) : "";
 }
 
-function creatorDirectory(staffRows) {
+export function creatorDirectory(staffRows) {
   return (Array.isArray(staffRows) ? staffRows : [])
     .filter((r) => {
       if (!r || !r.email) return false;
@@ -548,5 +548,8 @@ async function handler(event) {
     }, err.status || 500);
   }
 }
+
+/** desk377: Auto Edit sends Lucky's approved cut through this same code. */
+export { handler as workflowHandler };
 
 export const onRequest = pagesHandler(handler);

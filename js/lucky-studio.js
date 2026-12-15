@@ -3,6 +3,7 @@
   const NAV = [
     { id: "dashboard", label: "Dashboard", icon: "dash" },
     { id: "creators", label: "Creators", icon: "users" },
+    { id: "auto", label: "Auto Edit", icon: "spark" }, // desk377: js/lucky-auto-edit.js
     { id: "uploads", label: "Final Video Uploads", icon: "upload" },
     { id: "review", label: "Approval & Review", icon: "check" },
     { id: "theme", label: "Theme", action: "theme-sidebar", icon: "theme" }
@@ -12,6 +13,7 @@
     dash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>',
     users: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-1.2A3.8 3.8 0 0 0 12.2 16H7.8A3.8 3.8 0 0 0 4 19.8V21"/><circle cx="10" cy="8" r="3.2"/><path d="M20 21v-1.1a3.2 3.2 0 0 0-2.4-3.1"/><path d="M16.5 5.2a3.2 3.2 0 0 1 0 5.6"/></svg>',
     upload: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V5"/><path d="M8.5 8.5 12 5l3.5 3.5"/><path d="M5 19h14"/></svg>',
+    spark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4.5 12.7 9.3 17.5 11l-4.8 1.7L11 17.5l-1.7-4.8L4.5 11l4.8-1.7z"/><path d="M18.5 15.5v4M16.5 17.5h4"/></svg>',
     check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11.5 11 14l4.5-5"/><circle cx="12" cy="12" r="8.25"/></svg>',
     theme: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.8v2.2M12 19v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.8 12h2.2M19 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"/></svg>',
     logout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 5H6.8A1.8 1.8 0 0 0 5 6.8v10.4A1.8 1.8 0 0 0 6.8 19H10"/><path d="M14 16l4-4-4-4"/><path d="M18 12H10"/></svg>'
@@ -1307,6 +1309,7 @@
       "creator-detail": [detailCreator?.name || "Creator", "Scripts · Recording submissions"],
       uploads: ["Final Video Uploads", "Pick a creator to upload final videos"],
       "upload-detail": [uploadCreator?.name || "Final Video Uploads", "Final video uploads"],
+      auto: ["Auto Edit", "Edited in each creator's style"],
       review: ["Approval & Review", "Editing queue · every video by creator"]
     };
     const meta = titles[view] || titles.dashboard;
@@ -1336,6 +1339,12 @@
     else if (view === "creators") root.innerHTML = renderCreators();
     else if (view === "uploads") root.innerHTML = renderUploads();
     else if (view === "review") root.innerHTML = renderReview();
+    else if (view === "auto" && window.LuckyAutoEdit) {
+      window.LuckyAutoEdit.mount(root, {
+        esc, fmtBytes, isVideo: isFinalVideoFile, openVideo: openVideoPreview, onOwnerDesk: onControl,
+        creators: () => creatorsForTiles().map((c) => ({ email: String(c.email || "").toLowerCase(), name: c.name || "" }))
+      });
+    }
     else root.innerHTML = renderDashboard();
     bindViewHandlers();
   }
@@ -1537,7 +1546,7 @@
       }
       return;
     }
-    if (!["dashboard", "review", "upload-detail", "uploads", "creators"].includes(view)) return;
+    if (!["dashboard", "review", "upload-detail", "uploads", "creators"].includes(view)) return; // "auto" keeps itself live
     if (focus && focus.matches && focus.matches("[data-lucky-final-target]")) return; // picking a raw video
     liveBusy = true;
     try {
@@ -1629,4 +1638,5 @@
 /* cache-bust desk363: creator name heading in Editing Queue */
 /* cache-bust desk364: creator name in the middle of each Editing Queue row */
 /* cache-bust desk373: the same studio opens inside Control → CRM → Lucky */
+/* cache-bust desk377: Auto Edit page */
 /* cache-bust desk374: creator list never stuck empty — roster first, loading text, retries */
