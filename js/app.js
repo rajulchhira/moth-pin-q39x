@@ -3677,7 +3677,10 @@ function instructorBySlug(slug) {
 /* desk371: "Learners taught" starting figures set at the owner's request. `base` is what showed when
  * `from` learners were enrolled; every enrolment after that adds one (12 enrolled -> 15,001+).
  * Only these instructors; everyone else, and course learner counts, stay purely live. */
-const INSTRUCTOR_LEARNERS_TAUGHT = { "rehan-khan": { base: 15000, from: 11 } };
+const INSTRUCTOR_LEARNERS_TAUGHT = {
+  "rehan-khan": { base: 15000, from: 11 },
+  "anand-basu": { base: 200200, from: 0 } // desk372
+};
 function instructorLearnersTaught(slug, courses) {
   const start = INSTRUCTOR_LEARNERS_TAUGHT[slug];
   if (!start) return "";
@@ -13812,3 +13815,4 @@ else setTimeout(startPublicBootThenReveal, 0);
 /* cache-bust desk339: putMediaRemote accepts { signal } to cancel an upload */
 /* cache-bust desk366: staff saves never reset passwords or drop admins */
 /* cache-bust desk371: Rehan Khan learners taught 15,000+ and growing with enrolments */
+/* cache-bust desk372: Anand Basu learners taught 2,00,200+ and growing with enrolments */
