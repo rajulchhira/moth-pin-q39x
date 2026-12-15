@@ -67,13 +67,19 @@ function uid(prefix) {
 
 /**
  * desk375: every script is for a short video (Reels / Shorts) or a long one (YouTube).
- * Scripts saved before the split have no format: the script CRM's id says which it is
- * (factory_yt_* is long), anything else is short until the owner moves it.
+ * Scripts saved before the split have no format: posted_yt_* is long, anything else is
+ * short until the owner moves it.
  */
 export function scriptFormat(raw) {
   const f = String((raw && raw.format) || "").trim().toLowerCase();
   if (f === "short" || f === "long") return f;
-  return /^factory_yt_/.test(String((raw && raw.id) || "")) ? "long" : "short";
+  return /^posted_yt_/.test(postedItemId(raw && raw.id)) ? "long" : "short";
+}
+
+/** Ids and uploader of scripts posted by signed request; the first few were saved under older names. */
+export const POSTED_ACTOR = "studio@bizgarh.in";
+export function postedItemId(id) {
+  return String(id || "").trim().replace(/^factory_(reel|yt)_/, "posted_$1_");
 }
 
 export function normalizeStudioItem(raw, kind) {
@@ -88,13 +94,13 @@ export function normalizeStudioItem(raw, kind) {
     ? (source === "control" || source === "creator" || source === "migrated" ? source : "creator")
     : (source === "migrated" ? "migrated" : "creator");
   return {
-    id: String(raw.id || "").trim() || uid(kind === "scripts" ? "script" : "rec"),
+    id: postedItemId(raw.id) || uid(kind === "scripts" ? "script" : "rec"),
     name,
     size: Math.max(0, Math.floor(Number(raw.size) || 0)),
     mime: String(raw.mime || "application/octet-stream").trim().slice(0, 120),
     mediaKey,
     uploadedAt: String(raw.uploadedAt || new Date().toISOString()),
-    uploadedBy: normEmail(raw.uploadedBy),
+    uploadedBy: /^posted_/.test(postedItemId(raw.id)) ? POSTED_ACTOR : normEmail(raw.uploadedBy),
     source: allowedSource,
     readOnly: allowedSource === "control" || !!raw.readOnly,
     ...(kind === "scripts" ? { format: scriptFormat(raw) } : {})

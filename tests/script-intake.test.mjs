@@ -1,4 +1,4 @@
-/** Signed script intake: the script CRM drops scripts into a creator's Scripts page. */
+/** Signed script intake: scripts the owner posts land in a creator's Scripts page. */
 import test from "node:test";
 import assert from "node:assert/strict";
 import "./cloudflare-sockets-loader.mjs";
@@ -70,7 +70,7 @@ async function send(env, body, { ts = Date.now(), signBody, method = "POST", hea
   return { status: res.status, body: await res.json() };
 }
 
-const push = (over = {}) => ({ action: "push", creatorEmail: A, id: "factory_reel_235", name: "Ice cube theory", docx: DOCX(), ...over });
+const push = (over = {}) => ({ action: "push", creatorEmail: A, id: "posted_reel_235", name: "Ice cube theory", docx: DOCX(), ...over });
 
 test("unsigned, tampered, stale or wrongly signed requests are refused and store nothing", async () => {
   const env = await makeEnv();
@@ -90,14 +90,14 @@ test("creators list has active creators only, names and emails only", async () =
 
 test("a pushed script shows on the creator's Scripts page and downloads as Word", async () => {
   const env = await makeEnv();
-  assert.deepEqual((await send(env, push())).body, { ok: true, id: "factory_reel_235", replaced: false });
+  assert.deepEqual((await send(env, push())).body, { ok: true, id: "posted_reel_235", replaced: false });
   const cookie = staffCookie(A, "subadmin", false).split(";")[0];
   const get = (q) => studioApi({ env, params: {}, waitUntil() {}, request: new Request(`https://www.bizgarh.com/api/creator/studio?${q}`, { headers: { Cookie: cookie } }) });
   const list = await (await get(`creatorEmail=${A}`)).json();
   assert.equal(list.scripts.length, 1);
   assert.equal(list.scripts[0].name, "Ice cube theory.docx");
   assert.equal(list.scripts[0].readOnly, true);
-  const file = await get(`action=download&kind=scripts&id=factory_reel_235&creatorEmail=${A}`);
+  const file = await get(`action=download&kind=scripts&id=posted_reel_235&creatorEmail=${A}`);
   assert.equal(file.status, 200);
   assert.match(file.headers.get("Content-Type"), /wordprocessingml/);
   assert.equal(b64(await file.arrayBuffer()), DOCX());
@@ -111,14 +111,14 @@ test("sending again replaces the script; taking it back leaves Control's scripts
   assert.equal(again.body.replaced, true);
   let doc = (await readStudioDoc(env, A)).doc;
   assert.deepEqual(doc.scripts.map((s) => s.name), ["Ice cube theory v2.docx", "Own.pdf"]);
-  assert.equal([...env.MEDIA.objects.keys()].filter((k) => k.startsWith("creator-studio/factory_")).length, 1);
+  assert.equal([...env.MEDIA.objects.keys()].filter((k) => k.startsWith("creator-studio/posted_")).length, 1);
 
   assert.equal((await send(env, { action: "remove", creatorEmail: A, id: "script_own" })).status, 400);
-  assert.equal((await send(env, { action: "remove", creatorEmail: A, id: "factory_reel_235" })).body.removed, true);
-  assert.equal((await send(env, { action: "remove", creatorEmail: A, id: "factory_reel_235" })).body.removed, false);
+  assert.equal((await send(env, { action: "remove", creatorEmail: A, id: "posted_reel_235" })).body.removed, true);
+  assert.equal((await send(env, { action: "remove", creatorEmail: A, id: "posted_reel_235" })).body.removed, false);
   doc = (await readStudioDoc(env, A)).doc;
   assert.deepEqual(doc.scripts.map((s) => s.id), ["script_own"]);
-  assert.equal([...env.MEDIA.objects.keys()].filter((k) => k.startsWith("creator-studio/factory_")).length, 0);
+  assert.equal([...env.MEDIA.objects.keys()].filter((k) => k.startsWith("creator-studio/posted_")).length, 0);
 });
 
 test("bad ids, files and unknown creators are refused", async () => {
@@ -128,17 +128,17 @@ test("bad ids, files and unknown creators are refused", async () => {
   assert.equal((await send(env, push({ name: " " }))).body.code, "bad_input");
   assert.equal((await send(env, push({ creatorEmail: "nobody@bizgarh.in" }))).body.code, "creator_not_found");
   assert.equal((await send(env, push({ creatorEmail: "ed@bizgarh.in" }))).body.code, "creator_not_found");
-  assert.equal((await send(env, { action: "wipe", creatorEmail: A, id: "factory_reel_1" })).body.code, "bad_action");
+  assert.equal((await send(env, { action: "wipe", creatorEmail: A, id: "posted_reel_1" })).body.code, "bad_action");
   assert.equal(env.MEDIA.objects.size, 0);
 });
 
 test("desk375: reel scripts land in Short, YouTube scripts in Long, and a moved one stays put", async () => {
   const env = await makeEnv();
   await send(env, push());
-  await send(env, push({ id: "factory_yt_7", name: "Long one" }));
+  await send(env, push({ id: "posted_yt_7", name: "Long one" }));
   const formats = async () => Object.fromEntries((await readStudioDoc(env, A)).doc.scripts.map((r) => [r.id, r.format]));
-  assert.deepEqual(await formats(), { factory_yt_7: "long", factory_reel_235: "short" });
-  await updateStudioDoc(env, A, "admin@bizgarh.in", (d) => ({ ...d, scripts: d.scripts.map((r) => (r.id === "factory_yt_7" ? { ...r, format: "short" } : r)) }));
-  await send(env, push({ id: "factory_yt_7", name: "Long one v2" }));
-  assert.equal((await formats()).factory_yt_7, "short");
+  assert.deepEqual(await formats(), { posted_yt_7: "long", posted_reel_235: "short" });
+  await updateStudioDoc(env, A, "admin@bizgarh.in", (d) => ({ ...d, scripts: d.scripts.map((r) => (r.id === "posted_yt_7" ? { ...r, format: "short" } : r)) }));
+  await send(env, push({ id: "posted_yt_7", name: "Long one v2" }));
+  assert.equal((await formats()).posted_yt_7, "short");
 });

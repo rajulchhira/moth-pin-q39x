@@ -17,3 +17,5 @@ http://bizgarh.com/* https://www.bizgarh.com/:splat 301
 /help /contact 301
 /community /courses 301
 /c/* /rehan 200
+/tests/* /404 302
+/tools/* /404 302

@@ -1,26 +1,27 @@
 /**
- * POST /api/creator/script-intake — scripts arriving from the owner's script CRM.
+ * POST /api/creator/script-intake — scripts the owner posts by signed request.
  *
  * Body (signed, see _shared/script-intake.js):
  *   { action: "creators" }                                   → active creators (name + email)
- *   { action: "push", creatorEmail, id, name, docx }         → add / replace a factory script
- *   { action: "remove", creatorEmail, id }                   → take back a factory script
+ *   { action: "push", creatorEmail, id, name, docx }         → add / replace a posted script
+ *   { action: "remove", creatorEmail, id }                   → take back a posted script
  */
 
 import { injectEnv } from "../../_shared/adapt.js";
 import { readStaffDoc } from "../../_shared/catalog.js";
 import {
+  POSTED_ACTOR,
   assertCreatorExists,
   buildStudioMediaKey,
   deleteStudioMedia,
   normalizeStudioItem,
+  postedItemId,
   putStudioMedia,
   updateStudioDoc
 } from "../../_shared/creator-studio.js";
 import { isLuckyYadavStaff } from "../../_shared/lucky-yadav.js";
 import {
   DOCX_MIME,
-  INTAKE_ACTOR,
   INTAKE_ID,
   INTAKE_MAX_BYTES,
   INTAKE_PUBLIC_KEY,
@@ -68,7 +69,7 @@ async function pushScript(env, body, email, id) {
   let oldKey = "";
   let replaced = false;
   try {
-    await updateStudioDoc(env, email, INTAKE_ACTOR, (doc) => {
+    await updateStudioDoc(env, email, POSTED_ACTOR, (doc) => {
       const list = (doc.scripts || []).slice();
       const at = list.findIndex((r) => r.id === id);
       oldKey = at >= 0 ? list[at].mediaKey : "";
@@ -80,7 +81,7 @@ async function pushScript(env, body, email, id) {
         mime: DOCX_MIME,
         mediaKey,
         uploadedAt: new Date().toISOString(),
-        uploadedBy: INTAKE_ACTOR,
+        uploadedBy: POSTED_ACTOR,
         source: "control",
         readOnly: true,
         format: at >= 0 ? list[at].format : "" // new ones: short / long comes from the id
@@ -98,7 +99,7 @@ async function pushScript(env, body, email, id) {
 
 async function removeScript(env, email, id) {
   let oldKey = "";
-  await updateStudioDoc(env, email, INTAKE_ACTOR, (doc) => {
+  await updateStudioDoc(env, email, POSTED_ACTOR, (doc) => {
     const item = (doc.scripts || []).find((r) => r.id === id);
     oldKey = item ? item.mediaKey : "";
     if (!item) return { error: "Not found" };
@@ -129,7 +130,7 @@ export async function onRequest(context) {
   try {
     if (body.action === "creators") return await listCreators(env);
     const email = normEmail(body.creatorEmail || "");
-    const id = String(body.id || "");
+    const id = postedItemId(body.id);
     if (!INTAKE_ID.test(id)) return fail(400, "bad_id", "Invalid script id");
     // Taking a script back must still work after the creator's account was removed.
     if (body.action === "remove" && email.includes("@")) return await removeScript(env, email, id);

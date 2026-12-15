@@ -1,18 +1,17 @@
 /**
- * Signed script intake: the owner's script CRM (separate server) drops scripts into a
- * creator's Scripts page, the same place Control posts them.
+ * Signed script intake: scripts the owner posts land in a creator's Scripts page, the same
+ * place Control posts them.
  *
- * Auth is an Ed25519 signature, so no shared secret lives here: only that server holds the
+ * Auth is an Ed25519 signature, so no shared secret lives here: only the owner holds the
  * private key. Signed text is `${timestamp}.${raw request body}`; timestamps older than
- * 5 minutes are refused. Items it makes are always `factory_*`, and it can only replace or
+ * 5 minutes are refused. Items it makes are always `posted_*`, and it can only replace or
  * take back those, never a script Control or a creator added.
  */
 
 export const INTAKE_PUBLIC_KEY = "OjG7RHzQ47q2BMiGOv/hjOAQmv4flLhkRK8YdMXjo3k=";
 export const INTAKE_MAX_SKEW_MS = 5 * 60 * 1000;
 export const INTAKE_MAX_BYTES = 2 * 1024 * 1024;
-export const INTAKE_ACTOR = "script-crm@bizgarh.in";
-export const INTAKE_ID = /^factory_(reel|yt)_\d{1,9}$/;
+export const INTAKE_ID = /^posted_(reel|yt)_\d{1,9}$/;
 export const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
 export function fromBase64(text) {
