@@ -78,13 +78,22 @@ function creatorDirectory(staffRows) {
     }));
 }
 
-function scopedItems(actor, items) {
+/**
+ * desk373: Control opens Lucky's CRM as Owner with ?view=lucky. The owner keeps full rights, but the
+ * list is exactly the one Lucky gets. Only an owner can ask for it, and it only narrows what they see.
+ */
+function isLuckyView(actor, event) {
+  const qs = event.queryStringParameters || {};
+  return !!(actor && actor.isOwner && String(qs.view || "") === "lucky");
+}
+
+function scopedItems(actor, items, luckyView) {
   const list = Array.isArray(items) ? items : [];
   if (!actor) return [];
   // desk344: one row per video the creator uploaded (see isCreatorVideoRow).
-  if (actor.isOwner) return list.filter(isCreatorVideoRow);
+  if (actor.isOwner && !luckyView) return list.filter(isCreatorVideoRow);
   // Lucky / editors: every creator, but only videos the Main Admin moved past Under Review (desk342).
-  if (actor.isEditor || actor.isLucky) return list.filter(editorCanSee);
+  if (luckyView || actor.isEditor || actor.isLucky) return list.filter(editorCanSee);
   // desk336: creators see their own items only, without unsent cuts or internal admin feedback.
   if (actor.isCreator) return list.filter((x) => x.creatorEmail === actor.email && isCreatorVideoRow(x)).map(creatorSafeItem);
   return [];
@@ -117,6 +126,10 @@ async function handler(event) {
     if (!actor || !canAccessEditorCrm(actor)) {
       return socialJson(event, { ok: false, error: "Sign in as an editor, creator, or owner", code: "unauthorized" }, 401);
     }
+
+    const luckyView = isLuckyView(actor, event);
+    // desk373: a final the owner uploads from Lucky's CRM stays unassigned, so Lucky can keep working on it.
+    const assignTo = luckyView ? "" : actor.email;
 
     // Editors must not use this session for Control — role is enforced here and on /control UI.
     if (actor.isEditor === false && !actor.isOwner && !actor.isCreator) {
@@ -169,9 +182,9 @@ async function handler(event) {
       }
       const staffRes = await readStaffDoc(event.env).catch(() => null);
       const creators = creatorDirectory(staffRes && staffRes.doc && staffRes.doc.staff);
-      const items = scopedItems(actor, wf.doc.items);
+      const items = scopedItems(actor, wf.doc.items, luckyView);
       // desk342: Lucky's Under Review card still counts videos waiting for the admin (not in his list).
-      const itemStats = workflowStats(actor.isLucky || actor.isEditor ? wf.doc.items.filter(isCreatorVideoRow) : items);
+      const itemStats = workflowStats(luckyView || actor.isLucky || actor.isEditor ? wf.doc.items.filter(isCreatorVideoRow) : items);
       // desk336: one count per main status (Under Review / Editing / Client Review / Completed).
       const stats = {
         totalCreators: creators.length,
@@ -235,7 +248,7 @@ async function handler(event) {
           status: "post_review",
           raw: null,
           versions: [{ n: 1, videoUrl, name, note: String(body.note || "").trim().slice(0, 2000), uploadedAt: now, uploadedBy: actor.email }],
-          editorEmail: actor.email,
+          editorEmail: assignTo,
           createdAt: now,
           updatedAt: now
         });
@@ -259,7 +272,7 @@ async function handler(event) {
             next.feedback = null;
             next.creatorApproval = null;
             next.creatorDenial = null;
-            next.editorEmail = next.editorEmail || actor.email;
+            next.editorEmail = next.editorEmail || assignTo;
             next.updatedAt = now;
             logEvent(next, actor, "final_uploaded", { version: n, note: answered && answered.note ? `Revision for: ${answered.note}` : `“${name}”` });
             items[idx] = next;
@@ -270,7 +283,7 @@ async function handler(event) {
           logEvent(item, actor, "final_uploaded", { version: 1, note: "No raw recording linked" });
           return [item].concat(items);
         });
-        return socialJson(event, { ok: true, item: saved, items: scopedItems(actor, created.saved.items) });
+        return socialJson(event, { ok: true, item: saved, items: scopedItems(actor, created.saved.items, luckyView) });
       }
       let changed = null;
       const result = await updateWorkflowDoc(event.env, actor.email, (items) => {
@@ -302,7 +315,7 @@ async function handler(event) {
         item.feedback = null;
         item.creatorApproval = null;
         item.creatorDenial = null;
-        item.editorEmail = item.editorEmail || actor.email;
+        item.editorEmail = item.editorEmail || assignTo;
         item.updatedAt = new Date().toISOString();
         logEvent(item, actor, "final_uploaded", { version: n, note: answered && answered.note ? `Revision for: ${answered.note}` : "" });
         items[idx] = item;
@@ -312,7 +325,7 @@ async function handler(event) {
       if (result.stop) {
         return socialJson(event, { ok: false, error: result.stop.error, code: result.stop.code }, result.stop.status || 400);
       }
-      return socialJson(event, { ok: true, item: changed, items: scopedItems(actor, result.saved.items) });
+      return socialJson(event, { ok: true, item: changed, items: scopedItems(actor, result.saved.items, luckyView) });
     }
 
     // desk336: review actions. Admin: send_to_client / admin_feedback / complete.
@@ -438,7 +451,7 @@ async function handler(event) {
       if (result.stop) {
         return socialJson(event, { ok: false, error: result.stop.error, code: result.stop.code }, result.stop.status || 400);
       }
-      const visible = scopedItems(actor, result.saved.items);
+      const visible = scopedItems(actor, result.saved.items, luckyView);
       return socialJson(event, { ok: true, item: visible.find((x) => x.id === id) || null, items: visible });
     }
 
@@ -523,7 +536,7 @@ async function handler(event) {
           console.warn("[editor/workflow] raw recording not removed", rawToRemove.recordingId, err && err.message);
         }
       }
-      return socialJson(event, { ok: true, deleted: id, rawRemoved, items: scopedItems(actor, result.saved.items) });
+      return socialJson(event, { ok: true, deleted: id, rawRemoved, items: scopedItems(actor, result.saved.items, luckyView) });
     }
 
     return socialJson(event, { ok: false, error: "Method not allowed", code: "method" }, 405);

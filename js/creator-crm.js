@@ -895,7 +895,7 @@
     if (!STUDIO_VIEWS.has(view) || studioRefreshBusy) return;
     const s = session();
     if (!s || !s.email) return;
-    if (!isOwnerDesk() && usesLuckyStudio(s)) return; // Lucky Studio has its own views
+    if (usesLuckyStudio(s)) return; // Lucky Studio has its own views
     if (!(opts && opts.force) && studioBusy()) return;
     studioRefreshBusy = true;
     try {
@@ -2523,7 +2523,8 @@
   }
 
   function usesLuckyStudio(s) {
-    if (isOwnerDesk()) return false;
+    // desk373: Control → CRM → Lucky shows the very same studio Lucky gets on /creator.
+    if (isOwnerDesk()) return !!(window.LuckyStudio && LuckyStudio.mountOwner && LuckyStudio.isLucky(ownerMode.staff));
     if (document.documentElement.classList.contains("control-html")) return false;
     const staff = s || session();
     if (typeof AdminCore !== "undefined" && AdminCore.isLuckyYadavStaff) {
@@ -2799,6 +2800,12 @@
       return showLogin();
     }
     if (isOwnerDesk()) rememberOwnerView();
+    if (isOwnerDesk() && usesLuckyStudio(s)) {
+      renderOwnerBanner();
+      if (LuckyStudio.isActive()) LuckyStudio.render();
+      else LuckyStudio.mountOwner(ownerMode.host, ownerMode.staff);
+      return;
+    }
     // Lucky's custom desk owns the shell when active — keep standard Creator CRM untouched otherwise.
     if (usesLuckyStudio(s) && window.LuckyStudio && LuckyStudio.isActive && LuckyStudio.isActive()) {
       LuckyStudio.render();
@@ -5538,6 +5545,7 @@
   }
 
   function unmountOwnerDesk() {
+    if (window.LuckyStudio && LuckyStudio.unmountOwner) LuckyStudio.unmountOwner();
     if (ownerMode && ownerMode.host) {
       try { ownerMode.host.innerHTML = ""; } catch { /* ignore */ }
     }
@@ -6206,3 +6214,4 @@
 /* cache-bust desk359: Delete removes the raw recording too */
 /* cache-bust desk360: Approval & Review never stuck on Loading */
 /* cache-bust desk361: Cancel a raw video upload */
+/* cache-bust desk373: Control → CRM → Lucky opens his own Creator Studio */

@@ -143,7 +143,8 @@ test("creator.html loads Lucky Studio + editor-crm assets; New sub-admin form un
   assert.match(read("editor.html"), /Editor CRM/);
   assert.match(read("editor.html"), /\/js\/editor-crm\.js/);
   assert.doesNotMatch(read("editor.html"), /lucky-studio/);
-  assert.doesNotMatch(read("control.html"), /lucky-studio/);
+  // desk373: Control loads the studio too, so CRM → Lucky shows the same desk.
+  assert.match(read("control.html"), /\/js\/lucky-studio\.js/);
 
   const app = read("js/admin-app.js");
   assert.match(app, /New sub-admin/);
@@ -157,8 +158,8 @@ test("other staff still get standard Creator / Editor CRM layouts (Lucky gate is
   assert.match(creator, /label: "Creator Studio"/);
   assert.match(creator, /label: "Finance"/);
   assert.match(creator, /Content Production/);
-  // Lucky hand-off only when identity matches — owner desk never uses it.
-  assert.match(creator, /if \(isOwnerDesk\(\)\) return false/);
+  // Lucky hand-off only when identity matches — in Control too (desk373).
+  assert.match(creator, /LuckyStudio\.isLucky\(ownerMode\.staff\)/);
   assert.match(creator, /AdminCore\.isLuckyYadavStaff/);
 
   const editor = read("js/editor-crm.js");
@@ -270,7 +271,7 @@ test("desk319 cache-bust loads Lucky Studio assets on Creator", () => {
   assert.match(creator, /\/css\/lucky-studio\.css\?v=desk319/);
   assert.match(control, /\/js\/admin-core\.js\?v=desk319/);
   assert.match(control, /\/js\/admin-app\.js\?v=desk321/);
-  assert.doesNotMatch(control, /lucky-studio/);
+  assert.match(control, /\/js\/lucky-studio\.js/);
 });
 
 test("Creator CRM + Lucky Studio guard against shell flicker", () => {

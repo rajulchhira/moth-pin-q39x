@@ -150,7 +150,8 @@ async function handler(event) {
         }, 503);
       }
       const payload = withDownloadPaths(res.doc, creatorEmail);
-      if (recordingsGated(actor)) {
+      // desk373: the owner opening Lucky's CRM in Control (?view=lucky) gets the same gated list.
+      if (recordingsGated(actor) || (actor.isOwner && String(qs.view || "") === "lucky")) {
         const allowed = await luckyRecordingIds(event.env, creatorEmail);
         payload.recordings = (payload.recordings || []).filter((r) => allowed.has(r.id));
       }

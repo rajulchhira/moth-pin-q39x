@@ -72,8 +72,51 @@
     ].join("|");
   }
 
-  const $ = (sel, root) => (root || document).querySelector(sel);
-  const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+  const $ = (sel, root) => (root || (embed && embed.host) || document).querySelector(sel);
+  const $$ = (sel, root) => Array.from((root || (embed && embed.host) || document).querySelectorAll(sel));
+
+  /* ---------- desk373: the same studio inside Control (Sub-admins → CRM → Lucky) ----------
+   * Control owns the page's address (#crm/<email>) and theme, so while embedded the studio keeps
+   * its own "hash" here, paints inside the host and asks the server for Lucky's own list. */
+  let embed = null; // { host, staff, hash }
+  const EMBED_HASH_KEY = "luckyOwnerDeskHash";
+  const onControl = () => document.documentElement.classList.contains("control-html");
+
+  function currentHash() {
+    return String(embed ? embed.hash : location.hash || "").replace(/^#/, "").trim();
+  }
+
+  function setHash(next) {
+    if (!embed) { location.hash = next; return; }
+    embed.hash = String(next || "");
+    try { sessionStorage.setItem(EMBED_HASH_KEY, embed.hash); } catch { /* private mode */ }
+  }
+
+  function mountOwner(host, staff) {
+    if (!host || !onControl() || !isLucky(staff)) return false;
+    let hash = "";
+    try { hash = sessionStorage.getItem(EMBED_HASH_KEY) || ""; } catch { /* private mode */ }
+    embed = { host, staff, hash };
+    active = true;
+    lastPaintKey = "";
+    const desk = host.querySelector(".owner-crm-desk");
+    if (desk) desk.classList.add("lucky-studio-desk");
+    ensureHandlers();
+    startLive();
+    renderShell({ force: true });
+    refreshData()
+      .then(() => { if (active) renderShell({ force: true }); })
+      .catch(() => {});
+    return true;
+  }
+
+  function unmountOwner() {
+    if (!embed) return;
+    closeVideoPreview();
+    embed = null;
+    active = false;
+    lastPaintKey = "";
+  }
 
   function esc(s) {
     return String(s == null ? "" : s)
@@ -89,6 +132,7 @@
   }
 
   function session() {
+    if (embed) return embed.staff;
     if (typeof AdminCore !== "undefined" && AdminCore.session) return AdminCore.session();
     try { return JSON.parse(localStorage.getItem("tradeshalaStaffSession") || "null"); } catch { return null; }
   }
@@ -172,6 +216,7 @@
   }
 
   function getTheme() {
+    if (onControl()) return document.documentElement.getAttribute("data-control-theme") === "dark" ? "dark" : "light";
     try {
       return localStorage.getItem(THEME_KEY) === "light" ? "light" : "dark";
     } catch {
@@ -180,6 +225,7 @@
   }
 
   function applyTheme(theme) {
+    if (onControl()) return; // Control (and the CRM host) own the theme there
     const next = theme === "light" ? "light" : "dark";
     const bg = next === "light" ? "#eef8ff" : "#0c1834";
     try { localStorage.setItem(THEME_KEY, next); } catch { /* ignore */ }
@@ -218,20 +264,20 @@
   }
 
   function currentUploadEmail() {
-    return parseUploadHash(location.hash);
+    return parseUploadHash(currentHash());
   }
 
   function openUploadCreator(email) {
     const mail = String(email || "").trim().toLowerCase();
     if (!mail) return;
     withHashRenderLock(() => {
-      location.hash = "uploads/" + encodeURIComponent(mail);
+      setHash("uploads/" + encodeURIComponent(mail));
       renderShell({ force: true });
     });
   }
 
   function currentView() {
-    const h = String(location.hash || "").replace(/^#/, "").trim();
+    const h = currentHash();
     if (parseCreatorHash(h)) return "creator-detail";
     if (parseUploadHash(h)) return "upload-detail";
     if (NAV.some((n) => n.id === h && n.id !== "theme")) return h;
@@ -239,7 +285,7 @@
   }
 
   function currentCreatorEmail() {
-    return parseCreatorHash(location.hash);
+    return parseCreatorHash(currentHash());
   }
 
   function goView(id) {
@@ -257,7 +303,7 @@
       return;
     }
     withHashRenderLock(() => {
-      location.hash = next;
+      setHash(next);
       renderShell({ force: true });
     });
   }
@@ -266,14 +312,14 @@
     const mail = String(email || "").trim().toLowerCase();
     if (!mail) return;
     withHashRenderLock(() => {
-      location.hash = "creator/" + encodeURIComponent(mail);
+      setHash("creator/" + encodeURIComponent(mail));
       renderShell({ force: true });
     });
   }
 
   async function fetchCreatorStudio(email) {
     const mail = String(email || "").trim().toLowerCase();
-    const res = await fetch(`/api/creator/studio?creatorEmail=${encodeURIComponent(mail)}`, {
+    const res = await fetch(`/api/creator/studio?creatorEmail=${encodeURIComponent(mail)}${onControl() ? "&view=lucky" : ""}`, {
       method: "GET",
       credentials: "same-origin",
       cache: "no-store",
@@ -580,7 +626,7 @@
       headers: { "Content-Type": "application/json", Accept: "application/json" }
     };
     if (body != null && method !== "GET") opts.body = JSON.stringify(body);
-    const res = await fetch("/api/editor/workflow", opts);
+    const res = await fetch("/api/editor/workflow" + (onControl() ? "?view=lucky" : ""), opts);
     const data = await res.json().catch(() => ({}));
     data.status = res.status;
     return data;
@@ -676,7 +722,7 @@
           }
           return `<button type="button" class="lucky-nav-btn ${n.id === view ? "on" : ""}" data-lucky-nav="${esc(n.id)}"><span class="lucky-nav-ico" aria-hidden="true">${navIcon(n.icon)}</span><span class="lucky-nav-label">${esc(n.label)}</span></button>`;
         }).join("")}
-        <button type="button" class="lucky-nav-btn" data-lucky-nav="logout"><span class="lucky-nav-ico" aria-hidden="true">${navIcon("logout")}</span><span class="lucky-nav-label">Logout</span></button>
+        <button type="button" class="lucky-nav-btn" ${embed ? "data-owner-crm-back" : `data-lucky-nav="logout"`}><span class="lucky-nav-ico" aria-hidden="true">${navIcon("logout")}</span><span class="lucky-nav-label">${embed ? "Back to list" : "Logout"}</span></button>
       </div>
     </div>`;
   }
@@ -1220,7 +1266,7 @@
       return;
     }
     applyTheme(getTheme());
-    document.body.classList.add("lucky-studio-body");
+    if (!embed) document.body.classList.add("lucky-studio-body");
     setPublicSiteVisible(false);
     setSideBrand();
     const view = currentView();
@@ -1292,7 +1338,7 @@
         return;
       }
       const themeBtn = e.target.closest(".crm-theme-toggle");
-      if (themeBtn && themeBtn.closest(".lucky-studio-nav")) {
+      if (themeBtn && !embed && themeBtn.closest(".lucky-studio-nav")) {
         e.preventDefault();
         e.stopPropagation();
         const opt = e.target.closest(".crm-theme-opt");
@@ -1444,7 +1490,7 @@
       selectDetailTab(order[next], true);
     });
     window.addEventListener("hashchange", () => {
-      if (!active || !session()) return;
+      if (!active || embed || !session()) return; // Control owns the hash when embedded
       if (hashRenderLock) return; // goView already painted once
       renderShell({ force: true });
     });
@@ -1499,7 +1545,7 @@
     active = true;
     ensureHandlers();
     startLive();
-    document.body.classList.add("lucky-studio-body");
+    if (!embed) document.body.classList.add("lucky-studio-body");
     setPublicSiteVisible(false);
     setSideBrand();
     // First mount: paint immediately, then refresh workflow once.
@@ -1528,6 +1574,8 @@
 
   window.LuckyStudio = {
     activate,
+    mountOwner,
+    unmountOwner,
     deactivate,
     render: renderShell,
     refresh: refreshData,
@@ -1562,3 +1610,4 @@
 /* cache-bust desk356: new dashboard cards, no snapshot */
 /* cache-bust desk363: creator name heading in Editing Queue */
 /* cache-bust desk364: creator name in the middle of each Editing Queue row */
+/* cache-bust desk373: the same studio opens inside Control → CRM → Lucky */
