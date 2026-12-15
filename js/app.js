@@ -3674,9 +3674,18 @@ function instructorBySlug(slug) {
   if (stock && instructorEditFor(stock.name).hidden) return null;
   return stock || null;
 }
-/* desk371: "Learners taught" figures set by hand at the owner's request, shown instead of the live enrolment sum.
- * Only the instructor page / list use these; course learner counts stay live. */
-const INSTRUCTOR_LEARNERS_TAUGHT = { "rehan-khan": "15,000+" };
+/* desk371: "Learners taught" starting figures set at the owner's request. `base` is what showed when
+ * `from` learners were enrolled; every enrolment after that adds one (12 enrolled -> 15,001+).
+ * Only these instructors; everyone else, and course learner counts, stay purely live. */
+const INSTRUCTOR_LEARNERS_TAUGHT = { "rehan-khan": { base: 15000, from: 11 } };
+function instructorLearnersTaught(slug, courses) {
+  const start = INSTRUCTOR_LEARNERS_TAUGHT[slug];
+  if (!start) return "";
+  // Real enrolments only: never the placeholder count a course shows before live counts load.
+  const counts = getLearnerCountsDoc().counts || {};
+  const live = courses.reduce((n, c) => n + Math.max(0, Number(counts[c.id]) || 0), 0);
+  return formatLearnerCount(start.base + Math.max(0, live - start.from)) + "+";
+}
 function instructorPack(name) {
   const list = typeof allMentors === "function" ? allMentors() : MENTORS;
   const m = list.find((x) => x.name === name) || MENTORS.find((x) => x.name === name) || { name, role: "Mentor", tag: "Desk" };
@@ -3696,7 +3705,7 @@ function instructorPack(name) {
     company: saved.company || "Bizgarh",
     years: saved.years || "8+",
     // Prefer live PAID/enroll sum once KV counts hydrated; else seed pack / course seed.
-    learners: INSTRUCTOR_LEARNERS_TAUGHT[m._slug] || INSTRUCTOR_LEARNERS_TAUGHT[instructorSlug(m.name)] || ((__learnerCountsHydrated || fromCourses > 0)
+    learners: instructorLearnersTaught(m._slug, courses) || instructorLearnersTaught(instructorSlug(m.name), courses) || ((__learnerCountsHydrated || fromCourses > 0)
       ? (fromCourses > 0 ? liveLearners : (__learnerCountsHydrated ? "0" : (saved.learners || "1,200")))
       : (saved.learners || (fromCourses ? liveLearners : "1,200"))),
     topRated: Object.prototype.hasOwnProperty.call(saved, "topRated") ? !!saved.topRated : fromCourses > 20000,
@@ -13802,4 +13811,4 @@ else setTimeout(startPublicBootThenReveal, 0);
 /* cache-bust desk316: Lucky Yadav Creator Studio (Lucky-only desk) */
 /* cache-bust desk339: putMediaRemote accepts { signal } to cancel an upload */
 /* cache-bust desk366: staff saves never reset passwords or drop admins */
-/* cache-bust desk371: Rehan Khan learners taught 15,000+ */
+/* cache-bust desk371: Rehan Khan learners taught 15,000+ and growing with enrolments */
