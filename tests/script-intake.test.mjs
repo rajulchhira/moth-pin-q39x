@@ -131,3 +131,14 @@ test("bad ids, files and unknown creators are refused", async () => {
   assert.equal((await send(env, { action: "wipe", creatorEmail: A, id: "factory_reel_1" })).body.code, "bad_action");
   assert.equal(env.MEDIA.objects.size, 0);
 });
+
+test("desk375: reel scripts land in Short, YouTube scripts in Long, and a moved one stays put", async () => {
+  const env = await makeEnv();
+  await send(env, push());
+  await send(env, push({ id: "factory_yt_7", name: "Long one" }));
+  const formats = async () => Object.fromEntries((await readStudioDoc(env, A)).doc.scripts.map((r) => [r.id, r.format]));
+  assert.deepEqual(await formats(), { factory_yt_7: "long", factory_reel_235: "short" });
+  await updateStudioDoc(env, A, "admin@bizgarh.in", (d) => ({ ...d, scripts: d.scripts.map((r) => (r.id === "factory_yt_7" ? { ...r, format: "short" } : r)) }));
+  await send(env, push({ id: "factory_yt_7", name: "Long one v2" }));
+  assert.equal((await formats()).factory_yt_7, "short");
+});

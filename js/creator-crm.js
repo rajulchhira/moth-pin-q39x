@@ -564,7 +564,8 @@
         size: item.size,
         mime: item.mime,
         mediaKey: item.mediaKey,
-        source: item.source || undefined
+        source: item.source || undefined,
+        format: item.format || undefined
       })
     });
     const data = await res.json().catch(() => ({}));
@@ -581,6 +582,24 @@
       loaded: true
     });
     return data;
+  }
+
+  /** desk375: owner moves a script between Short and Long Video Scripts. */
+  async function moveRemoteScript(staffEmail, id, format) {
+    const res = await fetch("/api/creator/studio", {
+      method: "PATCH",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ creatorEmail: studioEmailKey(staffEmail), id, format })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || "Could not move the script");
+    remoteStudioCache.set(studioEmailKey(staffEmail), {
+      scripts: Array.isArray(data.scripts) ? data.scripts : [],
+      recordings: Array.isArray(data.recordings) ? data.recordings : [],
+      updatedAt: data.updatedAt || "",
+      loaded: true
+    });
   }
 
   async function deleteRemoteStudioItem(kind, staffEmail, id) {
@@ -771,6 +790,26 @@
     return studioRealRows(STUDIO_SCRIPTS_KEY, email);
   }
 
+  /* desk375: Scripts is two pages — Short Video Scripts and Long Video Scripts. */
+  const SCRIPT_VIEWS = {
+    scripts: { format: "short", title: "Short Video Scripts", other: "Long" },
+    "long-scripts": { format: "long", title: "Long Video Scripts", other: "Short" }
+  };
+
+  function isScriptsView(view) {
+    return Object.prototype.hasOwnProperty.call(SCRIPT_VIEWS, view);
+  }
+
+  function scriptsPage() {
+    return SCRIPT_VIEWS[isScriptsView(currentView()) ? currentView() : "scripts"];
+  }
+
+  /** The scripts of the page on screen (short or long). */
+  function pageScripts(email) {
+    const { format } = scriptsPage();
+    return studioScripts(email).filter((r) => (r.format === "long" ? "long" : "short") === format);
+  }
+
   function studioRecordings(email) {
     const remote = remoteStudioCached(email);
     if (remote.loaded) return remote.recordings.slice();
@@ -862,14 +901,14 @@
    * Re-fetch while a studio view is open (every 10s, on focus, and right after opening it)
    * and repaint only when the data actually changed, so uploads/deletes from Control,
    * the creator, or editors show up without a page refresh. */
-  const STUDIO_VIEWS = new Set(["scripts", "recording-submissions", "editing-queue", "content-library", "review-approval"]);
+  const STUDIO_VIEWS = new Set(["scripts", "long-scripts", "recording-submissions", "editing-queue", "content-library", "review-approval"]);
   let studioRefreshBusy = false;
 
   function studioFingerprint(view, email) {
-    if (view === "scripts" || view === "recording-submissions") {
+    if (isScriptsView(view) || view === "recording-submissions") {
       const c = remoteStudioCached(email);
-      const rows = view === "scripts" ? c.scripts : c.recordings;
-      return (c.loaded ? "1" : "0") + "|" + (rows || []).map((r) => r.id).join(",");
+      const rows = isScriptsView(view) ? c.scripts : c.recordings;
+      return (c.loaded ? "1" : "0") + "|" + (rows || []).map((r) => r.id + (r.format || "")).join(",");
     }
     const wf = workflowCached(email);
     return (wf.loaded ? "1" : "0") + "|" + (wf.items || []).map((x) => `${x.id}:${x.status}:${x.updatedAt}`).join(",");
@@ -900,7 +939,7 @@
     studioRefreshBusy = true;
     try {
       const before = studioFingerprint(view, s.email);
-      if (view === "scripts" || view === "recording-submissions") await fetchRemoteStudio(s.email);
+      if (isScriptsView(view) || view === "recording-submissions") await fetchRemoteStudio(s.email);
       else await fetchWorkflowFor(s.email);
       if (currentView() !== view || session()?.email !== s.email) return;
       if (studioFingerprint(view, s.email) !== before && !studioBusy()) renderView(view);
@@ -1085,8 +1124,8 @@
     if (!rows.length) {
       const empty = kind === "scripts"
         ? (canOwnerPostScripts()
-          ? "No scripts yet — post a PDF or Word file for this creator."
-          : "No scripts yet — the Bizgarh team will share files here.")
+          ? `No ${scriptsPage().format} video scripts yet — post a PDF or Word file for this creator.`
+          : `No ${scriptsPage().format} video scripts yet — the Bizgarh team will share files here.`)
         : kind === "study"
           ? "No study materials yet — drop a PDF, DOC, or image to get started."
           : "No files yet — drop a video to get started.";
@@ -1104,6 +1143,9 @@
       const viewBtn = kind === "scripts"
         ? `<button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-studio-view data-id="${esc(r.id)}" data-name="${esc(r.name)}"${dlPath}>View</button>`
         : "";
+      const moveBtn = kind === "scripts" && canOwnerPostScripts()
+        ? `<button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-script-move="${r.format === "long" ? "short" : "long"}" data-id="${esc(r.id)}">Move to ${scriptsPage().other}</button>`
+        : "";
       return `<li class="crm-file-row" data-studio-row="${esc(r.id)}">
         <div class="crm-file-meta">
           <b title="${esc(r.name)}">${esc(r.name)}</b>
@@ -1112,6 +1154,7 @@
         <div class="crm-file-actions">
           ${viewBtn}
           <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-studio-dl="${esc(kind)}" data-id="${esc(r.id)}" data-name="${esc(r.name)}"${dlPath}>Download</button>
+          ${moveBtn}
           ${delBtn}
         </div>
       </li>`;
@@ -1120,7 +1163,7 @@
 
   function renderScripts(root, s) {
     const cached = remoteStudioCached(s.email);
-    const rows = studioScripts(s.email);
+    const rows = pageScripts(s.email);
     const ownerPost = canOwnerPostScripts();
     const uploadBlock = ownerPost
       ? `${dropzoneHTML("scripts", SCRIPT_ACCEPT, SCRIPT_HINT, { multiple: true })}
@@ -1131,7 +1174,7 @@
       <section class="crm-section">
         <div class="crm-section-head">
           <div>
-            <h3>Scripts</h3>
+            <h3>${scriptsPage().title}</h3>
             <p>${esc(SCRIPTS_LEAD)}</p>
           </div>
           <span class="crm-studio-count">${cached.loaded ? rows.length : "…"} file${rows.length === 1 ? "" : "s"}</span>
@@ -1142,7 +1185,7 @@
     </div>`;
     if (!cached.loaded) {
       fetchRemoteStudio(s.email)
-        .then(() => { if (session()?.email === s.email && currentView() === "scripts") renderScripts(root, s); })
+        .then(() => { if (session()?.email === s.email && isScriptsView(currentView())) renderScripts(root, s); })
         .catch(() => {
           const panel = $("#crmStudioScriptsList");
           if (panel) panel.innerHTML = `<div class="crm-file-empty">Could not load scripts. Refresh and try again.</div>`;
@@ -2113,6 +2156,7 @@
       paintScriptPending(`${tooBig.name || "File"} is too large — max ${Math.round(maxBytes / (1024 * 1024))} MB.`);
       return;
     }
+    const { format } = scriptsPage(); // the page the files were dropped on, even if the owner moves on
     // Swap the "ready to post" row for one progress row per script.
     pendingScriptFiles = [];
     const pendingWrap = $(".crm-studio-script-pending-wrap");
@@ -2131,13 +2175,14 @@
         size: f.size || 0,
         mime: logicalMime,
         mediaKey,
-        source: "control"
+        source: "control",
+        format
       });
       paintStudioList("scripts", staff);
     }, 3);
     await fetchRemoteStudio(staff.email).catch(() => {});
     const failed = entries.filter((e) => e.state === "error");
-    if (currentView() === "scripts") renderScripts(rootForStudio(), staff);
+    if (isScriptsView(currentView())) renderScripts(rootForStudio(), staff);
     if (failed.length) {
       const msg = `${failed.length} script${failed.length === 1 ? "" : "s"} failed: ${failed.map((e) => `${e.name} (${e.error})`).join(", ")}`;
       const status = $("#crmStudioScriptStatus");
@@ -2150,7 +2195,7 @@
   function paintStudioList(kind, staff) {
     const list = $(kind === "scripts" ? "#crmStudioScriptsList" : "#crmStudioRecordingsList");
     if (!list) return;
-    const rows = kind === "scripts" ? studioScripts(staff.email) : studioRecordings(staff.email);
+    const rows = kind === "scripts" ? pageScripts(staff.email) : studioRecordings(staff.email);
     list.innerHTML = fileListHTML(kind, rows);
     const count = list.closest(".crm-section")?.querySelector(".crm-studio-count");
     if (count) count.textContent = `${rows.length} file${rows.length === 1 ? "" : "s"}`;
@@ -2595,7 +2640,8 @@
         label: "Creator Studio",
         icon: "clapper",
         items: [
-          { id: "scripts", label: "Scripts" },
+          { id: "scripts", label: "Short Video Scripts" },
+          { id: "long-scripts", label: "Long Video Scripts" },
           { id: "recording-submissions", label: "Recording Submissions" },
           { id: "editing-queue", label: "Editing Queue" },
           { id: "content-library", label: "Content Library" }
@@ -2824,14 +2870,14 @@
     const title = $("#crmPageTitle", scopeRoot);
     const sub = $("#crmPageSub", scopeRoot);
     const nav = findNavItem(view);
-    const label = nav?.label || "Dashboard";
+    const label = isScriptsView(view) ? "Scripts" : (nav?.label || "Dashboard"); // the card says Short / Long
     if (title) title.textContent = label;
     if (sub) {
       if (view === "dashboard") sub.textContent = "Creator-scoped metrics for your classrooms";
       else if (view === "analytics") sub.textContent = "Student and revenue analytics with spreadsheet detail sheets";
       else if (view === "students") sub.textContent = "Full student roster — open any row for the complete profile";
       else if (view === "profile") sub.textContent = "Display name · locked ID/referral · social API connect";
-      else if (view === "scripts") sub.textContent = ""; // the one Scripts line lives in the card
+      else if (isScriptsView(view)) sub.textContent = ""; // the one Scripts line lives in the card
       else if (view === "recording-submissions") sub.textContent = "Drop raw video takes for the editing desk";
       else if (view === "editing-queue") sub.textContent = "View status for each cut — team updates the queue";
       else if (view === "content-library") sub.textContent = "Approved videos, captions, and PDF attachments";
@@ -3649,7 +3695,7 @@
     if (view === "students") return renderStudents(root, s);
     // Studio views paint from cache instantly, then re-check the server in the background.
     if (STUDIO_VIEWS.has(view)) setTimeout(() => refreshStudioView(), 0);
-    if (view === "scripts") return renderScripts(root, s);
+    if (isScriptsView(view)) return renderScripts(root, s);
     if (view === "recording-submissions") return renderRecordings(root, s);
     if (view === "editing-queue") return renderEditingQueue(root, s);
     if (view === "content-library") return renderContentLibrary(root, s);
@@ -5947,6 +5993,17 @@
           dl.getAttribute("data-name"),
           dl.getAttribute("data-download-path")
         );
+        return;
+      }
+      const move = t.closest("[data-script-move]");
+      if (move) {
+        e.preventDefault();
+        const s = session();
+        if (!s || move.disabled) return;
+        move.disabled = true;
+        moveRemoteScript(s.email, move.getAttribute("data-id"), move.getAttribute("data-script-move"))
+          .then(() => paintStudioList("scripts", s))
+          .catch((err) => { move.disabled = false; alert(err.message || "Could not move the script"); });
         return;
       }
       const del = t.closest("[data-studio-del]");

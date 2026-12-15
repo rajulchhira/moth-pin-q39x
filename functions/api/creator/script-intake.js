@@ -82,7 +82,8 @@ async function pushScript(env, body, email, id) {
         uploadedAt: new Date().toISOString(),
         uploadedBy: INTAKE_ACTOR,
         source: "control",
-        readOnly: true
+        readOnly: true,
+        format: at >= 0 ? list[at].format : "" // new ones: short / long comes from the id
       }, "scripts");
       if (at >= 0) list.splice(at, 1);
       return { ...doc, scripts: [item, ...list] };

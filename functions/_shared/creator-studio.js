@@ -65,6 +65,17 @@ function uid(prefix) {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+/**
+ * desk375: every script is for a short video (Reels / Shorts) or a long one (YouTube).
+ * Scripts saved before the split have no format: the script CRM's id says which it is
+ * (factory_yt_* is long), anything else is short until the owner moves it.
+ */
+export function scriptFormat(raw) {
+  const f = String((raw && raw.format) || "").trim().toLowerCase();
+  if (f === "short" || f === "long") return f;
+  return /^factory_yt_/.test(String((raw && raw.id) || "")) ? "long" : "short";
+}
+
 export function normalizeStudioItem(raw, kind) {
   if (!raw || typeof raw !== "object") return null;
   const mediaKey = String(raw.mediaKey || "").trim().replace(/^\/+/, "");
@@ -85,7 +96,8 @@ export function normalizeStudioItem(raw, kind) {
     uploadedAt: String(raw.uploadedAt || new Date().toISOString()),
     uploadedBy: normEmail(raw.uploadedBy),
     source: allowedSource,
-    readOnly: allowedSource === "control" || !!raw.readOnly
+    readOnly: allowedSource === "control" || !!raw.readOnly,
+    ...(kind === "scripts" ? { format: scriptFormat(raw) } : {})
   };
 }
 
@@ -252,6 +264,7 @@ export function publicStudioItem(row) {
     uploadedBy: row.uploadedBy,
     source: row.source,
     readOnly: !!row.readOnly,
+    ...(row.format ? { format: row.format } : {}),
     // Authz'd download URL — not the raw R2 key.
     downloadPath: null
   };

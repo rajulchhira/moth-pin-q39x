@@ -4,10 +4,11 @@
  * GET    /api/creator/studio?creatorEmail= — list scripts + recordings (scoped)
  * GET    /api/creator/studio?action=download&kind=&id=&creatorEmail= — authz'd stream
  * POST   /api/creator/studio — register an uploaded mediaKey (after /api/media PUT)
+ * PATCH  /api/creator/studio — move a script between Short and Long (owner only)
  * DELETE /api/creator/studio — remove an item (Lucky never; control scripts owner-only)
  *
  * Auth: HttpOnly bg_staff cookie. Lucky/owner read any creator; creators only self.
- * Lucky cannot POST/DELETE.
+ * Lucky cannot POST/PATCH/DELETE.
  */
 
 import { injectEnv, toEvent, fromResult } from "../../_shared/adapt.js";
@@ -203,7 +204,8 @@ async function handler(event) {
         uploadedAt: body.uploadedAt || new Date().toISOString(),
         uploadedBy: actor.email,
         source,
-        readOnly: source === "control"
+        readOnly: source === "control",
+        format: body.format
       }, kind);
       if (!item) {
         return socialJson(event, { ok: false, error: "Invalid studio item (mediaKey must be creator-studio/...)", code: "bad_input" }, 400);
@@ -246,6 +248,29 @@ async function handler(event) {
         queueError,
         ...payload
       });
+    }
+
+    // desk375: the owner moves a script between Short and Long Video Scripts.
+    if (event.httpMethod === "PATCH") {
+      const body = parseJsonBody(event) || {};
+      const creatorEmail = normEmail(body.creatorEmail || "");
+      const id = String(body.id || "").trim();
+      const format = String(body.format || "").trim().toLowerCase();
+      if (!canPostScript(actor, creatorEmail)) {
+        return socialJson(event, { ok: false, error: "Only Control owners can move scripts", code: "forbidden" }, 403);
+      }
+      if (!id || (format !== "short" && format !== "long")) {
+        return socialJson(event, { ok: false, error: "Script id and format (short or long) required", code: "bad_input" }, 400);
+      }
+      const result = await updateStudioDoc(event.env, creatorEmail, actor.email, (current) => {
+        const list = current.scripts || [];
+        if (!list.some((r) => r.id === id)) return { error: "Not found", code: "not_found", status: 404 };
+        return { ...current, scripts: list.map((r) => (r.id === id ? { ...r, format } : r)) };
+      });
+      if (result.stop) {
+        return socialJson(event, { ok: false, error: result.stop.error, code: result.stop.code }, result.stop.status);
+      }
+      return socialJson(event, { ok: true, creatorEmail, moved: id, ...withDownloadPaths(result.saved, creatorEmail) });
     }
 
     if (event.httpMethod === "DELETE") {

@@ -56,7 +56,7 @@
       view || "",
       detailEmail,
       view === "upload-detail" ? currentUploadEmail() : "",
-      pack ? `${(pack.scripts || []).length}:${(pack.recordings || []).length}:${pack.loaded ? 1 : 0}:${pack.error || ""}` : "",
+      pack ? `${(pack.scripts || []).length}:${(pack.longScripts || []).length}:${(pack.recordings || []).length}:${pack.loaded ? 1 : 0}:${pack.error || ""}` : "",
       cache.loaded ? "1" : "0",
       cache.error || "",
       (cache.items || []).length,
@@ -331,8 +331,10 @@
       err.status = res.status;
       throw err;
     }
+    const scripts = Array.isArray(data.scripts) ? data.scripts : [];
     const pack = {
-      scripts: Array.isArray(data.scripts) ? data.scripts : [],
+      scripts: scripts.filter((r) => r.format !== "long"), // desk375: short video scripts
+      longScripts: scripts.filter((r) => r.format === "long"),
       recordings: Array.isArray(data.recordings) ? data.recordings : [],
       loaded: true
     };
@@ -362,12 +364,12 @@
   const SCRIPTS_LINE = "Scripts are provided by the Bizgarh team and are available for viewing and downloading only.";
   const RECORDINGS_LINE = "Raw videos the Main Admin moved to Editing — preview and download, then edit."; // desk342
   // UI state survives data refreshes; reset when Lucky opens a different creator.
-  let detailUi = { email: "", tab: "scripts", q: "", limit: { scripts: DETAIL_PAGE, recordings: DETAIL_PAGE } };
+  let detailUi = { email: "", tab: "scripts", q: "", limit: { scripts: DETAIL_PAGE, longScripts: DETAIL_PAGE, recordings: DETAIL_PAGE } };
   let detailSearchTimer = 0;
 
   function detailState(email) {
     if (detailUi.email !== email) {
-      detailUi = { email, tab: "scripts", q: "", limit: { scripts: DETAIL_PAGE, recordings: DETAIL_PAGE } };
+      detailUi = { email, tab: "scripts", q: "", limit: { scripts: DETAIL_PAGE, longScripts: DETAIL_PAGE, recordings: DETAIL_PAGE } };
     }
     return detailUi;
   }
@@ -378,7 +380,7 @@
 
   function detailRows(pack, kind) {
     const all = (pack && pack[kind]) || [];
-    if (kind !== "scripts" || !detailUi.q) return all;
+    if (kind === "recordings" || !detailUi.q) return all;
     const q = detailUi.q.toLowerCase();
     return all.filter((r) => String(r.name || "").toLowerCase().includes(q));
   }
@@ -390,7 +392,7 @@
   function luckyFileRowHTML(kind, r) {
     const href = r.downloadPath || "#";
     const badge = r.source === "control" || r.readOnly ? `<span class="lucky-file-badge">Control</span>` : "";
-    const view = kind === "scripts"
+    const view = kind !== "recordings"
       ? `<button type="button" class="lucky-file-btn" data-lucky-script-view data-id="${esc(r.id)}" data-name="${esc(r.name)}" data-download-path="${esc(r.downloadPath || "")}">View</button>`
       : `<button type="button" class="lucky-file-btn" data-lucky-video-view data-name="${esc(r.name)}" data-src="${esc(r.downloadPath ? withQuery(r.downloadPath, "download=0") : "")}">Preview</button>`;
     return `<li class="lucky-file-row">
@@ -416,13 +418,13 @@
     const total = ((pack && pack[kind]) || []).length;
     const rows = sortNewest(detailRows(pack, kind));
     if (!total) {
-      return `<p class="ed-empty lucky-creator-empty">${kind === "scripts" ? "No scripts for this creator yet." : "No videos ready for editing yet. They appear here once the Main Admin moves them to Editing."}</p>`;
+      return `<p class="ed-empty lucky-creator-empty">${kind !== "recordings" ? `No ${kind === "longScripts" ? "long" : "short"} video scripts for this creator yet.` : "No videos ready for editing yet. They appear here once the Main Admin moves them to Editing."}</p>`;
     }
     if (!rows.length) {
       return `<p class="ed-empty lucky-creator-empty">No scripts match “${esc(detailUi.q)}”.</p>`;
     }
     const limit = Math.min(detailUi.limit[kind] || DETAIL_PAGE, rows.length);
-    const status = kind === "scripts" && detailUi.q
+    const status = kind !== "recordings" && detailUi.q
       ? `<p class="lucky-list-status">${rows.length} of ${total} scripts match</p>`
       : "";
     return `${status}<ul class="lucky-file-list" data-lucky-list="${esc(kind)}">${rows.slice(0, limit).map((r) => luckyFileRowHTML(kind, r)).join("")}</ul>
@@ -435,7 +437,7 @@
       return `<p class="ed-lead">${esc(RECORDINGS_LINE)}</p>
         <div data-lucky-list-wrap="recordings">${luckyListHTML("recordings", pack)}</div>`;
     }
-    const search = (pack.scripts || []).length
+    const search = (pack[tab] || []).length
       ? `<div class="lucky-search">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
           <input type="search" data-lucky-script-search placeholder="Search scripts by name" aria-label="Search scripts" value="${esc(detailUi.q)}" autocomplete="off">
@@ -443,7 +445,7 @@
       : "";
     return `<p class="ed-lead">${esc(SCRIPTS_LINE)}</p>
       ${search}
-      <div data-lucky-list-wrap="scripts">${luckyListHTML("scripts", pack)}</div>`;
+      <div data-lucky-list-wrap="${esc(tab)}">${luckyListHTML(tab, pack)}</div>`;
   }
 
   function luckyTabsHTML(pack) {
@@ -457,7 +459,8 @@
     };
     return `<section class="ed-panel lucky-creator-section lucky-creator-tabs">
       <div class="lucky-tablist" role="tablist" aria-label="Creator files">
-        ${tabBtn("scripts", "Scripts")}
+        ${tabBtn("scripts", "Short Video Scripts")}
+        ${tabBtn("longScripts", "Long Video Scripts")}
         ${tabBtn("recordings", "Recording Submissions")}
       </div>
       <div class="lucky-tabpanel" id="luckyTabPanel" role="tabpanel" aria-labelledby="luckyTab-${tab}">${luckyTabPanelHTML(pack)}</div>
@@ -483,7 +486,7 @@
   }
 
   function selectDetailTab(id, focus) {
-    if (id !== "scripts" && id !== "recordings") return;
+    if (id !== "scripts" && id !== "longScripts" && id !== "recordings") return;
     const pack = creatorStudioCache.get(detailUi.email);
     const host = document.querySelector(".lucky-creator-tabs");
     if (!pack || !host) return;
@@ -1489,7 +1492,8 @@
         if (q === detailUi.q) return;
         detailUi.q = q;
         detailUi.limit.scripts = DETAIL_PAGE;
-        refreshDetailList("scripts");
+        detailUi.limit.longScripts = DETAIL_PAGE;
+        refreshDetailList(detailUi.tab);
       }, 120);
     });
     document.addEventListener("keydown", (e) => {
@@ -1497,7 +1501,7 @@
       const tab = e.target instanceof Element ? e.target.closest("[data-lucky-tab]") : null;
       if (!tab || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
       e.preventDefault();
-      const order = ["scripts", "recordings"];
+      const order = ["scripts", "longScripts", "recordings"];
       const cur = order.indexOf(tab.getAttribute("data-lucky-tab"));
       const next = e.key === "Home" ? 0 : e.key === "End" ? order.length - 1
         : (cur + (e.key === "ArrowRight" ? 1 : -1) + order.length) % order.length;

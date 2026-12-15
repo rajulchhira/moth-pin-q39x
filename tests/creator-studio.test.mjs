@@ -268,6 +268,35 @@ test("creator A cannot list or download creator B studio files; Lucky can list r
   assert.equal((await ownerDel.json()).deleted, "script_1");
 });
 
+test("desk375: scripts are short or long; only the owner can move one", async () => {
+  const env = makeEnv();
+  await seedStaff(env);
+  const A = "creator-a@bizgarh.in";
+  const aCookie = cookieHeader(staffCookie(A, "subadmin", false));
+  const luckyCookie = cookieHeader(staffCookie("lucky@bizgarh.in", "subadmin", false));
+  const ownerCookie = cookieHeader(staffCookie("bizgarh@gmail.com", "owner", true));
+  const post = async (id, format) => (await studioApi(ctx(env, "POST", "/api/creator/studio", {
+    kind: "scripts", creatorEmail: A, name: `${id}.pdf`, size: 1, mime: "application/pdf",
+    mediaKey: buildStudioMediaKey(id, "s.pdf"), id, format
+  }, { Cookie: ownerCookie }))).json();
+  const move = (cookie, body) => studioApi(ctx(env, "PATCH", "/api/creator/studio", { creatorEmail: A, ...body }, { Cookie: cookie }));
+  const formats = async () => Object.fromEntries((await (await studioApi(
+    ctx(env, "GET", `/api/creator/studio?creatorEmail=${A}`, null, { Cookie: aCookie })
+  )).json()).scripts.map((r) => [r.id, r.format]));
+
+  await post("script_s", "short");
+  await post("script_l", "long");
+  await post("script_old"); // no format, like every script saved before the split
+  assert.deepEqual(await formats(), { script_old: "short", script_l: "long", script_s: "short" });
+
+  assert.equal((await move(aCookie, { id: "script_old", format: "long" })).status, 403);
+  assert.equal((await move(luckyCookie, { id: "script_old", format: "long" })).status, 403);
+  assert.equal((await move(ownerCookie, { id: "script_old", format: "medium" })).status, 400);
+  assert.equal((await move(ownerCookie, { id: "nope", format: "long" })).status, 404);
+  assert.equal((await move(ownerCookie, { id: "script_old", format: "long" })).status, 200);
+  assert.deepEqual(await formats(), { script_old: "long", script_l: "long", script_s: "short" });
+});
+
 test("creator can register own recording; appears for Lucky under that creator", async () => {
   const env = makeEnv();
   await seedStaff(env);
