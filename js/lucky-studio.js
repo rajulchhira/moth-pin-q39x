@@ -626,6 +626,8 @@
       headers: { "Content-Type": "application/json", Accept: "application/json" }
     };
     if (body != null && method !== "GET") opts.body = JSON.stringify(body);
+    // desk374: a load that hangs must not leave the page waiting for ever (saves are never cut off).
+    if (opts.method === "GET" && typeof AbortSignal !== "undefined" && AbortSignal.timeout) opts.signal = AbortSignal.timeout(20000);
     const res = await fetch("/api/editor/workflow" + (onControl() ? "?view=lucky" : ""), opts);
     const data = await res.json().catch(() => ({}));
     data.status = res.status;
@@ -652,6 +654,15 @@
   }
 
   async function refreshData() {
+    // desk374: the creator list comes from the quick public roster first, so the tiles never wait for
+    // (or go missing with) the slower workflow request.
+    if (!cache.loaded && !(cache.creators || []).length) {
+      rosterCreators().then((rows) => {
+        if (!rows.length || cache.loaded) return;
+        cache.creators = rows;
+        if (active) renderShell();
+      });
+    }
     let data;
     try {
       data = await api("GET");
@@ -672,9 +683,12 @@
       cache.stats = null; // dashboard shows 00 for every status
       return cache;
     }
+    // desk374: an empty list from the server is a failed staff read far more often than a real one.
+    let creators = Array.isArray(data.creators) ? data.creators : [];
+    if (!creators.length) creators = (cache.creators || []).length ? cache.creators : await rosterCreators();
     cache = {
       items: Array.isArray(data.items) ? data.items : [],
-      creators: Array.isArray(data.creators) ? data.creators : [],
+      creators,
       stats: data.stats || null,
       actor: data.actor || null,
       loaded: true
@@ -777,7 +791,7 @@
             <div class="lucky-creator-name">${esc(name)}</div>
           </button>`;
         }).join("")
-      : `<p class="ed-empty lucky-creator-empty">No creators in the staff roster yet.</p>`;
+      : `<p class="ed-empty lucky-creator-empty">${cache.loaded ? "No creators in the staff roster yet." : "Loading creators…"}</p>`;
   }
 
   function renderCreators() {
@@ -1519,7 +1533,7 @@
       }
       return;
     }
-    if (view !== "dashboard" && view !== "review" && view !== "upload-detail") return;
+    if (!["dashboard", "review", "upload-detail", "uploads", "creators"].includes(view)) return;
     if (focus && focus.matches && focus.matches("[data-lucky-final-target]")) return; // picking a raw video
     liveBusy = true;
     try {
@@ -1611,3 +1625,4 @@
 /* cache-bust desk363: creator name heading in Editing Queue */
 /* cache-bust desk364: creator name in the middle of each Editing Queue row */
 /* cache-bust desk373: the same studio opens inside Control → CRM → Lucky */
+/* cache-bust desk374: creator list never stuck empty — roster first, loading text, retries */
