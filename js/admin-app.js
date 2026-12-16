@@ -801,6 +801,31 @@ function whenOAuthLanded() {
   return whenOAuthLanded.p;
 }
 
+/**
+ * desk378: a creator's home is their CRM at /creator. Landing on Control's dashboard (the site's
+ * "Admin panel" button, or signing in at /control) opens the CRM instead. Links to a specific
+ * Control page (#courses, #webinar/…) still open here, and owners are never moved.
+ */
+function handOffToCreatorCrm(s) {
+  if (Ad.route !== "dashboard" || AdminCore.isOwner() || !AdminCore.staffHasCrm(s)) return false;
+  const view = document.getElementById("adminView");
+  if (view) view.innerHTML = `<div class="ad-card"><h3>Opening your CRM…</h3><p class="muted">One moment.</p></div>`;
+  if (handOffToCreatorCrm.going) return true;
+  handOffToCreatorCrm.going = true;
+  const mail = String(s.email || "").toLowerCase();
+  whenOAuthLanded()
+    .then(() => AdminCore.authCall("/api/auth/session"))
+    .then((r) => {
+      // The server gives Rehan a staff cookie only after a real CRM password login, so a confirmed
+      // cookie means this tab need not ask for the password again.
+      const ok = !!(r && r.staff && String(r.staff.email || "").toLowerCase() === mail);
+      if (ok && AdminCore.isRehanStaffEmail(mail)) AdminCore.markRehanCrmPasswordOk();
+    })
+    .catch(() => {})
+    .then(() => { location.replace("/creator"); });
+  return true;
+}
+
 function paint() {
   applyControlTheme(getControlTheme());
   let s = null;
@@ -853,6 +878,7 @@ function paint() {
     }
     return;
   }
+  if (handOffToCreatorCrm(s)) return;
   window.__bgOAuthPending = false;
   document.getElementById("adminPill").textContent = AdminCore.isSuperAdmin() ? "Super Admin" : (AdminCore.isOwner() ? "Owner" : "Admin");
   const titles = {
@@ -3456,3 +3482,4 @@ window.showAdmin = showAdmin;
 /* cache-bust desk358: shared-KV pulls in parallel */
 /* cache-bust desk366: staff saves never reset passwords or drop admins */
 /* cache-bust desk367: no Content Production / Post script on admin edit */
+/* cache-bust desk378: creators who land on the Control dashboard go to their CRM */
