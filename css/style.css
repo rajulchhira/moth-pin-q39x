@@ -11239,3 +11239,13 @@ html.bg-loading body > :not(#bgWait) { opacity: 0 !important; }
 .drm-inapp-tip .btn { width: auto; padding: 7px 12px; font-size: 0.82rem; }
 .drm-copy-link { min-width: 11rem; color: #e2e8f0; border-color: rgba(226, 232, 240, 0.4); }
 /* cache-bust desk370 */
+
+/* desk379: course price = base + 18% GST + 2% platform fee */
+.cd-price-note { margin: -10px 0 14px; font-size: 12px; color: var(--muted, #64748b); }
+.price-breakdown { margin: 4px 0 16px; padding: 12px 14px; border: 1px solid rgba(100, 116, 139, .25); border-radius: 12px; font-size: 14px; }
+.price-breakdown > div { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; }
+.price-breakdown dt { margin: 0; color: var(--muted, #64748b); }
+.price-breakdown dd { margin: 0; font-variant-numeric: tabular-nums; }
+.price-breakdown .price-breakdown-total { margin-top: 6px; padding-top: 10px; border-top: 1px dashed rgba(100, 116, 139, .35); font-weight: 800; }
+.price-breakdown .price-breakdown-total dt { color: inherit; }
+/* cache-bust desk379: course price breakdown */

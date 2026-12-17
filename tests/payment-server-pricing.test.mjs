@@ -110,11 +110,14 @@ test("create-order charges the catalog price, not the browser's amount", async (
     }));
     const out = await res.json();
     assert.equal(res.status, 200);
-    assert.equal(out.amount, 44900);
+    // desk379: ₹449 + 18% GST (₹80.82) + 2% platform fee (₹8.98) = ₹538.80
+    assert.equal(out.amount, 53880);
     const order = rz.created.get(out.order_id);
     assert.equal(order.notes.courseId, "slingshot");
     assert.equal(order.notes.email, "buyer@example.com");
     assert.equal(order.notes.phone, "+919876543210");
+    assert.deepEqual([order.notes.basePaise, order.notes.gstPaise, order.notes.feePaise], ["44900", "8082", "898"]);
+    assert.deepEqual(out.breakdown, { base: 449, gst: 80.82, platformFee: 8.98, total: 538.8 });
   } finally { rz.restore(); }
 });
 
@@ -129,7 +132,8 @@ test("create-order still accepts the old body shape (cached app.js sends notes.c
       notes: { courseId: "slingshot", email: "old@example.com" }
     }));
     const out = await res.json();
-    assert.equal(out.amount, 44900);
+    // desk379: ₹449 + 18% GST (₹80.82) + 2% platform fee (₹8.98) = ₹538.80
+    assert.equal(out.amount, 53880);
     assert.equal(rz.created.get(out.order_id).notes.phone, "+919876543210");
   } finally { rz.restore(); }
 });
@@ -157,6 +161,11 @@ test("verify-payment records course + amount from the Razorpay order, ignoring t
     assert.equal(row.email, "buyer@example.com");
     assert.equal(Number(row.amount), 449);
     assert.equal(row.creatorEmail, "creator@example.com");
+    // The ledger keeps the base price (commission is on it); GST + fee sit beside it.
+    assert.equal(Number(row.net), 449);
+    assert.equal(row.gst, 80.82);
+    assert.equal(row.platformFee, 8.98);
+    assert.equal(row.paid, 538.8);
     assert.equal(row.status, "PAID");
     assert.equal(row.phone, "+919876543210");
   } finally { rz.restore(); }

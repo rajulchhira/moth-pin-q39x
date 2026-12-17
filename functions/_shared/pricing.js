@@ -79,3 +79,18 @@ export async function serverCreatorShare(env, creatorEmail, courseId, staffDoc) 
     shareRate
   };
 }
+
+/** desk379: every paid course is charged base + 18% GST + 2% platform fee. Keep in sync with js/app.js. */
+export const COURSE_GST_PERCENT = 18;
+export const COURSE_PLATFORM_FEE_PERCENT = 2;
+
+/**
+ * Price breakdown in paise (whole numbers, so ₹449 → GST 8082, fee 898, total 53880).
+ * The base price stays what the catalog says; only the amount charged grows.
+ */
+export function coursePriceBreakdown(basePrice) {
+  const basePaise = Math.max(0, Math.round((Number(basePrice) || 0) * 100));
+  const gstPaise = Math.round(basePaise * COURSE_GST_PERCENT / 100);
+  const feePaise = Math.round(basePaise * COURSE_PLATFORM_FEE_PERCENT / 100);
+  return { basePaise, gstPaise, feePaise, totalPaise: basePaise + gstPaise + feePaise };
+}
