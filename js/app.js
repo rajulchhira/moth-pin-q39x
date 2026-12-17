@@ -7515,8 +7515,45 @@ function toast(text) {
   __toastTimer = setTimeout(() => el.classList.remove("show"), 3800);
 }
 
+
+/* desk379: every paid course costs base price + 18% GST + 2% platform fee. The catalog keeps
+   the base price; listings show the final price and checkout shows the breakdown.
+   Keep in sync with functions/_shared/pricing.js (the server charges this total). */
+const COURSE_GST_PERCENT = 18;
+const COURSE_PLATFORM_FEE_PERCENT = 2;
+function coursePriceBreakdown(basePrice) {
+  const basePaise = Math.max(0, Math.round((Number(basePrice) || 0) * 100));
+  const gstPaise = Math.round(basePaise * COURSE_GST_PERCENT / 100);
+  const feePaise = Math.round(basePaise * COURSE_PLATFORM_FEE_PERCENT / 100);
+  return {
+    base: basePaise / 100,
+    gst: gstPaise / 100,
+    platformFee: feePaise / 100,
+    total: (basePaise + gstPaise + feePaise) / 100
+  };
+}
+function courseFinalPrice(basePrice) {
+  return coursePriceBreakdown(basePrice).total;
+}
+/** ₹538.80 for paise amounts, ₹1,200 for whole rupees. */
+function rupeeAmount(n) {
+  const v = Math.round((Number(n) || 0) * 100) / 100;
+  const frac = Math.round(v * 100) % 100 !== 0;
+  return "₹" + v.toLocaleString("en-IN", { minimumFractionDigits: frac ? 2 : 0, maximumFractionDigits: 2 });
+}
+function coursePriceBreakdownHTML(basePrice) {
+  const b = coursePriceBreakdown(basePrice);
+  return `<dl class="price-breakdown">
+      <div><dt>Course price</dt><dd>${rupeeAmount(b.base)}</dd></div>
+      <div><dt>GST (${COURSE_GST_PERCENT}%)</dt><dd>${rupeeAmount(b.gst)}</dd></div>
+      <div><dt>Platform fee (${COURSE_PLATFORM_FEE_PERCENT}%)</dt><dd>${rupeeAmount(b.platformFee)}</dd></div>
+      <div class="price-breakdown-total"><dt>Total payable</dt><dd>${rupeeAmount(b.total)}</dd></div>
+    </dl>`;
+}
+window.coursePriceBreakdown = coursePriceBreakdown;
+window.courseFinalPrice = courseFinalPrice;
 function savePct(c) {
-  const price = Number(c.price);
+  const price = courseFinalPrice(c.price);
   const old = Number(c.old);
   if (!old || !price || old <= price) return 0;
   return Math.round((1 - price / old) * 100);
@@ -7526,7 +7563,8 @@ function courseCard(c, extra = "") {
   const href = `/course?id=${c.id}`;
   const pct = savePct(c);
   const rupee = (n) => `₹${Number(n).toLocaleString("en-IN")}`;
-  const priceRow = `<div class="price">${rupee(c.price)}${c.old ? ` <s>${rupee(c.old)}</s>` : ""}${pct ? ` <span class="save">SAVE ${pct}%</span>` : ""}</div>`;
+  const oldN = Number(c.old) || 0;
+  const priceRow = `<div class="price">${rupeeAmount(courseFinalPrice(c.price))}${oldN > courseFinalPrice(c.price) ? ` <s>${rupee(oldN)}</s>` : ""}${pct ? ` <span class="save">SAVE ${pct}%</span>` : ""}</div>`;
   return `<a class="course-card ${extra}" href="${href}">
     ${courseThumbHTML(c)}
     <div class="course-body">
@@ -8651,6 +8689,7 @@ function ensureCheckoutContactOverlay() {
         <input id="checkoutContactPhone" name="phone" type="tel" inputmode="numeric" autocomplete="tel" required maxlength="20" placeholder="10-digit Indian mobile" aria-describedby="checkoutContactPhoneErr">
         <p class="field-error hidden" id="checkoutContactPhoneErr" role="alert"></p>
       </div>
+      <div id="checkoutContactBill" class="hidden"></div>
       <p class="auth-status hidden" id="checkoutContactStatus" role="alert" aria-live="polite"></p>
       <button class="btn btn-primary btn-block btn-shine" type="submit" id="checkoutContactSubmit">Continue</button>
     </form>`;
@@ -8727,7 +8766,8 @@ function collectCheckoutContact(opts = {}) {
   const savedPhone = learnerSavedPhone(u);
   const savedNorm = normalizeIndiaMobileClient(savedPhone);
   const savedName = String(u?.name || "").trim();
-  if (savedNorm.ok && savedName && !opts.force) {
+  // desk379: a paid checkout always stops here once, so the learner sees the price breakdown.
+  if (savedNorm.ok && savedName && !opts.force && !opts.billHTML) {
     return Promise.resolve({ name: savedName, phone: savedNorm.e164, fromProfile: true });
   }
   const overlay = ensureCheckoutContactOverlay();
@@ -8741,6 +8781,11 @@ function collectCheckoutContact(opts = {}) {
       || "We need your name and mobile so the desk can reach you about this classroom.";
   }
   if (submit) submit.textContent = opts.submitLabel || "Continue";
+  const bill = document.getElementById("checkoutContactBill");
+  if (bill) {
+    bill.innerHTML = opts.billHTML || "";
+    bill.classList.toggle("hidden", !opts.billHTML);
+  }
   if (form) {
     form.name.value = savedName;
     form.phone.value = savedNorm.ok ? savedNorm.national : (savedPhone.replace(/^\+91/, "").replace(/\D/g, "").slice(-10) || "");
@@ -8926,7 +8971,8 @@ async function startCourseCheckout(id) {
   try {
     contact = await collectCheckoutContact({
       title: Number(course.price || 0) > 0 ? "Before you pay" : "Before you enroll",
-      submitLabel: Number(course.price || 0) > 0 ? "Continue to payment" : "Enroll now"
+      billHTML: Number(course.price || 0) > 0 ? coursePriceBreakdownHTML(course.price) : "",
+      submitLabel: Number(course.price || 0) > 0 ? `Pay ${rupeeAmount(courseFinalPrice(course.price))}` : "Enroll now"
     });
   } catch {
     toast("Checkout cancelled");
@@ -9059,7 +9105,8 @@ async function startCourseCheckout(id) {
             paidSale: {
               orderId: response.razorpay_order_id,
               paymentId: response.razorpay_payment_id,
-              amount: Number(order.amount) > 0 ? Number(order.amount) / 100 : Number(course.price || 0),
+              // desk379: the ledger keeps the base price; GST + platform fee are not sales revenue.
+              amount: Number(order.breakdown && order.breakdown.base) > 0 ? Number(order.breakdown.base) : Number(course.price || 0),
               creatorEmail,
               referralCode: u?.referredBy || "",
               recorded: !!verify.recorded
@@ -9198,7 +9245,8 @@ function pathNudgeHTML(fromTitle, fromKind, fromId, reason) {
   const next = nextOffer(fromKind, fromId);
   if (!next) return "";
   const copy = courseNudgeCopy(fromTitle, next, reason);
-  const save = next.old && next.price ? Math.max(0, Math.round((1 - Number(next.price) / Number(next.old)) * 100)) : 0;
+  const nextPrice = next.kind === "course" ? courseFinalPrice(next.price) : Number(next.price || 0);
+  const save = next.old && nextPrice ? Math.max(0, Math.round((1 - nextPrice / Number(next.old)) * 100)) : 0;
   return `<section class="cd-nudge" data-nudge="${escapeHtml(next.id)}">
     <div class="cd-nudge-copy">
       <span class="cd-nudge-kicker">${escapeHtml(copy.kicker)}</span>
@@ -9212,7 +9260,7 @@ function pathNudgeHTML(fromTitle, fromKind, fromId, reason) {
     </div>
     <div class="cd-nudge-offer">
       <small>by ${escapeHtml(next.by || "")}${next.learners ? ` · ${escapeHtml(next.learners)} learners` : ""}</small>
-      <div class="cd-nudge-price">${next.price ? `₹${Number(next.price).toLocaleString("en-IN")}` : "Free"}${next.old ? ` <s>₹${Number(next.old).toLocaleString("en-IN")}</s>` : ""}${save ? ` <span>SAVE ${save}%</span>` : ""}</div>
+      <div class="cd-nudge-price">${nextPrice ? rupeeAmount(nextPrice) : "Free"}${Number(next.old) > nextPrice ? ` <s>₹${Number(next.old).toLocaleString("en-IN")}</s>` : ""}${save ? ` <span>SAVE ${save}%</span>` : ""}</div>
       <div class="cd-nudge-actions">
         <button type="button" class="btn btn-primary" data-nudge-kind="${escapeHtml(next.kind)}" data-nudge-id="${escapeHtml(next.id)}">${escapeHtml(next.label)}</button>
         <a class="btn btn-ghost" href="${escapeHtml(next.href)}">See the syllabus</a>
@@ -9257,7 +9305,7 @@ function courseNudgePlayerHTML(from, nextCourse, awarded) {
         ${offerBannerHTML(next)}
         <div class="yt-upsell-meta">
           <b>${escapeHtml(next.title)}</b>
-          <small>${next.price ? `₹${Number(next.price).toLocaleString("en-IN")}` : "Free"} · by ${escapeHtml(next.by || "")}</small>
+          <small>${next.price ? rupeeAmount(next.kind === "course" || !next.kind ? courseFinalPrice(next.price) : next.price) : "Free"} · by ${escapeHtml(next.by || "")}</small>
         </div>
       </div>
       <div class="yt-end-actions">
@@ -10484,7 +10532,8 @@ function courseBuyBoxHTML(c, langs, watchers, extraClass) {
           <li>${iconSvg("target")} <span>1 Year Access</span></li>
           <li>${iconSvg("badge")} <span>Earn a Certificate</span></li>
         </ul>
-        <div class="cd-price">₹${Number(c.price).toLocaleString("en-IN")}</div>
+        <div class="cd-price">${rupeeAmount(courseFinalPrice(c.price))}</div>
+        ${Number(c.price) > 0 ? `<p class="cd-price-note">Incl. ${COURSE_GST_PERCENT}% GST + ${COURSE_PLATFORM_FEE_PERCENT}% platform fee</p>` : ""}
         <button class="btn btn-primary btn-block cd-cta js-enroll">Buy Now →</button>
         ${hasComm ? (commOpen
           ? `<a class="btn btn-ghost btn-block cd-comm-cta" href="#courseCommunity">Community</a>`
@@ -10504,7 +10553,7 @@ function mountCourseBuyBar(box, c) {
   if (!cta || !("IntersectionObserver" in window)) return;
   const price = (buy.querySelector(".cd-price")?.textContent || "").trim();
   const oldN = Number(c.old) || 0;
-  const old = oldN > (Number(c.price) || 0) ? `<s>₹${oldN.toLocaleString("en-IN")}</s>` : "";
+  const old = oldN > courseFinalPrice(c.price) ? `<s>₹${oldN.toLocaleString("en-IN")}</s>` : "";
   const bar = document.createElement("div");
   bar.className = "cd-mbar";
   bar.innerHTML = `<div class="cd-mbar-price"><b>${escapeHtml(price)}</b>${old}</div><button class="btn btn-primary cd-mbar-cta" type="button">${escapeHtml(cta.textContent.trim())}</button>`;
@@ -13816,3 +13865,4 @@ else setTimeout(startPublicBootThenReveal, 0);
 /* cache-bust desk366: staff saves never reset passwords or drop admins */
 /* cache-bust desk371: Rehan Khan learners taught 15,000+ and growing with enrolments */
 /* cache-bust desk372: Anand Basu learners taught 2,00,200+ and growing with enrolments */
+/* cache-bust desk379: course price = base + 18% GST + 2% platform fee, breakdown at checkout */

@@ -210,7 +210,7 @@
           provider: { "@id": ORIGIN + "/#org" },
           inLanguage: c.cat === "hindi" ? "hi-IN" : "en-IN",
           educationalLevel: c.cat === "beginners" || c.cat === "hindi" ? "beginner" : "intermediate",
-          offers: { "@type": "Offer", price: String(c.price), priceCurrency: "INR", availability: "https://schema.org/InStock", url: url, category: "Paid" },
+          offers: { "@type": "Offer", price: (Math.round(c.price * 120) / 100).toFixed(2), priceCurrency: "INR", availability: "https://schema.org/InStock", url: url, category: "Paid" },
           hasCourseInstance: {
             "@type": "CourseInstance",
             courseMode: "Online",
@@ -394,3 +394,4 @@
   };
   apply();
 })();
+/* cache-bust seo10: course offer price includes GST + platform fee */

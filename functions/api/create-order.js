@@ -5,7 +5,7 @@ import {
   razorpayReady
 } from "../_shared/razorpay.js";
 import { requireIndiaMobile } from "../_shared/phone.js";
-import { serverCoursePrice } from "../_shared/pricing.js";
+import { coursePriceBreakdown, serverCoursePrice } from "../_shared/pricing.js";
 import { readLearnerSession } from "../_shared/session.js";
 import { updateAuthUserProfile } from "../_shared/auth-users.js";
 
@@ -61,8 +61,10 @@ async function handler(event) {
   if (!priced.ok) {
     return json(event, { ok: false, error: "Could not load the course price. Please refresh and try again." }, 503);
   }
-  const amount = Math.round(priced.price * 100);
-  if (!Number.isInteger(amount) || amount < 100) {
+  // desk379: the learner pays the base price + 18% GST + 2% platform fee.
+  const bill = coursePriceBreakdown(priced.price);
+  const amount = bill.totalPaise;
+  if (!Number.isInteger(amount) || bill.basePaise < 100) {
     return json(event, { ok: false, error: "This course is free — no payment needed.", free: true }, 400);
   }
 
@@ -85,7 +87,13 @@ async function handler(event) {
     return json(event, { ok: false, code: phoneCheck.code, error: phoneCheck.error }, 400);
   }
   const phone = phoneCheck.phone;
-  const notes = { courseId, email, name, phone };
+  // The breakdown rides on the Razorpay order, so the sale is recorded at the base price later.
+  const notes = {
+    courseId, email, name, phone,
+    basePaise: String(bill.basePaise),
+    gstPaise: String(bill.gstPaise),
+    feePaise: String(bill.feePaise)
+  };
 
   // Keep auth_user profile in sync so Control Students / CRM see the number.
   try {
@@ -106,6 +114,7 @@ async function handler(event) {
       amount: order.amount,
       currency: order.currency || currency,
       key_id: razorpayKeyId(),
+      breakdown: { base: bill.basePaise / 100, gst: bill.gstPaise / 100, platformFee: bill.feePaise / 100, total: bill.totalPaise / 100 },
       phone,
       name
     });

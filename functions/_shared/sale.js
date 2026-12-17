@@ -55,6 +55,16 @@ export async function recordVerifiedSale(env, p) {
     amount = priced.price;
   }
 
+
+  // desk379: orders carry their breakdown. The ledger, commission and creator digest use the
+  // base price; GST and the platform fee are kept beside it. Older orders have no breakdown,
+  // so their whole amount is the base price.
+  const paid = amount;
+  const notePaise = (k) => { const v = Number(notes[k]); return Number.isFinite(v) && v >= 0 ? v / 100 : NaN; };
+  const noteBase = notePaise("basePaise");
+  const gst = Number.isFinite(noteBase) ? (notePaise("gstPaise") || 0) : 0;
+  const platformFee = Number.isFinite(noteBase) ? (notePaise("feePaise") || 0) : 0;
+  if (Number.isFinite(noteBase) && noteBase > 0) amount = noteBase;
   // Same Razorpay payment can't unlock a second course.
   const ledger = await readCommerceDoc(env).catch(() => null);
   const reused = (ledger && Array.isArray(ledger.doc && ledger.doc.orders) ? ledger.doc.orders : []).find((o) =>
@@ -76,6 +86,9 @@ export async function recordVerifiedSale(env, p) {
     courseId,
     amount,
     net: amount,
+    gst,
+    platformFee,
+    paid,
     discount: 0,
     creatorEmail: "",
     source: "razorpay",

@@ -212,6 +212,11 @@ function sanitizeOrder(row) {
     attribAt: row.attribAt ? String(row.attribAt) : undefined
   };
   if (phone) out.phone = phone;
+  // desk379: GST + platform fee the learner paid on top of the base price (`net`).
+  for (const k of ["gst", "platformFee", "paid"]) {
+    const v = Number(row[k]);
+    if (Number.isFinite(v) && v > 0) out[k] = Math.round(v * 100) / 100;
+  }
   return out;
 }
 
@@ -883,6 +888,9 @@ export async function appendCommerceSale(env, raw) {
     amount,
     discount,
     tax: 0,
+    gst: raw.gst != null ? raw.gst : existingOrder?.gst,
+    platformFee: raw.platformFee != null ? raw.platformFee : existingOrder?.platformFee,
+    paid: raw.paid != null ? raw.paid : existingOrder?.paid,
     net,
     status: "PAID",
     creatorEmail: creatorEmail || existingOrder?.creatorEmail || "",
