@@ -25,6 +25,7 @@ import {
   AUTO_EDIT_SOURCE_PREFIX,
   autoEditId,
   currentRound,
+  isTrial,
   mediaUrl,
   normalizeJob,
   outputId,
@@ -100,7 +101,7 @@ async function handler(event) {
           ...(itemId ? { id: itemId } : { creatorEmail: job.creatorEmail, title: job.title }),
           videoUrl,
           name: `${job.title}.mp4`,
-          note: others.map((o) => `${o.label}: ${mediaUrl(o.key)}`).join("\n")
+          note: others.filter((o) => !isTrial(o)).map((o) => `${o.label}: ${mediaUrl(o.key)}`).join("\n")
         })
       });
       let out = await cut(job.itemId);

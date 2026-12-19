@@ -304,3 +304,27 @@ test("desk386: a signed approval puts the whole round in the creator's library; 
   assert.equal((await desk(env, { action: "changes", id, round: 2, note: "late" })).code, "already");
   assert.deepEqual(await review(), []);
 });
+
+test("desk387: trial cuts stay with the Main Admin, also after approval and in Lucky's note", async () => {
+  const env = await makeEnv();
+  const creator = { email: CREATOR, role: "subadmin" };
+  const labels = (rows) => rows.map((r) => r.label).sort();
+  const id = (await addVideo(env)).jobs[0].id;
+  const outputs = [];
+  for (const label of ["With music", "Without music", "Trial B: best moment first", "Trial C: starts from line 2"]) {
+    outputs.push({ label, key: await deskUpload(env, id, label), size: 5 });
+  }
+  await desk(env, { action: "update", id, round: 1, state: "ready", outputs });
+  assert.equal((await desk(env, { action: "approve", id, round: 1, name: "Day 1" })).ok, true);
+  const mine = await call(workflowApi, env, creator, "GET");
+  assert.deepEqual(labels(mine.autoEdits), ["With music", "Without music"]);
+  const all = await call(workflowApi, env, OWNER, "GET");
+  assert.equal(all.autoEdits.length, 4);
+  assert.equal(all.autoReview.length, 4);
+
+  await call(luckyApi, env, LUCKY, "PATCH", { id, action: "send" });
+  const [row] = (await call(workflowApi, env, OWNER, "GET")).items;
+  assert.match(row.versions[0].note, /Without music/);
+  for (const o of outputs.slice(2)) assert.equal(JSON.stringify(await call(workflowApi, env, creator, "GET")).includes(o.key), false);
+  assert.equal(row.versions[0].note.includes("Trial"), false);
+});

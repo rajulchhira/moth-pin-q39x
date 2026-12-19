@@ -202,10 +202,18 @@ function videoRows(jobs, keep) {
   return rows.sort((a, b) => b[0].readyAt.localeCompare(a[0].readyAt)); // same time: the desk's own order
 }
 
-/** desk384: the Content Library gets only what the Main Admin approved. Empty email = every creator. */
+/** desk387: trial cuts are the Main Admin's to post; creators get the normal versions only. */
+export function isTrial(output) {
+  return /^trial\b/i.test(output.label);
+}
+
+/**
+ * desk384: the Content Library gets only what the Main Admin approved. Empty email = the Main Admin:
+ * every creator's videos, trial cuts included.
+ */
 export function libraryVideos(doc, creatorEmail) {
   const mail = normEmail(creatorEmail);
-  return videoRows(doc.jobs.filter((j) => !mail || j.creatorEmail === mail), (o) => !!o.approvedAt).map(([row]) => row);
+  return videoRows(doc.jobs.filter((j) => !mail || j.creatorEmail === mail), (o) => !!o.approvedAt && !(mail && isTrial(o))).map(([row]) => row);
 }
 
 /**
