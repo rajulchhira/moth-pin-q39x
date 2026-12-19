@@ -1168,8 +1168,39 @@ function xhrPutMedia(url, blob, headers, onProgress, signal) {
   });
 }
 
+/* desk380: parts of every running upload share these slots, so two videos at once still leave
+   room for the page's own requests. */
+const MEDIA_PART_SLOTS = 5;
+let mediaPartsActive = 0;
+const mediaPartQueue = [];
+async function withMediaPartSlot(fn) {
+  if (mediaPartsActive >= MEDIA_PART_SLOTS) await new Promise((go) => mediaPartQueue.push(go));
+  else mediaPartsActive += 1;
+  try {
+    return await fn();
+  } finally {
+    const next = mediaPartQueue.shift();
+    if (next) next(); // the slot passes straight to the next part
+    else mediaPartsActive -= 1;
+  }
+}
+
+/** PUT with up to 3 more tries on a dropped connection or a busy server; never after a cancel or a refusal. */
+async function putMediaWithRetry(url, blob, headers, onProgress, signal) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await xhrPutMedia(url, blob, headers, onProgress, signal);
+    } catch (err) {
+      const status = Number(err && err.status) || 0;
+      const temporary = !status || status === 408 || status === 429 || (status >= 500 && err.code !== "media_missing");
+      if ((signal && signal.aborted) || (err && err.code === "MEDIA_CANCELLED") || !temporary || attempt >= 3) throw err;
+      await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
+    }
+  }
+}
+
 /**
- * Upload a lesson blob to R2 via /api/media (multipart when larger than ~90MB).
+ * Upload a blob to R2 via /api/media. desk380: over 16MB it goes up as 8MB parts, several at once.
  * Returns { key, src }.
  */
 async function putMediaRemote(key, blob, onProgress, opts) {
@@ -1188,11 +1219,11 @@ async function putMediaRemote(key, blob, onProgress, opts) {
   const contentType = typed.type || "video/mp4";
   const url = mediaUrlForKey(k);
   const size = typed.size || 0;
-  const SINGLE_MAX = 90 * 1024 * 1024;
+  const SINGLE_MAX = 16 * 1024 * 1024;
   const CHUNK = 8 * 1024 * 1024;
 
   if (size <= SINGLE_MAX) {
-    const data = await xhrPutMedia(url, typed, mediaStaffHeaders(contentType), onProgress, signal);
+    const data = await putMediaWithRetry(url, typed, mediaStaffHeaders(contentType), onProgress, signal);
     return { key: k, src: data.src || url };
   }
 
@@ -1209,24 +1240,50 @@ async function putMediaRemote(key, blob, onProgress, opts) {
     throw err;
   }
   const uploadId = String(init.uploadId);
-  const parts = [];
-  let offset = 0;
-  let partNumber = 1;
-  try {
-    while (offset < size) {
-      if (signal && signal.aborted) throw cancelled();
-      const end = Math.min(offset + CHUNK, size);
-      const slice = typed.slice(offset, end);
-      const partUrl = url + "?action=part&uploadId=" + encodeURIComponent(uploadId) + "&partNumber=" + partNumber;
-      const partData = await xhrPutMedia(partUrl, slice, mediaStaffHeaders(contentType), (frac) => {
-        if (!onProgress) return;
-        const done = offset + (end - offset) * frac;
-        onProgress(done / size);
-      }, signal);
-      parts.push({ partNumber, etag: partData.etag });
-      offset = end;
-      partNumber += 1;
+  const count = Math.ceil(size / CHUNK);
+  const parts = new Array(count);
+  const sent = new Array(count).fill(0);
+  // One failed part (or Cancel) stops the others at once.
+  const stop = new AbortController();
+  const onCancel = () => stop.abort();
+  if (signal && signal.aborted) onCancel(); // cancelled while the upload was being opened
+  else if (signal) signal.addEventListener("abort", onCancel, { once: true });
+  let best = 0;
+  const report = () => {
+    if (!onProgress || stop.signal.aborted) return;
+    // Never back (a retried part restarts) and never 100% until the server has joined the parts.
+    best = Math.max(best, Math.min(0.999, sent.reduce((a, b) => a + b, 0) / size));
+    onProgress(best);
+  };
+  let nextPart = 0;
+  let failure = null;
+  const sendParts = async () => {
+    while (nextPart < count && !stop.signal.aborted) {
+      const i = nextPart++;
+      const start = i * CHUNK;
+      const slice = typed.slice(start, Math.min(start + CHUNK, size));
+      const partUrl = url + "?action=part&uploadId=" + encodeURIComponent(uploadId) + "&partNumber=" + (i + 1);
+      try {
+        const partData = await withMediaPartSlot(() => {
+          if (stop.signal.aborted) throw cancelled();
+          return putMediaWithRetry(partUrl, slice, mediaStaffHeaders(contentType), (frac) => {
+            sent[i] = slice.size * frac;
+            report();
+          }, stop.signal);
+        });
+        parts[i] = { partNumber: i + 1, etag: partData.etag };
+        sent[i] = slice.size;
+        report();
+      } catch (err) {
+        if (!failure) failure = err;
+        stop.abort();
+      }
     }
+  };
+  try {
+    await Promise.all(Array.from({ length: Math.min(MEDIA_PART_SLOTS, count) }, sendParts));
+    if (signal && signal.aborted) throw cancelled();
+    if (failure) throw failure;
     const doneRes = await fetch(url + "?action=multipart-complete", {
       method: "POST",
       credentials: "same-origin",
@@ -1251,6 +1308,8 @@ async function putMediaRemote(key, blob, onProgress, opts) {
       });
     } catch { /* ignore abort errors */ }
     throw err;
+  } finally {
+    if (signal) signal.removeEventListener("abort", onCancel);
   }
 }
 
@@ -13866,3 +13925,4 @@ else setTimeout(startPublicBootThenReveal, 0);
 /* cache-bust desk371: Rehan Khan learners taught 15,000+ and growing with enrolments */
 /* cache-bust desk372: Anand Basu learners taught 2,00,200+ and growing with enrolments */
 /* cache-bust desk379: course price = base + 18% GST + 2% platform fee, breakdown at checkout */
+/* cache-bust desk380: faster video uploads — parts go up in parallel, dropped parts retry */
