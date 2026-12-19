@@ -2777,3 +2777,6 @@ body.crm-body {
 .crm-upload-rows { grid-template-columns: minmax(0, 1fr); }
 .crm-upload-progress-head .crm-btn { flex-shrink: 0; white-space: nowrap; }
 /* cache-bust desk381 */
+/* desk382 */
+.crm-upload-awake { width: 100%; margin-top: 12px; padding: 12px 14px; white-space: normal; }
+/* cache-bust desk382 */

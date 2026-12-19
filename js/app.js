@@ -1227,9 +1227,9 @@ function mediaFastHostOk() {
   return mediaFastFails < 3 && typeof location !== "undefined" && /(^|\.)bizgarh\.com$/.test(location.hostname);
 }
 
-/** Resolves when the page is on screen and online (a sleeping phone can't upload), or on cancel. */
+/** Resolves when the phone is online (or on cancel). desk382: a dark screen is fine — if this runs, the page is awake. */
 function mediaPageAwake(signal) {
-  const ready = () => (signal && signal.aborted) || (!document.hidden && navigator.onLine !== false);
+  const ready = () => (signal && signal.aborted) || navigator.onLine !== false;
   if (ready()) return Promise.resolve();
   return new Promise((resolve) => {
     const timer = setInterval(check, 2000);
@@ -1321,8 +1321,64 @@ async function keepMediaScreenOn() {
     lock.addEventListener("release", () => { if (mediaWakeLock === lock) mediaWakeLock = null; });
   } catch { /* not allowed (e.g. battery saver) — the upload still resumes after a lock */ }
 }
+
+/* desk382: phones freeze a page when the screen goes off, unless it is playing sound. While
+   something uploads, phones play a tone too quiet to hear, so the upload goes on in the dark.
+   The browser only allows it after a tap: opening the file picker counts, and so does any later tap. */
+let mediaAudio = null;
+let mediaAudioOn = false;
+function mediaAudioEl() {
+  if (mediaAudio) return mediaAudio;
+  const rate = 8000;
+  const n = rate * 30;
+  const v = new DataView(new ArrayBuffer(44 + n * 2));
+  const text = (at, t) => { for (let i = 0; i < t.length; i += 1) v.setUint8(at + i, t.charCodeAt(i)); };
+  text(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); text(8, "WAVEfmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  text(36, "data"); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i += 1) v.setInt16(44 + i * 2, Math.round(60 * Math.sin((2 * Math.PI * 40 * i) / rate)), true);
+  mediaAudio = new Audio(URL.createObjectURL(new Blob([v.buffer], { type: "audio/wav" })));
+  mediaAudio.loop = true;
+  const changed = () => {
+    const on = !mediaAudio.paused;
+    if (on === mediaAudioOn) return;
+    mediaAudioOn = on;
+    window.dispatchEvent(new Event("bizgarh:upload-awake"));
+  };
+  mediaAudio.addEventListener("playing", changed);
+  mediaAudio.addEventListener("pause", changed);
+  return mediaAudio;
+}
+
+function keepMediaPageAwake() {
+  if (!MEDIA_ON_PHONE || !mediaUploadsRunning) return;
+  const el = mediaAudioEl();
+  if (!el.paused) return;
+  Promise.resolve(el.play()).then(() => {
+    if (!mediaUploadsRunning) { el.pause(); return; }
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: "Uploading videos — keep this on", artist: "Bizgarh" });
+    } catch { /* no lock-screen card */ }
+  }).catch(() => { /* needs a tap — see the click listener below */ });
+}
+
+/** Is the running upload safe with the screen off? */
+function mediaUploadAwake() {
+  return !MEDIA_ON_PHONE || mediaAudioOn;
+}
+
 if (typeof document !== "undefined" && document.addEventListener) {
-  document.addEventListener("visibilitychange", keepMediaScreenOn);
+  const again = () => { keepMediaScreenOn(); keepMediaPageAwake(); };
+  document.addEventListener("visibilitychange", again);
+  document.addEventListener("click", (e) => {
+    again();
+    const t = e.target;
+    if (!MEDIA_ON_PHONE || mediaUploadsRunning || !t || !t.matches || !t.matches('input[type="file"][accept*="video"]')) return;
+    // Opening the picker: play once under this tap, so the upload may play it later without one.
+    const el = mediaAudioEl();
+    Promise.resolve(el.play()).then(() => { if (!mediaUploadsRunning) el.pause(); }).catch(() => {});
+  }, true);
 }
 
 /**
@@ -1334,6 +1390,7 @@ if (typeof document !== "undefined" && document.addEventListener) {
 async function putMediaRemote(key, blob, onProgress, opts) {
   mediaUploadsRunning += 1;
   keepMediaScreenOn();
+  keepMediaPageAwake();
   try {
     return await sendMediaRemote(key, blob, onProgress, opts || {});
   } catch (err) {
@@ -1343,7 +1400,9 @@ async function putMediaRemote(key, blob, onProgress, opts) {
   } finally {
     mediaUploadsRunning -= 1;
     setTimeout(() => {
-      if (mediaUploadsRunning || !mediaWakeLock) return;
+      if (mediaUploadsRunning) return;
+      if (mediaAudio) mediaAudio.pause();
+      if (!mediaWakeLock) return;
       mediaWakeLock.release().catch(() => {});
       mediaWakeLock = null;
     }, 3000);
@@ -14086,3 +14145,4 @@ else setTimeout(startPublicBootThenReveal, 0);
 /* cache-bust desk379: course price = base + 18% GST + 2% platform fee, breakdown at checkout */
 /* cache-bust desk380: faster video uploads — parts go up in parallel, dropped parts retry */
 /* cache-bust desk381: uploads survive a sleeping phone, resume, and use the Mumbai address */
+/* cache-bust desk382: uploads go on with the screen off */
