@@ -1129,6 +1129,13 @@ async function mediaRemoteReady() {
   }
 }
 
+const MEDIA_STALLED = "The connection stopped responding";
+let mediaLastProgress = 0;
+let mediaLastHidden = 0;
+if (typeof document !== "undefined" && document.addEventListener) {
+  document.addEventListener("visibilitychange", () => { if (document.hidden) mediaLastHidden = Date.now(); });
+}
+
 function xhrPutMedia(url, blob, headers, onProgress, signal) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -1136,32 +1143,55 @@ function xhrPutMedia(url, blob, headers, onProgress, signal) {
     Object.entries(headers || {}).forEach(([k, v]) => {
       if (v != null && v !== "") xhr.setRequestHeader(k, String(v));
     });
+    /* desk381: after the phone sleeps or changes network a request can hang for ever with no error.
+       Give up on it once nothing has moved, so the part is sent again on a fresh connection. */
+    let moved = Date.now();
+    let lastTick = Date.now();
+    let stalled = false;
+    const watch = setInterval(() => {
+      const now = Date.now();
+      // Timers stood still: the phone was asleep. Allow 12 more seconds, then call it dead.
+      if (now - lastTick > 15000) moved = now - 33000;
+      lastTick = now;
+      const idle = now - moved;
+      if (idle > 120000 || (idle > 45000 && now - mediaLastProgress > 15000)) {
+        stalled = true;
+        xhr.abort();
+      }
+    }, 3000);
+    const cancel = () => xhr.abort();
+    const settle = (fn, value) => {
+      clearInterval(watch);
+      if (signal) signal.removeEventListener("abort", cancel);
+      fn(value);
+    };
     xhr.onload = () => {
       let data = {};
       try { data = JSON.parse(xhr.responseText || "{}"); } catch { data = {}; }
       if (xhr.status >= 200 && xhr.status < 300 && data.ok !== false) {
-        resolve(data);
+        settle(resolve, data);
         return;
       }
       const err = new Error(data.error || ("Media upload failed (" + xhr.status + ")"));
       err.code = data.code || "MEDIA_UPLOAD";
       err.status = xhr.status;
-      reject(err);
+      settle(reject, err);
     };
-    xhr.onerror = () => reject(new Error("Media upload failed. Check the network and try again."));
+    xhr.onerror = () => settle(reject, new Error("Media upload failed. Check the network and try again."));
     xhr.onabort = () => {
-      const err = new Error("Media upload cancelled");
-      err.code = "MEDIA_CANCELLED";
-      reject(err);
+      const err = new Error(stalled ? MEDIA_STALLED : "Media upload cancelled");
+      err.code = stalled ? "MEDIA_STALLED" : "MEDIA_CANCELLED";
+      settle(reject, err);
     };
     // desk339: callers may cancel with an AbortSignal.
     if (signal) {
       if (signal.aborted) { xhr.onabort(); return; }
-      signal.addEventListener("abort", () => xhr.abort(), { once: true });
+      signal.addEventListener("abort", cancel, { once: true });
     }
-    if (xhr.upload && onProgress) {
+    if (xhr.upload) {
       xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable) onProgress(e.loaded / e.total);
+        moved = mediaLastProgress = Date.now();
+        if (onProgress && e.lengthComputable) onProgress(e.loaded / e.total);
       };
     }
     xhr.send(blob);
@@ -1169,8 +1199,11 @@ function xhrPutMedia(url, blob, headers, onProgress, signal) {
 }
 
 /* desk380: parts of every running upload share these slots, so two videos at once still leave
-   room for the page's own requests. */
-const MEDIA_PART_SLOTS = 5;
+   room for the page's own requests. desk381: phones send smaller parts, so a sleeping screen or a
+   dropped signal loses less. */
+const MEDIA_ON_PHONE = typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "");
+const MEDIA_PART_SLOTS = MEDIA_ON_PHONE ? 4 : 5;
+const MEDIA_PART_SIZE = (MEDIA_ON_PHONE ? 5 : 8) * 1024 * 1024; // R2 needs at least 5MB
 let mediaPartsActive = 0;
 const mediaPartQueue = [];
 async function withMediaPartSlot(fn) {
@@ -1185,26 +1218,140 @@ async function withMediaPartSlot(fn) {
   }
 }
 
-/** PUT with up to 3 more tries on a dropped connection or a busy server; never after a cancel or a refusal. */
-async function putMediaWithRetry(url, blob, headers, onProgress, signal) {
+/* desk381: from India www.bizgarh.com is answered in Europe, but the same site at its pages.dev
+   address is answered in Mumbai. Parts go there with a short-lived token for that one upload;
+   anything that fails there goes to www instead. */
+const MEDIA_FAST_HOST = "https://bizgarh.pages.dev";
+let mediaFastFails = 0;
+function mediaFastHostOk() {
+  return mediaFastFails < 3 && typeof location !== "undefined" && /(^|\.)bizgarh\.com$/.test(location.hostname);
+}
+
+/** Resolves when the page is on screen and online (a sleeping phone can't upload), or on cancel. */
+function mediaPageAwake(signal) {
+  const ready = () => (signal && signal.aborted) || (!document.hidden && navigator.onLine !== false);
+  if (ready()) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setInterval(check, 2000);
+    function check() {
+      if (!ready()) return;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("online", check);
+      resolve();
+    }
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("online", check);
+  });
+}
+
+/**
+ * Run `send(attempt)` until it works. Gives up on a cancel, a refusal, or 8 failures in a row with
+ * the page on screen and online. Failures while the phone was asleep or offline don't count.
+ */
+async function mediaRetry(send, signal) {
+  let fails = 0;
   for (let attempt = 0; ; attempt += 1) {
+    const began = Date.now();
     try {
-      return await xhrPutMedia(url, blob, headers, onProgress, signal);
+      return await send(attempt);
     } catch (err) {
       const status = Number(err && err.status) || 0;
       const temporary = !status || status === 408 || status === 429 || (status >= 500 && err.code !== "media_missing");
-      if ((signal && signal.aborted) || (err && err.code === "MEDIA_CANCELLED") || !temporary || attempt >= 3) throw err;
-      await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
+      if ((signal && signal.aborted) || (err && (err.code === "MEDIA_CANCELLED" || err.code === "MEDIA_FILE_GONE")) || !temporary) throw err;
+      const asleep = document.hidden || navigator.onLine === false || mediaLastHidden >= began;
+      if (!asleep) fails += 1;
+      if (fails >= 8) throw err;
+      await new Promise((r) => setTimeout(r, Math.min(15000, 1000 * 2 ** Math.max(0, fails - 1))));
+      await mediaPageAwake(signal);
     }
   }
 }
 
+/** A phone can drop the picked file itself; retrying the network would never help then. */
+async function assertMediaReadable(blob) {
+  try {
+    await new Response(blob.slice(0, 1)).arrayBuffer();
+  } catch {
+    const err = new Error("The phone can no longer read this video. Please choose it again.");
+    err.code = "MEDIA_FILE_GONE";
+    throw err;
+  }
+}
+
+function putMediaWithRetry(url, blob, headers, onProgress, signal) {
+  return mediaRetry(async () => {
+    try {
+      return await xhrPutMedia(url, blob, headers, onProgress, signal);
+    } catch (err) {
+      if (!err.status && err.code !== "MEDIA_CANCELLED") await assertMediaReadable(blob);
+      throw err;
+    }
+  }, signal);
+}
+
+/** JSON call to /api/media that survives a dropped connection. */
+function postMediaWithRetry(url, body, fallbackError, signal) {
+  return mediaRetry(async () => {
+    const res = await fetch(url, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { ...mediaStaffHeaders("application/json"), "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(60000)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok) return data;
+    const err = new Error(data.error || fallbackError);
+    err.code = data.code || "MEDIA_UPLOAD";
+    err.status = res.status;
+    throw err;
+  }, signal);
+}
+
+/* desk381: keep the screen on while anything uploads, so the phone doesn't lock by itself. */
+let mediaUploadsRunning = 0;
+let mediaWakeLock = null;
+async function keepMediaScreenOn() {
+  if (!mediaUploadsRunning || mediaWakeLock || document.hidden || !navigator.wakeLock) return;
+  try {
+    const lock = await navigator.wakeLock.request("screen");
+    if (!mediaUploadsRunning || mediaWakeLock) { lock.release().catch(() => {}); return; }
+    mediaWakeLock = lock;
+    lock.addEventListener("release", () => { if (mediaWakeLock === lock) mediaWakeLock = null; });
+  } catch { /* not allowed (e.g. battery saver) — the upload still resumes after a lock */ }
+}
+if (typeof document !== "undefined" && document.addEventListener) {
+  document.addEventListener("visibilitychange", keepMediaScreenOn);
+}
+
 /**
- * Upload a blob to R2 via /api/media. desk380: over 16MB it goes up as 8MB parts, several at once.
+ * Upload a blob to R2 via /api/media. Larger files go up as parts, several at once.
+ * opts.signal cancels. opts.resume ({ uploadId, partSize, etags }) continues an earlier upload and
+ * opts.onState receives that record after every part; with onState a failed upload keeps its parts.
  * Returns { key, src }.
  */
 async function putMediaRemote(key, blob, onProgress, opts) {
-  const signal = opts && opts.signal ? opts.signal : null;
+  mediaUploadsRunning += 1;
+  keepMediaScreenOn();
+  try {
+    return await sendMediaRemote(key, blob, onProgress, opts || {});
+  } catch (err) {
+    // The earlier upload has expired on the server: send the whole file again.
+    if (!(opts && opts.resume) || !err || err.code !== "upload_gone") throw err;
+    return await sendMediaRemote(key, blob, onProgress, { ...opts, resume: null });
+  } finally {
+    mediaUploadsRunning -= 1;
+    setTimeout(() => {
+      if (mediaUploadsRunning || !mediaWakeLock) return;
+      mediaWakeLock.release().catch(() => {});
+      mediaWakeLock = null;
+    }, 3000);
+  }
+}
+
+async function sendMediaRemote(key, blob, onProgress, opts) {
+  const signal = opts.signal || null;
   const cancelled = () => {
     const err = new Error("Media upload cancelled");
     err.code = "MEDIA_CANCELLED";
@@ -1219,30 +1366,27 @@ async function putMediaRemote(key, blob, onProgress, opts) {
   const contentType = typed.type || "video/mp4";
   const url = mediaUrlForKey(k);
   const size = typed.size || 0;
-  const SINGLE_MAX = 16 * 1024 * 1024;
-  const CHUNK = 8 * 1024 * 1024;
+  const SINGLE_MAX = /^video\//.test(contentType) ? MEDIA_PART_SIZE : 16 * 1024 * 1024;
 
   if (size <= SINGLE_MAX) {
     const data = await putMediaWithRetry(url, typed, mediaStaffHeaders(contentType), onProgress, signal);
     return { key: k, src: data.src || url };
   }
 
-  const initRes = await fetch(url + "?action=multipart-init", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { ...mediaStaffHeaders("application/json"), "Content-Type": "application/json" },
-    body: JSON.stringify({ contentType })
-  });
-  const init = await initRes.json().catch(() => ({}));
-  if (!init.ok || !init.uploadId) {
-    const err = new Error(init.error || "Could not start media upload");
-    err.code = init.code || "MEDIA_INIT";
-    throw err;
-  }
-  const uploadId = String(init.uploadId);
+  const resume = opts.resume && opts.resume.uploadId && opts.resume.partSize ? opts.resume : null;
+  const CHUNK = resume ? resume.partSize : MEDIA_PART_SIZE;
+  const init = resume
+    ? await postMediaWithRetry(url + "?action=multipart-resume", { uploadId: resume.uploadId }, "Could not continue the upload", signal)
+    : await postMediaWithRetry(url + "?action=multipart-init", { contentType }, "Could not start media upload", signal);
+  const uploadId = String(init.uploadId || "");
+  if (!uploadId) throw new Error("Could not start media upload");
+  const token = String(init.uploadToken || "");
   const count = Math.ceil(size / CHUNK);
-  const parts = new Array(count);
-  const sent = new Array(count).fill(0);
+  const etags = Array.from({ length: count }, (_, i) => (resume && resume.etags && resume.etags[i]) || "");
+  const sizeOf = (i) => Math.min(CHUNK, size - i * CHUNK);
+  const sent = etags.map((tag, i) => (tag ? sizeOf(i) : 0));
+  const saveState = () => { if (opts.onState) opts.onState({ uploadId, partSize: CHUNK, etags: etags.slice() }); };
+  saveState();
   // One failed part (or Cancel) stops the others at once.
   const stop = new AbortController();
   const onCancel = () => stop.abort();
@@ -1255,24 +1399,46 @@ async function putMediaRemote(key, blob, onProgress, opts) {
     best = Math.max(best, Math.min(0.999, sent.reduce((a, b) => a + b, 0) / size));
     onProgress(best);
   };
+  report();
+  const sendPart = (i) => {
+    const slice = typed.slice(i * CHUNK, i * CHUNK + sizeOf(i));
+    const path = url + "?action=part&uploadId=" + encodeURIComponent(uploadId) + "&partNumber=" + (i + 1);
+    const progress = (frac) => { sent[i] = slice.size * frac; report(); };
+    let tryFast = !!token;
+    return mediaRetry(async () => {
+      const fast = tryFast && mediaFastHostOk();
+      try {
+        const data = fast
+          ? await xhrPutMedia(MEDIA_FAST_HOST + path, slice, { "Content-Type": contentType, "X-Upload-Token": token }, progress, stop.signal)
+          : await xhrPutMedia(path, slice, mediaStaffHeaders(contentType), progress, stop.signal);
+        if (!data.etag) throw new Error("Media upload failed. Check the network and try again.");
+        if (fast) mediaFastFails = 0;
+        return data.etag;
+      } catch (err) {
+        if (err.code === "MEDIA_CANCELLED" || err.code === "upload_gone") throw err;
+        if (!err.status) await assertMediaReadable(slice);
+        if (fast) {
+          tryFast = false; // this part goes to www from here on
+          if (!document.hidden && navigator.onLine !== false) mediaFastFails += 1;
+          delete err.status; // a refusal there is not final: www decides
+        }
+        throw err;
+      }
+    }, stop.signal);
+  };
   let nextPart = 0;
   let failure = null;
   const sendParts = async () => {
     while (nextPart < count && !stop.signal.aborted) {
       const i = nextPart++;
-      const start = i * CHUNK;
-      const slice = typed.slice(start, Math.min(start + CHUNK, size));
-      const partUrl = url + "?action=part&uploadId=" + encodeURIComponent(uploadId) + "&partNumber=" + (i + 1);
+      if (etags[i]) continue; // already on the server
       try {
-        const partData = await withMediaPartSlot(() => {
+        etags[i] = await withMediaPartSlot(() => {
           if (stop.signal.aborted) throw cancelled();
-          return putMediaWithRetry(partUrl, slice, mediaStaffHeaders(contentType), (frac) => {
-            sent[i] = slice.size * frac;
-            report();
-          }, stop.signal);
+          return sendPart(i);
         });
-        parts[i] = { partNumber: i + 1, etag: partData.etag };
-        sent[i] = slice.size;
+        sent[i] = sizeOf(i);
+        saveState();
         report();
       } catch (err) {
         if (!failure) failure = err;
@@ -1284,29 +1450,22 @@ async function putMediaRemote(key, blob, onProgress, opts) {
     await Promise.all(Array.from({ length: Math.min(MEDIA_PART_SLOTS, count) }, sendParts));
     if (signal && signal.aborted) throw cancelled();
     if (failure) throw failure;
-    const doneRes = await fetch(url + "?action=multipart-complete", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { ...mediaStaffHeaders("application/json"), "Content-Type": "application/json" },
-      body: JSON.stringify({ uploadId, parts })
-    });
-    const done = await doneRes.json().catch(() => ({}));
-    if (!done.ok) {
-      const err = new Error(done.error || "Could not finish media upload");
-      err.code = done.code || "MEDIA_COMPLETE";
-      throw err;
-    }
+    const parts = etags.map((etag, i) => ({ partNumber: i + 1, etag }));
+    const done = await postMediaWithRetry(url + "?action=multipart-complete", { uploadId, parts, size }, "Could not finish media upload", signal);
     if (onProgress) onProgress(1);
     return { key: k, src: done.src || url };
   } catch (err) {
-    try {
-      await fetch(url + "?action=multipart-abort", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { ...mediaStaffHeaders("application/json"), "Content-Type": "application/json" },
-        body: JSON.stringify({ uploadId })
-      });
-    } catch { /* ignore abort errors */ }
+    // Keep the parts when the caller can continue later; otherwise (or on Cancel) drop them.
+    if (!opts.onState || (signal && signal.aborted)) {
+      try {
+        await fetch(url + "?action=multipart-abort", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { ...mediaStaffHeaders("application/json"), "Content-Type": "application/json" },
+          body: JSON.stringify({ uploadId })
+        });
+      } catch { /* ignore abort errors */ }
+    }
     throw err;
   } finally {
     if (signal) signal.removeEventListener("abort", onCancel);
@@ -13926,3 +14085,4 @@ else setTimeout(startPublicBootThenReveal, 0);
 /* cache-bust desk372: Anand Basu learners taught 2,00,200+ and growing with enrolments */
 /* cache-bust desk379: course price = base + 18% GST + 2% platform fee, breakdown at checkout */
 /* cache-bust desk380: faster video uploads — parts go up in parallel, dropped parts retry */
+/* cache-bust desk381: uploads survive a sleeping phone, resume, and use the Mumbai address */

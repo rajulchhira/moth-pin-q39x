@@ -3,7 +3,7 @@
  * Binding name: MEDIA → bucket bizgarh-media
  */
 
-import { readStaffSessionToken } from "./session.js";
+import { readStaffSessionToken, signSession, verifySession } from "./session.js";
 
 const ALLOW_ORIGINS = [
   "https://bizgarh.com",
@@ -23,7 +23,7 @@ export function mediaCors(origin, methods) {
   return {
     "Access-Control-Allow-Origin": ALLOW_ORIGINS.includes(o) ? o : "https://www.bizgarh.com",
     "Access-Control-Allow-Methods": methods || "GET, HEAD, PUT, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Content-Range, X-Staff-Email, X-Staff-Role, X-Staff-Creator, Range",
+    "Access-Control-Allow-Headers": "Content-Type, Content-Range, X-Staff-Email, X-Staff-Role, X-Staff-Creator, X-Upload-Token, Range",
     "Access-Control-Expose-Headers": "Accept-Ranges, Content-Length, Content-Range, Content-Disposition, ETag",
     "Access-Control-Max-Age": "86400"
   };
@@ -82,6 +82,19 @@ export function assertMediaWrite(request) {
     throw err;
   }
   return email;
+}
+
+/**
+ * desk381: a token that only lets its holder send parts of one multipart upload, so the browser can
+ * use the pages.dev address (answered in Mumbai), where the www staff cookie is not sent.
+ */
+export function mediaUploadToken(email, key, uploadId) {
+  return signSession({ k: "u", e: email, m: key, u: uploadId }, 12 * 3600);
+}
+
+export function uploadTokenOk(request, key, uploadId) {
+  const t = verifySession(header(request, "X-Upload-Token"));
+  return !!(t && t.k === "u" && uploadId && t.m === key && t.u === uploadId);
 }
 
 export function parseRange(rangeHeader, size) {
