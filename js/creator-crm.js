@@ -1146,13 +1146,15 @@
       const moveBtn = kind === "scripts" && canOwnerPostScripts()
         ? `<button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-script-move="${r.format === "long" ? "short" : "long"}" data-id="${esc(r.id)}">Move to ${scriptsPage().other}</button>`
         : "";
+      const uploaded = kind === "recordings" ? `<em class="crm-file-ok">Uploaded</em>` : "";
+      const watch = kind === "recordings" && r.downloadPath ? eqPreviewHTML(r.downloadPath, "Watch") : "";
       return `<li class="crm-file-row" data-studio-row="${esc(r.id)}">
         <div class="crm-file-meta">
           <b title="${esc(r.name)}">${esc(r.name)}</b>
-          <span>${esc(fmtBytes(r.size))} · ${esc(when)}${badge}</span>
+          <span>${uploaded}${esc(fmtBytes(r.size))} · ${esc(when)}${badge}</span>
         </div>
         <div class="crm-file-actions">
-          ${viewBtn}
+          ${viewBtn}${watch}
           <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-studio-dl="${esc(kind)}" data-id="${esc(r.id)}" data-name="${esc(r.name)}"${dlPath}>Download</button>
           ${moveBtn}
           ${delBtn}
@@ -1193,6 +1195,121 @@
     }
   }
 
+  /* ---------- desk381: unfinished recording uploads ----------
+   * Each video is remembered (which parts are up, or that only the save is left) until it is in
+   * Recording Submissions. Choosing the same video again continues it, even after the phone closed
+   * the page. The server drops unfinished parts after 7 days. */
+  const UNFINISHED_KEY = "bizgarhRecUploads";
+  const unfinishedActive = new Set();
+
+  function unfinishedAll() {
+    try {
+      const all = JSON.parse(localStorage.getItem(UNFINISHED_KEY) || "{}") || {};
+      for (const k of Object.keys(all)) if (!(Date.now() - all[k].at < 6 * 86400000)) delete all[k];
+      return all;
+    } catch { return {}; }
+  }
+
+  function saveUnfinished(fp, row) {
+    if (!fp) return;
+    const all = unfinishedAll();
+    if (row) all[fp] = { ...row, at: Date.now() };
+    else delete all[fp];
+    try { localStorage.setItem(UNFINISHED_KEY, JSON.stringify(all)); } catch { /* private mode: no resume */ }
+  }
+
+  /** Same creator + same bytes (size, start, middle, end) = same video. "" when it can't be told. */
+  async function videoFingerprint(file, email) {
+    try {
+      const n = 256 * 1024;
+      const mid = Math.max(0, Math.floor(file.size / 2) - n / 2);
+      const bytes = await new Blob([
+        `${studioEmailKey(email)}|${file.size}|`, file.slice(0, n), file.slice(mid, mid + n), file.slice(Math.max(0, file.size - n))
+      ]).arrayBuffer();
+      const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+      return Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("");
+    } catch { return ""; }
+  }
+
+  /** Add an uploaded video to Recording Submissions; safe to repeat (same id). */
+  async function registerRecording(email, item) {
+    for (let tries = 0; ; tries += 1) {
+      try {
+        return await registerRemoteStudioItem("recordings", email, item);
+      } catch (err) {
+        const st = Number(err && err.status) || 0;
+        if ((st && st < 500 && st !== 409 && st !== 429) || tries >= 6) throw err;
+        await new Promise((done) => setTimeout(done, Math.min(8000, 1000 * 2 ** tries)));
+        if (typeof mediaPageAwake === "function") await mediaPageAwake();
+      }
+    }
+  }
+
+  /** Videos that went up completely but were never saved to the list (page closed in between). */
+  async function finishUploadedRecordings(staff) {
+    const mail = studioEmailKey(staff.email);
+    for (const [fp, row] of Object.entries(unfinishedAll())) {
+      if (!row.uploaded || row.email !== mail || unfinishedActive.has(fp)) continue;
+      unfinishedActive.add(fp);
+      try {
+        await registerRecording(staff.email, row.item);
+        saveUnfinished(fp, null);
+        failedRecordings = failedRecordings.filter((f) => f.fp !== fp);
+        if (session()?.email === staff.email && currentView() === "recording-submissions") {
+          paintStudioList("recordings", staff);
+          paintUpload("recordings");
+        }
+      } catch { /* tried again when the page opens next */ } finally { unfinishedActive.delete(fp); }
+    }
+  }
+
+  // Videos of the last batch that did not make it: they stay on screen with "Try again".
+  let failedRecordings = []; // [{ file, fp, name, size, error, email }]
+
+  function unfinishedHTML(email) {
+    const mail = studioEmailKey(email);
+    const failed = failedRecordings.filter((f) => f.email === mail);
+    const rows = failed.map((f) => `<li class="crm-upload-row is-error">
+      <div class="crm-upload-progress-head"><b title="${esc(f.name)}">${esc(f.name)}</b><span>Not uploaded</span></div>
+      <div class="crm-upload-progress-meta">${esc(f.error)}</div>
+    </li>`);
+    if (!failed.length) {
+      Object.values(unfinishedAll()).filter((r) => r.email === mail && !r.uploaded && r.item).forEach((r) => {
+        const tags = (r.resume && r.resume.etags) || [];
+        const pct = tags.length ? Math.floor((tags.filter(Boolean).length / tags.length) * 100) : 0;
+        rows.push(`<li class="crm-upload-row is-queued">
+          <div class="crm-upload-progress-head"><b title="${esc(r.item.name)}">${esc(r.item.name)}</b><span>Stopped at ${pct}%</span></div>
+          <div class="crm-upload-progress-meta">Choose this video again to continue from ${pct}%.</div>
+        </li>`);
+      });
+    }
+    if (!rows.length) return "";
+    const buttons = failed.length
+      ? `<button type="button" class="crm-btn crm-btn-primary crm-btn-sm" data-upload-retry>Try again</button>`
+      : "";
+    return `<div class="crm-upload-progress">
+      <div class="crm-upload-progress-head"><b>Unfinished uploads</b>${buttons}<button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-upload-dismiss>Remove</button></div>
+      <ul class="crm-upload-rows">${rows.join("")}</ul>
+    </div>`;
+  }
+
+  document.addEventListener("click", (e) => {
+    const t = e.target instanceof Element ? e.target : null;
+    const s = t && t.closest("[data-upload-retry], [data-upload-dismiss]") ? session() : null;
+    if (!s) return;
+    const mail = studioEmailKey(s.email);
+    const mine = failedRecordings.filter((f) => f.email === mail);
+    if (t.closest("[data-upload-retry]")) {
+      if (uploads.recordings) return;
+      addStudioFiles("recordings", mine.map((f) => f.file), s);
+      return;
+    }
+    if (!confirm("Remove these unfinished uploads? Videos already in the list below are not affected.")) return;
+    failedRecordings = failedRecordings.filter((f) => f.email !== mail);
+    Object.entries(unfinishedAll()).forEach(([fp, r]) => { if (r.email === mail && !r.uploaded) saveUnfinished(fp, null); });
+    paintUpload("recordings");
+  });
+
   /* ---------- Per-file upload progress (desk330) ----------
    * Recordings and Control script posts show one row per file (name, %, bar, MB), and files
    * upload a few at a time so every row moves. State survives re-renders while it runs. */
@@ -1232,7 +1349,7 @@
 
   function uploadPanelHTML(kind) {
     const u = uploads[kind];
-    if (!u) return "";
+    if (!u) return kind === "recordings" && session() ? unfinishedHTML(session().email) : "";
     const [one, many] = UPLOAD_NOUN[kind];
     const total = u.files.length;
     const done = u.files.filter((f) => f.state === "done").length;
@@ -1243,7 +1360,9 @@
     return `<div class="crm-upload-progress">
       <div class="crm-upload-progress-head"><b>Uploading ${total} ${total === 1 ? one : many}</b><span>${done} of ${total} done</span>${cancelAll}</div>
       <ul class="crm-upload-rows">${u.files.map((f, i) => uploadRowHTML(f, kind, i)).join("")}</ul>
-      <p class="crm-upload-progress-note">Keep this page open until the upload finishes.</p>
+      <p class="crm-upload-progress-note">${kind === "recordings"
+        ? "Keep this page open — the screen stays on while videos upload. If the phone locks or you switch apps, the upload pauses and continues when you come back here."
+        : "Keep this page open until the upload finishes."}</p>
     </div>`;
   }
 
@@ -1367,9 +1486,11 @@
         </div>
         ${dropzoneHTML("recordings", VIDEO_ACCEPT, "Accepts mp4, webm, mov, and other video files")}
         <div id="crmStudioRecUpload" aria-live="polite">${uploadPanelHTML("recordings")}</div>
+        <h4 class="crm-file-title">Uploaded videos</h4>
         <div class="crm-file-panel" id="crmStudioRecordingsList">${cached.loaded ? fileListHTML("recordings", rows) : `<div class="crm-file-empty">Loading recordings…</div>`}</div>
       </section>
     </div>`;
+    finishUploadedRecordings(s);
     if (!cached.loaded) {
       fetchRemoteStudio(s.email)
         .then(() => { if (session()?.email === s.email && currentView() === "recording-submissions") renderRecordings(root, s); })
@@ -2245,34 +2366,60 @@
         alert(mediaMsg(err && err.message));
         return;
       }
-      // One progress row per video; two upload at a time so several bars move together.
+      const mail = studioEmailKey(staff.email);
+      failedRecordings = failedRecordings.filter((f) => f.email !== mail || !accepted.includes(f.file));
+      const kept = failedRecordings;
+      // One progress row per video. Phones send one at a time, so each finished video is safe in the
+      // list before the next starts; computers send two.
       const entries = await runUploads("recordings", accepted, async (f, entry, onProgress) => {
-        const id = studioUid("rec");
-        const mediaKey = studioMediaKey(id, f.name || "take.mp4");
         const typed = f.type ? f : new File([f], f.name || "take.mp4", { type: "video/mp4" });
         const signal = entry.ctrl ? entry.ctrl.signal : undefined;
-        await putMediaRemote(mediaKey, typed, onProgress, { signal });
-        // Cancelled right as the file finished: don't add it to Recording Submissions.
-        if (signal && signal.aborted) throw new Error("Media upload cancelled");
-        entry.state = "saving";
-        await registerRemoteStudioItem("recordings", staff.email, {
+        let fp = await videoFingerprint(f, mail);
+        if (unfinishedActive.has(fp)) fp = ""; // the same video twice in one batch
+        entry.fp = fp;
+        const old = fp ? unfinishedAll()[fp] : null;
+        const id = old ? old.item.id : studioUid("rec");
+        const item = old ? old.item : {
           id,
           name: f.name || "take.mp4",
           size: f.size || 0,
           mime: typed.type || "video/mp4",
-          mediaKey
-        });
+          mediaKey: studioMediaKey(id, f.name || "take.mp4")
+        };
+        if (fp) unfinishedActive.add(fp);
+        try {
+          if (!(old && old.uploaded)) {
+            await putMediaRemote(item.mediaKey, typed, onProgress, {
+              signal,
+              resume: old ? old.resume : null,
+              onState: fp ? (resume) => saveUnfinished(fp, { email: mail, item, resume }) : undefined
+            });
+            // Cancelled right as the file finished: don't add it to Recording Submissions.
+            if (signal && signal.aborted) throw new Error("Media upload cancelled");
+            saveUnfinished(fp, { email: mail, item, uploaded: true });
+          }
+          entry.state = "saving";
+          await registerRecording(staff.email, item);
+          saveUnfinished(fp, null);
+        } catch (err) {
+          if (signal && signal.aborted) saveUnfinished(fp, null);
+          throw err;
+        } finally {
+          unfinishedActive.delete(fp);
+        }
         // Show each finished video in the list right away; the rows stay above it.
-        paintStudioList("recordings", staff);
-      }, 2, { cancellable: true });
+        if (currentView() === "recording-submissions" && session()?.email === staff.email) paintStudioList("recordings", staff);
+      }, typeof MEDIA_ON_PHONE !== "undefined" && MEDIA_ON_PHONE ? 1 : 2, { cancellable: true });
+      // Kept on screen with "Try again" (it continues from where it stopped).
+      failedRecordings = kept.concat(entries.flatMap((e, i) => (e.state === "error"
+        ? [{ file: accepted[i], fp: e.fp || "", name: e.name, size: e.size, error: mediaMsg(e.error), email: mail }]
+        : [])));
       // Parallel saves can answer out of order — re-read the final list once.
       await fetchRemoteStudio(staff.email).catch(() => {});
       // Only repaint if the creator is still on this view (they may have navigated away).
       if (currentView() === "recording-submissions") renderRecordings(rootForStudio(), staff);
-      const failed = entries.filter((e) => e.state === "error");
-      if (failed.length) {
-        alert(`${failed.length} video${failed.length === 1 ? "" : "s"} failed to upload:\n${failed.map((e) => `• ${e.name}: ${mediaMsg(e.error)}`).join("\n")}`);
-      }
+      const failed = entries.filter((e) => e.state === "error").length;
+      if (failed) alert(`${failed} video${failed === 1 ? " was" : "s were"} not uploaded. Tap “Try again” to continue from where it stopped.`);
       return;
     }
     if (kind === "study") {
@@ -6195,6 +6342,7 @@
   let lastVersionCheck = 0;
 
   async function checkForNewVersion() {
+    if (anyUploadRunning()) return; // desk381: "Refresh now" would stop the upload
     if (!RUNNING_VERSION || updateBannerShown || document.visibilityState !== "visible") return;
     if (Date.now() - lastVersionCheck < 60 * 1000) return; // at most once a minute
     lastVersionCheck = Date.now();
@@ -6272,3 +6420,4 @@
 /* cache-bust desk360: Approval & Review never stuck on Loading */
 /* cache-bust desk361: Cancel a raw video upload */
 /* cache-bust desk373: Control → CRM → Lucky opens his own Creator Studio */
+/* cache-bust desk381: uploads resume after a lock or drop; uploaded videos list; Try again */

@@ -2,7 +2,7 @@
  * Classroom media on R2.
  * GET/HEAD  /api/media/:key — stream lesson bytes (Range supported)
  * PUT       /api/media/:key — staff single-shot upload (≤ ~95MB request)
- * POST      /api/media/:key?action=multipart-init|multipart-complete
+ * POST      /api/media/:key?action=multipart-init|multipart-resume|multipart-complete|multipart-abort
  * PUT       /api/media/:key?action=part&uploadId=&partNumber=
  */
 
@@ -12,8 +12,10 @@ import {
   buildAttachmentHeader,
   mediaBucket,
   mediaCors,
+  mediaUploadToken,
   parseRange,
-  sanitizeMediaKey
+  sanitizeMediaKey,
+  uploadTokenOk
 } from "../../_shared/media.js";
 import {
   CREATOR_STUDIO_MEDIA_PREFIX,
@@ -124,11 +126,19 @@ async function handleGet(context, key, headOnly) {
   return new Response(object.body, { status: 200, headers });
 }
 
+/** R2 says the multipart upload was finished, aborted or has expired. */
+function uploadGone(err) {
+  return /multipart upload does not exist|NoSuchUpload|\(10024\)/i.test(String((err && err.message) || err || ""));
+}
+
 async function handlePut(context, key) {
-  assertMediaWrite(context.request);
   const bucket = mediaBucket(context.env);
   const url = new URL(context.request.url);
   const action = String(url.searchParams.get("action") || "").toLowerCase();
+  // desk381: parts may carry the token of their own upload instead of the staff cookie.
+  if (!(action === "part" && uploadTokenOk(context.request, key, String(url.searchParams.get("uploadId") || "").trim()))) {
+    assertMediaWrite(context.request);
+  }
 
   // Creator Studio scripts: when MEDIA R2 is unbound, store small PDF/Word bytes in SALES KV.
   if (!bucket && String(key || "").startsWith(CREATOR_STUDIO_MEDIA_PREFIX)) {
@@ -177,7 +187,13 @@ async function handlePut(context, key) {
       return json(context.request, { ok: false, error: "uploadId and partNumber required", code: "bad_part" }, 400);
     }
     const multipart = bucket.resumeMultipartUpload(key, uploadId);
-    const part = await multipart.uploadPart(partNumber, context.request.body);
+    let part;
+    try {
+      part = await multipart.uploadPart(partNumber, context.request.body);
+    } catch (err) {
+      if (!uploadGone(err)) throw err;
+      return json(context.request, { ok: false, error: "This upload has expired. Please upload the video again.", code: "upload_gone" }, 410);
+    }
     return json(context.request, { ok: true, partNumber, etag: part.etag });
   }
 
@@ -192,7 +208,7 @@ async function handlePut(context, key) {
 }
 
 async function handlePost(context, key) {
-  assertMediaWrite(context.request);
+  const email = assertMediaWrite(context.request);
   const bucket = mediaBucket(context.env);
   if (!bucket) {
     return json(context.request, {
@@ -218,8 +234,16 @@ async function handlePost(context, key) {
       ok: true,
       key,
       uploadId: multipart.uploadId,
+      uploadToken: mediaUploadToken(email, key, multipart.uploadId),
       src: "/api/media/" + key.split("/").map(encodeURIComponent).join("/")
     });
+  }
+
+  // desk381: continue an earlier upload (its token may have expired).
+  if (action === "multipart-resume") {
+    const uploadId = String(body.uploadId || "").trim();
+    if (!uploadId) return json(context.request, { ok: false, error: "uploadId required", code: "bad_input" }, 400);
+    return json(context.request, { ok: true, key, uploadId, uploadToken: mediaUploadToken(email, key, uploadId) });
   }
 
   if (action === "multipart-complete" || action === "complete") {
@@ -229,10 +253,20 @@ async function handlePost(context, key) {
       return json(context.request, { ok: false, error: "uploadId and parts required", code: "bad_complete" }, 400);
     }
     const multipart = bucket.resumeMultipartUpload(key, uploadId);
-    await multipart.complete(parts.map((p) => ({
-      partNumber: Number(p.partNumber),
-      etag: String(p.etag || "")
-    })));
+    try {
+      await multipart.complete(parts.map((p) => ({
+        partNumber: Number(p.partNumber),
+        etag: String(p.etag || "")
+      })));
+    } catch (err) {
+      // The first answer may have been lost on the way to a phone: the file is already joined.
+      const head = await bucket.head(key).catch(() => null);
+      const size = Number(body.size) || 0;
+      if (!(head && size && Number(head.size) === size)) {
+        if (!uploadGone(err)) throw err;
+        return json(context.request, { ok: false, error: "This upload has expired. Please upload the video again.", code: "upload_gone" }, 410);
+      }
+    }
     return json(context.request, {
       ok: true,
       key,

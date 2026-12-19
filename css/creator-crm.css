@@ -2766,3 +2766,14 @@ body.crm-body {
 .crm-upload-row.is-cancelled { opacity: 0.6; }
 .crm-upload-row.is-cancelled .crm-upload-progress-head span { color: #f59e0b; }
 /* cache-bust desk362 */
+/* desk381: uploaded videos list under Recording Submissions */
+.crm-file-title { margin: 18px 0 0; font-size: 0.95rem; }
+.crm-file-title + .crm-file-panel { margin-top: 10px; }
+.crm-file-ok { margin-right: 8px; padding: 2px 8px; border-radius: 999px; background: #16a34a; color: #fff; font-style: normal; font-size: 0.72rem; }
+.crm-file-ok::before { content: "\2713\00a0"; }
+.crm-upload-progress-note { white-space: normal; }
+.crm-file-actions .crm-eq-preview[open] { flex-basis: 100%; }
+.crm-file-actions .crm-eq-preview video { display: block; width: 100%; max-height: 60vh; margin-top: 8px; border-radius: 10px; background: #000; }
+.crm-upload-rows { grid-template-columns: minmax(0, 1fr); }
+.crm-upload-progress-head .crm-btn { flex-shrink: 0; white-space: nowrap; }
+/* cache-bust desk381 */
