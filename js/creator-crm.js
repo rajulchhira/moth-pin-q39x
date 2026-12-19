@@ -1213,8 +1213,11 @@
   function saveUnfinished(fp, row) {
     if (!fp) return;
     const all = unfinishedAll();
-    if (row) all[fp] = { ...row, at: Date.now() };
-    else delete all[fp];
+    if (row) all[fp] = { ...all[fp], ...row, at: Date.now() };
+    else {
+      delete all[fp];
+      dropSavedVideo(fp);
+    }
     try { localStorage.setItem(UNFINISHED_KEY, JSON.stringify(all)); } catch { /* private mode: no resume */ }
   }
 
@@ -1230,6 +1233,88 @@
       return Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("");
     } catch { return ""; }
   }
+
+  /* ---------- desk382: the chosen videos are kept on the phone until they are uploaded ----------
+   * If the phone closes the page, the CRM continues them by itself; nothing is chosen again. */
+  const savedVideoKey = (fp) => "rec-upload:" + fp;
+
+  function dropSavedVideo(fp) {
+    if (typeof delVideoBlob === "function") delVideoBlob(savedVideoKey(fp)).catch(() => {});
+  }
+
+  /** The record of this video; made on first use, so its id and storage key never change. */
+  function unfinishedRecord(fp, file, mail) {
+    const found = fp ? unfinishedAll()[fp] : null;
+    if (found) return found;
+    const id = studioUid("rec");
+    const row = {
+      email: mail,
+      item: {
+        id,
+        name: file.name || "take.mp4",
+        size: file.size || 0,
+        mime: file.type || "video/mp4",
+        mediaKey: studioMediaKey(id, file.name || "take.mp4")
+      }
+    };
+    saveUnfinished(fp, row);
+    return row;
+  }
+
+  /** Save a batch on the phone, one by one, while it uploads. `open(i)`: is video i still to be uploaded? */
+  async function keepVideosOnPhone(files, mail, open) {
+    if (typeof putVideoBlob !== "function") return;
+    for (let i = 0; i < files.length; i += 1) {
+      const fp = await videoFingerprint(files[i], mail);
+      if (!fp || !open(i) || unfinishedRecord(fp, files[i], mail).saved) continue;
+      try {
+        await putVideoBlob(savedVideoKey(fp), files[i]);
+        if (unfinishedAll()[fp]) saveUnfinished(fp, { saved: true });
+        else dropSavedVideo(fp); // uploaded or cancelled meanwhile
+      } catch { dropSavedVideo(fp); /* no room: this one has to be chosen again after a reload */ }
+    }
+  }
+
+  const UPLOAD_LOCK = "bizgarh-recording-upload";
+  async function uploadingInOtherTab() {
+    try { return (await navigator.locks.query()).held.some((l) => l.name === UPLOAD_LOCK); } catch { return false; }
+  }
+
+  /** Once per page: continue the videos that were cut off when the page last closed. */
+  const resumedFor = new Set();
+  async function resumeSavedVideos(staff) {
+    const mail = studioEmailKey(staff && staff.email);
+    if (!mail || resumedFor.has(mail) || uploads.recordings) return;
+    resumedFor.add(mail);
+    if (typeof getVideoBlob !== "function") return;
+    const rows = Object.entries(unfinishedAll()).filter(([, r]) => r.email === mail && r.saved && !r.uploaded);
+    if (!rows.length || await uploadingInOtherTab()) return;
+    const files = [];
+    for (const [fp, r] of rows) {
+      const blob = await getVideoBlob(savedVideoKey(fp)).catch(() => null);
+      if (blob && blob.size === r.item.size) files.push(new File([blob], r.item.name, { type: r.item.mime }));
+      else saveUnfinished(fp, { saved: false });
+    }
+    if (typeof mediaPageAwake === "function") await mediaPageAwake();
+    if (files.length && !uploads.recordings && studioEmailKey(session()?.email) === mail) addStudioFiles("recordings", files, staff);
+    else paintUpload("recordings");
+  }
+
+  /** Line under the upload box: is the upload safe with the screen off? Outside the rows, so a tap is never lost. */
+  function uploadAwakeHTML() {
+    if (!uploads.recordings) return "";
+    if (typeof mediaUploadAwake === "function" && !mediaUploadAwake()) {
+      return `<button type="button" class="crm-btn crm-btn-primary crm-upload-awake">Tap here so the upload continues with the screen off</button>`;
+    }
+    return `<p class="crm-upload-progress-note">You can turn the screen off. Keep this page open and don't pause the “Uploading videos” player. If the phone still stops the upload, it continues by itself when you open this page again.</p>`;
+  }
+
+  function paintUploadAwake() {
+    const box = $("#crmUploadAwake");
+    const html = uploadAwakeHTML();
+    if (box && box.dataset.html !== html) { box.dataset.html = html; box.innerHTML = html; }
+  }
+  window.addEventListener("bizgarh:upload-awake", paintUploadAwake);
 
   /** Add an uploaded video to Recording Submissions; safe to repeat (same id). */
   async function registerRecording(email, item) {
@@ -1279,7 +1364,7 @@
         const pct = tags.length ? Math.floor((tags.filter(Boolean).length / tags.length) * 100) : 0;
         rows.push(`<li class="crm-upload-row is-queued">
           <div class="crm-upload-progress-head"><b title="${esc(r.item.name)}">${esc(r.item.name)}</b><span>Stopped at ${pct}%</span></div>
-          <div class="crm-upload-progress-meta">Choose this video again to continue from ${pct}%.</div>
+          <div class="crm-upload-progress-meta">${r.saved ? "Continues by itself in a moment." : `Choose this video again to continue from ${pct}%.`}</div>
         </li>`);
       });
     }
@@ -1360,15 +1445,14 @@
     return `<div class="crm-upload-progress">
       <div class="crm-upload-progress-head"><b>Uploading ${total} ${total === 1 ? one : many}</b><span>${done} of ${total} done</span>${cancelAll}</div>
       <ul class="crm-upload-rows">${u.files.map((f, i) => uploadRowHTML(f, kind, i)).join("")}</ul>
-      <p class="crm-upload-progress-note">${kind === "recordings"
-        ? "Keep this page open — the screen stays on while videos upload. If the phone locks or you switch apps, the upload pauses and continues when you come back here."
-        : "Keep this page open until the upload finishes."}</p>
+      ${kind === "recordings" ? "" : `<p class="crm-upload-progress-note">Keep this page open until the upload finishes.</p>`}
     </div>`;
   }
 
   function paintUpload(kind) {
     const box = document.getElementById(UPLOAD_BOX[kind]);
     if (box) box.innerHTML = uploadPanelHTML(kind);
+    if (kind === "recordings") paintUploadAwake();
   }
 
   /* desk361: Cancel (one video) / Cancel all on the upload rows. */
@@ -1486,11 +1570,14 @@
         </div>
         ${dropzoneHTML("recordings", VIDEO_ACCEPT, "Accepts mp4, webm, mov, and other video files")}
         <div id="crmStudioRecUpload" aria-live="polite">${uploadPanelHTML("recordings")}</div>
+        <div id="crmUploadAwake"></div>
         <h4 class="crm-file-title">Uploaded videos</h4>
         <div class="crm-file-panel" id="crmStudioRecordingsList">${cached.loaded ? fileListHTML("recordings", rows) : `<div class="crm-file-empty">Loading recordings…</div>`}</div>
       </section>
     </div>`;
+    paintUploadAwake();
     finishUploadedRecordings(s);
+    resumeSavedVideos(s);
     if (!cached.loaded) {
       fetchRemoteStudio(s.email)
         .then(() => { if (session()?.email === s.email && currentView() === "recording-submissions") renderRecordings(root, s); })
@@ -2371,27 +2458,23 @@
       const kept = failedRecordings;
       // One progress row per video. Phones send one at a time, so each finished video is safe in the
       // list before the next starts; computers send two.
-      const entries = await runUploads("recordings", accepted, async (f, entry, onProgress) => {
+      let unlock;
+      const finished = new Promise((done) => { unlock = done; });
+      if (navigator.locks) navigator.locks.request(UPLOAD_LOCK, () => finished).catch(() => {});
+      const running = runUploads("recordings", accepted, async (f, entry, onProgress) => {
         const typed = f.type ? f : new File([f], f.name || "take.mp4", { type: "video/mp4" });
         const signal = entry.ctrl ? entry.ctrl.signal : undefined;
         let fp = await videoFingerprint(f, mail);
         if (unfinishedActive.has(fp)) fp = ""; // the same video twice in one batch
         entry.fp = fp;
-        const old = fp ? unfinishedAll()[fp] : null;
-        const id = old ? old.item.id : studioUid("rec");
-        const item = old ? old.item : {
-          id,
-          name: f.name || "take.mp4",
-          size: f.size || 0,
-          mime: typed.type || "video/mp4",
-          mediaKey: studioMediaKey(id, f.name || "take.mp4")
-        };
+        const old = unfinishedRecord(fp, typed, mail);
+        const item = old.item;
         if (fp) unfinishedActive.add(fp);
         try {
-          if (!(old && old.uploaded)) {
+          if (!old.uploaded) {
             await putMediaRemote(item.mediaKey, typed, onProgress, {
               signal,
-              resume: old ? old.resume : null,
+              resume: old.resume || null,
               onState: fp ? (resume) => saveUnfinished(fp, { email: mail, item, resume }) : undefined
             });
             // Cancelled right as the file finished: don't add it to Recording Submissions.
@@ -2410,6 +2493,14 @@
         // Show each finished video in the list right away; the rows stay above it.
         if (currentView() === "recording-submissions" && session()?.email === staff.email) paintStudioList("recordings", staff);
       }, typeof MEDIA_ON_PHONE !== "undefined" && MEDIA_ON_PHONE ? 1 : 2, { cancellable: true });
+      const batch = uploads.recordings;
+      keepVideosOnPhone(accepted, mail, (i) => uploads.recordings === batch && /^(queued|uploading)$/.test(batch.files[i].state));
+      const entries = await running;
+      unlock();
+      // Cancelled while still waiting: forget it, so it does not come back by itself.
+      for (let i = 0; i < entries.length; i += 1) {
+        if (entries[i].state === "cancelled" && entries[i].fp === undefined) saveUnfinished(await videoFingerprint(accepted[i], mail), null);
+      }
       // Kept on screen with "Try again" (it continues from where it stopped).
       failedRecordings = kept.concat(entries.flatMap((e, i) => (e.state === "error"
         ? [{ file: accepted[i], fp: e.fp || "", name: e.name, size: e.size, error: mediaMsg(e.error), email: mail }]
@@ -2746,6 +2837,7 @@
     ensureCrmMesh({ restart: true });
     // One-shot: migrate in-memory local studio blobs to durable storage when possible.
     const s = session();
+    if (s) resumeSavedVideos(s); // desk382: whichever page of the CRM opens
     if (s && !window.__crmStudioMigrated) {
       window.__crmStudioMigrated = true;
       migrateLocalStudioIfPossible(s).catch(() => {});
@@ -6421,3 +6513,4 @@
 /* cache-bust desk361: Cancel a raw video upload */
 /* cache-bust desk373: Control → CRM → Lucky opens his own Creator Studio */
 /* cache-bust desk381: uploads resume after a lock or drop; uploaded videos list; Try again */
+/* cache-bust desk382: uploads go on with the screen off and continue by themselves after a reload */
