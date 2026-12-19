@@ -898,10 +898,10 @@
     const auto = (wf.autoEdits || []).filter((x) => !files.has(x.videoUrl)).map((x) => ({
       id: x.id,
       title: x.title,
-      caption: "",
+      caption: x.caption || "",
       hashtags: [],
       videoUrl: x.videoUrl,
-      tag: `Auto Edit · Round ${x.round}`,
+      tag: `Auto Edit · ${x.label} · Round ${x.round}`,
       old: !x.latest,
       updatedAt: x.readyAt || ""
     }));
@@ -927,7 +927,7 @@
     }
     const wf = workflowCached(email);
     return (wf.loaded ? "1" : "0") + "|" + (wf.items || []).map((x) => `${x.id}:${x.status}:${x.updatedAt}`).join(",")
-      + "|" + (wf.autoEdits || []).map((x) => `${x.id}:${x.latest}:${x.title}`).join(",");
+      + "|" + (wf.autoEdits || []).map((x) => `${x.id}:${x.latest}:${x.title}:${x.caption}`).join(",");
   }
 
   function studioBusy() {
@@ -1861,7 +1861,7 @@
 
   function approvalNotesHTML(row) {
     const x = row.x;
-    if (row.kind === "auto") return `<small class="crm-eq-sub">Auto Edit · ${esc(row.auto.label)} · Round ${esc(row.auto.round)}</small>`;
+    if (row.kind === "auto") return `<small class="crm-eq-sub">${esc(row.auto.file)} · Auto Edit · ${esc(row.auto.label)} · Round ${esc(row.auto.round)}</small>${row.auto.caption ? "" : `<small class="crm-eq-sub">No caption yet</small>`}`;
     if (row.kind === "raw" && x.status === "editing" && x.feedback && x.feedback.note) {
       return `<small class="crm-eq-note"><b>Changes · from ${x.feedback.from === "creator" ? "Creator" : "Admin"}:</b> ${esc(x.feedback.note)}</small>`;
     }
@@ -1896,7 +1896,9 @@
 
   /** desk353: Completed → title + description; the edit then goes to the creator's Content Library. */
   function approvalCompleteFormHTML(row) {
-    const m = row.x.meta || {};
+    // desk385: a video Lucky sent from Auto Edit starts with the name and caption of its script.
+    const a = adminApproval.autoReview.find((v) => row.cut && v.videoUrl === row.cut.videoUrl);
+    const m = row.x.meta || (a && a.captions.length ? { title: a.title, description: a.caption } : {});
     return `<form class="ad-ap-panel crm-eq-form" data-ap-form="completed" data-key="${esc(row.key)}">
       <p class="ad-ap-panel-title">Mark Completed — the video, title and description go to the creator's Content Library</p>
       <label>Video title<input name="title" required maxlength="200" value="${esc(m.title || row.title || "")}"></label>
@@ -1906,11 +1908,13 @@
     </form>`;
   }
 
-  /** desk384: approving an Auto Edit video asks for the name the creator will see. */
+  /** desk384/385: approving an Auto Edit video: its name and caption, filled in from its script. */
   function approvalNameFormHTML(row) {
     return `<form class="ad-ap-panel crm-eq-form" data-ap-form="approve" data-key="${esc(row.key)}">
-      <p class="ad-ap-panel-title">Approve — the video goes to ${esc(approvalCreatorName(adminApproval, row.x))}'s Content Library with this name</p>
+      <p class="ad-ap-panel-title">Approve — the video goes to ${esc(approvalCreatorName(adminApproval, row.x))}'s Content Library with this name and caption</p>
       <label>Video name<input name="name" required maxlength="200" value="${esc(row.title)}"></label>
+      <label>Caption<textarea name="caption" rows="5" maxlength="5000" placeholder="No script matched this video. Write the caption here.">${esc(row.auto.caption)}</textarea></label>
+      ${row.auto.captions.length > 1 ? `<div class="ad-ap-panel-actions">${row.auto.captions.map((c, i) => `<button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-ap-caption="${i}">Use caption ${i + 1}</button>`).join("")}</div>` : ""}
       <div class="ad-ap-panel-actions"><button type="submit" class="crm-btn crm-btn-primary crm-btn-sm">Approve</button>
       <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-ap-close>Cancel</button></div>
     </form>`;
@@ -1922,7 +1926,7 @@
     adminApproval.host.querySelector('[data-ap-form="approve"] input[name="name"]')?.select();
   }
 
-  async function approvalAutoSend(row, action, name) {
+  async function approvalAutoSend(row, action, name, caption) {
     const st = adminApproval;
     if (!st || st.busy) return;
     st.busy = true;
@@ -1931,7 +1935,7 @@
         method: "PATCH",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ id: row.auto.jobId, video: row.auto.id, action, name })
+        body: JSON.stringify({ id: row.auto.jobId, video: row.auto.id, action, name, caption })
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) throw new Error(data.error || "Could not update the video");
@@ -2060,6 +2064,13 @@
         paintAdminApproval();
         return;
       }
+      const pick = t.closest("[data-ap-caption]");
+      if (pick) {
+        const form = pick.closest("form");
+        const from = approvalRowByKey(form.getAttribute("data-key"));
+        if (from) form.elements.caption.value = from.auto.captions[Number(pick.getAttribute("data-ap-caption"))] || "";
+        return;
+      }
       const tr = t.closest("tr[data-key]");
       const row = tr ? approvalRowByKey(tr.getAttribute("data-key")) : null;
       if (!row) return;
@@ -2132,7 +2143,7 @@
         const name = String(fd.get("name") || "").trim();
         if (!name) return;
         form.querySelectorAll("button").forEach((b) => { b.disabled = true; });
-        approvalAutoSend(row, "approve", name);
+        approvalAutoSend(row, "approve", name, String(fd.get("caption") || "").trim());
         return;
       }
       const title = String(fd.get("title") || "").trim();
@@ -2150,7 +2161,7 @@
     try {
       const data = await loadAdminApproval();
       if (adminApproval !== st) return;
-      const mark = () => JSON.stringify([st.items.map((x) => [x.id, x.status, x.updatedAt]), st.autoReview.map((a) => [a.id, a.approvedAt, a.title])]);
+      const mark = () => JSON.stringify([st.items.map((x) => [x.id, x.status, x.updatedAt]), st.autoReview.map((a) => [a.id, a.approvedAt, a.title, a.caption])]);
       const before = mark();
       st.items = data.items;
       st.autoReview = data.autoReview;

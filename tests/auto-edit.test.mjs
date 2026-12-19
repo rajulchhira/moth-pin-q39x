@@ -246,3 +246,26 @@ test("desk384: a ready video waits for the Main Admin; approved with a name, tha
   assert.deepEqual(await library(as(CREATOR)), []);
   assert.deepEqual((await review()).map((r) => [r.round, r.title, r.approvedAt]), [[2, "Nifty gap trap", ""]]);
 });
+
+test("desk385: the name and caption come from the script and go to the creator with the video", async () => {
+  const env = await makeEnv();
+  const get = (who) => call(workflowApi, env, who, "GET");
+  const id = (await addVideo(env, { name: "2984.mp4" })).jobs[0].id;
+  const key = await deskUpload(env, id, "cut");
+  await desk(env, { action: "update", id, round: 1, state: "ready", outputs: [{ label: "With music", key, size: 3 }] });
+  const script = { action: "describe", id, name: "Trading Day 1", captions: ["Buyer + Seller #trading", "Follow for Day 2", " "] };
+  assert.equal((await desk(env, script, { signText: "{}" })).status, 401);
+  assert.equal((await desk(env, { ...script, name: " " })).code, "bad_input");
+  assert.equal((await desk(env, { ...script, id: "ae_nope" })).code, "not_found");
+  assert.equal((await desk(env, script)).ok, true);
+  assert.equal((await desk(env, script)).ok, true); // again: no change
+
+  let [row] = (await get(OWNER)).autoReview;
+  assert.deepEqual([row.title, row.caption, row.captions, row.file, row.approvedAt], ["Trading Day 1", "Buyer + Seller #trading", ["Buyer + Seller #trading", "Follow for Day 2"], "2984", ""]);
+  assert.deepEqual((await get({ email: CREATOR, role: "subadmin" })).autoEdits, []); // still needs approval
+
+  await call(luckyApi, env, OWNER, "PATCH", { id, video: row.id, action: "approve", name: "Trading Day 1", caption: "My own caption" });
+  await desk(env, { ...script, name: "Other", captions: ["Other"] }); // the approved text stays
+  [row] = (await get({ email: CREATOR, role: "subadmin" })).autoEdits;
+  assert.deepEqual([row.title, row.caption, row.label], ["Trading Day 1", "My own caption", "With music"]);
+});

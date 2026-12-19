@@ -52,6 +52,7 @@ function normalizeOutput(o) {
     size: int(o.size),
     // desk384: the Main Admin's decision on this file, and the name the creator sees.
     name: str(o.name, 200),
+    caption: str(o.caption, 5000),
     approvedAt: str(o.approvedAt, 40),
     approvedBy: normEmail(o.approvedBy),
     removedAt: str(o.removedAt, 40)
@@ -83,6 +84,9 @@ export function normalizeJob(raw) {
     creatorEmail,
     creatorName: str(raw.creatorName, 120),
     title: str(raw.title, 200) || "Video",
+    // desk385: from the script this video was recorded from (the edit desk finds it by the spoken words).
+    name: str(raw.name, 200),
+    captions: (Array.isArray(raw.captions) ? raw.captions : []).map((c) => str(c, 5000)).filter(Boolean).slice(0, 5),
     sourceKey,
     sourceName: str(raw.sourceName, 200),
     sourceSize: int(raw.sourceSize),
@@ -169,7 +173,9 @@ function videoRow(job, round, output, latest) {
     round: round.n,
     latest,
     creatorEmail: job.creatorEmail,
-    title: output.name || `${job.title} - ${output.label}`,
+    title: output.name || job.name || `${job.title} - ${output.label}`,
+    caption: output.caption || job.captions[0] || "",
+    label: output.label,
     videoUrl: mediaUrl(output.key),
     size: output.size,
     readyAt: round.readyAt || job.updatedAt
@@ -209,7 +215,7 @@ export function libraryVideos(doc, creatorEmail) {
 export function reviewVideos(doc) {
   return videoRows(doc.jobs, (o) => !o.removedAt)
     .filter(([row, o]) => row.latest || o.approvedAt)
-    .map(([row, o, job]) => ({ ...row, creatorName: job.creatorName, label: o.label, approvedAt: o.approvedAt }));
+    .map(([row, o, job]) => ({ ...row, creatorName: job.creatorName, file: job.title, captions: job.captions, approvedAt: o.approvedAt }));
 }
 
 /** What Lucky's page gets: playable links instead of storage keys. */

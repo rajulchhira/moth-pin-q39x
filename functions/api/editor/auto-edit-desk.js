@@ -7,6 +7,7 @@
  *
  * POST { action: "sync", styles }                              → open jobs (with source links)
  *      { action: "update", id, round, state, stage, error, summary, outputs }
+ *      { action: "describe", id, name, captions }               → the video's name and captions (desk385)
  *      { action: "upload-start", id, name }                    → { key, uploadId }
  *      { action: "upload-finish", key, uploadId, parts }
  * PUT  ?key=&uploadId=&part=                                   → one part of an edited video
@@ -95,6 +96,18 @@ async function update(env, body) {
   return stop ? fail(stop.status, stop.code, stop.error) : json({ ok: true });
 }
 
+/** desk385: only suggestions for the approval form. What the Main Admin already approved keeps its text. */
+async function describe(env, body) {
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  if (!name) return fail(400, "bad_input", "name required");
+  const { stop } = await updateAutoEditDoc(env, (d) => {
+    const job = d.jobs.find((j) => j.id === body.id);
+    if (!job) return { error: "Job not found", status: 404, code: "not_found" };
+    Object.assign(job, { name, captions: body.captions });
+  });
+  return stop ? fail(stop.status, stop.code, stop.error) : json({ ok: true });
+}
+
 async function uploadStart(env, body) {
   const { doc } = await readAutoEditDoc(env);
   const job = doc.jobs.find((j) => j.id === body.id);
@@ -144,7 +157,7 @@ export async function onRequest(context) {
     let body;
     try { body = JSON.parse(raw); } catch { body = null; }
     if (!body || typeof body !== "object") return fail(400, "bad_input", "Invalid JSON");
-    const run = { sync, update, "upload-start": uploadStart, "upload-finish": uploadFinish }[body.action];
+    const run = { sync, update, describe, "upload-start": uploadStart, "upload-finish": uploadFinish }[body.action];
     return run ? await run(env, body) : fail(400, "bad_action", "Unknown action");
   } catch (err) {
     console.error("auto-edit-desk", (err && err.message) || err);

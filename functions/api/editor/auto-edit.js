@@ -6,7 +6,7 @@
  * PATCH  — { id, action: "send" }            → final cut in the editing queue (Post Review)
  *          { id, action: "changes", note }   → edit it again with this note
  *          { id, action: "retry" }           → a failed video goes back in line
- *          { id, video, action: "approve", name } → Main Admin: into the creator's Content Library (desk384)
+ *          { id, video, action: "approve", name, caption } → Main Admin: into the creator's Content Library (desk384)
  *          { id, video, action: "unapprove" | "remove" } → Main Admin: out of it again / off the review list
  * DELETE — { id } remove a video that was never sent, with its files
  *
@@ -118,12 +118,13 @@ async function handler(event) {
     if (event.httpMethod === "PATCH" && ["approve", "unapprove", "remove"].includes(body.action)) {
       if (!actor.isOwner) return refuse("Only the Main Admin can approve videos", 403, "forbidden");
       const name = String(body.name || "").trim().slice(0, 200);
+      const caption = String(body.caption || "").trim().slice(0, 5000);
       if (body.action === "approve" && !name) return refuse("Write the video name", 400, "bad_input");
       const { stop, doc } = await updateAutoEditDoc(event.env, (d) => {
         const job = d.jobs.find((j) => j.id === id);
         const output = job && job.rounds.flatMap((r) => r.outputs.filter((o) => outputId(job, r, o) === body.video))[0];
         if (!output) return { error: "Video not found", status: 404, code: "not_found" };
-        if (body.action === "approve") Object.assign(output, { name, approvedAt: now, approvedBy: actor.email, removedAt: "" });
+        if (body.action === "approve") Object.assign(output, { name, caption, approvedAt: now, approvedBy: actor.email, removedAt: "" });
         else Object.assign(output, { approvedAt: "", approvedBy: "", removedAt: body.action === "remove" ? now : "" });
       });
       return stop ? refuse(stop.error, stop.status, stop.code) : reply(list(doc));
