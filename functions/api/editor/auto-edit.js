@@ -6,6 +6,8 @@
  * PATCH  — { id, action: "send" }            → final cut in the editing queue (Post Review)
  *          { id, action: "changes", note }   → edit it again with this note
  *          { id, action: "retry" }           → a failed video goes back in line
+ *          { id, video, action: "approve", name } → Main Admin: into the creator's Content Library (desk384)
+ *          { id, video, action: "unapprove" | "remove" } → Main Admin: out of it again / off the review list
  * DELETE — { id } remove a video that was never sent, with its files
  *
  * Auth: HttpOnly bg_staff cookie. Only Lucky, editors and the owner; creators get 403.
@@ -24,6 +26,7 @@ import {
   currentRound,
   mediaUrl,
   normalizeJob,
+  outputId,
   publicJob,
   readAutoEditDoc,
   safeKeyUnder,
@@ -111,6 +114,21 @@ async function handler(event) {
       return reply(list(saved.doc));
     }
 
+    // desk384: a ready video reaches the creator only when the Main Admin approves it, with a name.
+    if (event.httpMethod === "PATCH" && ["approve", "unapprove", "remove"].includes(body.action)) {
+      if (!actor.isOwner) return refuse("Only the Main Admin can approve videos", 403, "forbidden");
+      const name = String(body.name || "").trim().slice(0, 200);
+      if (body.action === "approve" && !name) return refuse("Write the video name", 400, "bad_input");
+      const { stop, doc } = await updateAutoEditDoc(event.env, (d) => {
+        const job = d.jobs.find((j) => j.id === id);
+        const output = job && job.rounds.flatMap((r) => r.outputs.filter((o) => outputId(job, r, o) === body.video))[0];
+        if (!output) return { error: "Video not found", status: 404, code: "not_found" };
+        if (body.action === "approve") Object.assign(output, { name, approvedAt: now, approvedBy: actor.email, removedAt: "" });
+        else Object.assign(output, { approvedAt: "", approvedBy: "", removedAt: body.action === "remove" ? now : "" });
+      });
+      return stop ? refuse(stop.error, stop.status, stop.code) : reply(list(doc));
+    }
+
     if (event.httpMethod === "PATCH") {
       const note = String(body.note || "").trim().slice(0, 2000);
       const { stop, doc } = await updateAutoEditDoc(event.env, (d) => {
@@ -137,6 +155,7 @@ async function handler(event) {
         if (!gone) return { error: "Video not found", status: 404, code: "not_found" };
         if (gone.state === "editing") return { error: "This video is being edited right now", status: 409, code: "bad_state" };
         if (gone.sentAt) return { error: "This video was already sent to the Main Admin", status: 409, code: "bad_state" };
+        if (gone.rounds.some((r) => r.outputs.some((o) => o.approvedAt))) return { error: "The Main Admin approved this video, so it stays", status: 409, code: "bad_state" };
         d.jobs = d.jobs.filter((j) => j.id !== id);
       });
       if (stop) return refuse(stop.error, stop.status, stop.code);

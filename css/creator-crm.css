@@ -2576,6 +2576,9 @@ body.crm-body {
 .ad-ap-status-completed { color: #065f46; background-color: #d1fae5; border-color: #10b981; }
 .ad-ap-actions { white-space: nowrap; }
 .ad-ap-actions > * { margin-right: 6px; vertical-align: middle; }
+.ad-ap-table td.ad-ap-actions-4 { white-space: normal; } /* desk384: four buttons, Delete goes to a second line when there is no room */
+.ad-ap-actions-4 > * { margin-top: 3px; margin-bottom: 3px; }
+@media (max-width: 900px) { .ad-ap-table td.ad-ap-actions-4 { min-width: 290px; } }
 .ad-approval .crm-btn-ghost.on { border-color: #8b5cf6; color: #5b21b6; background: #f5f3ff; }
 .ad-ap-delete { background: #fff; color: #b91c1c; border: 1px solid #fca5a5; }
 .ad-ap-delete:hover { background: #fef2f2; border-color: #ef4444; }

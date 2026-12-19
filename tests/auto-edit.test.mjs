@@ -194,36 +194,55 @@ test("scripts saved under the older ids come back with the neutral ones", async 
   assert.deepEqual([row.id, row.format, row.uploadedBy], ["posted_yt_7", "long", "studio@bizgarh.in"]);
 });
 
-test("desk383: ready videos are in the Content Library for the Main Admin and that creator only", async () => {
+test("desk384: a ready video waits for the Main Admin; approved with a name, that creator gets it", async () => {
   const env = await makeEnv();
   const as = (email) => ({ email, role: "subadmin" });
-  const library = async (who) => (await call(workflowApi, env, who, "GET")).autoEdits;
+  const get = (who) => call(workflowApi, env, who, "GET");
+  const library = async (who) => (await get(who)).autoEdits;
+  const review = async () => (await get(OWNER)).autoReview;
+  const decide = (who, body) => call(luckyApi, env, who, "PATCH", body);
   const id = (await addVideo(env, { name: "2984.mp4", note: "secret note" })).jobs[0].id;
-  assert.deepEqual(await library(OWNER), []); // waiting: nothing yet
+  assert.deepEqual(await review(), []); // not edited yet
 
   const a = await deskUpload(env, id, "with music");
   const b = await deskUpload(env, id, "without music");
-  const ready = { action: "update", id, round: 1, state: "ready", outputs: [{ label: "With music", key: a, size: 10 }, { label: "Without music", key: b, size: 13 }, { label: "With music", key: a, size: 10 }] };
+  // The desk can't approve anything itself, and the same file twice is listed once.
+  const ready = { action: "update", id, round: 1, state: "ready", outputs: [{ label: "With music", key: a, size: 10, approvedAt: "2026-01-01", name: "x" }, { label: "Without music", key: b, size: 13 }, { label: "With music", key: a, size: 10 }] };
   assert.equal((await desk(env, ready)).ok, true);
-  assert.equal((await desk(env, ready)).code, "moved_on"); // sent twice: still listed once
-  const rows = await library(OWNER);
-  assert.deepEqual(rows.map((r) => [r.title, r.videoUrl, r.size, r.round, r.latest, r.source]), [
-    ["2984 - With music", `/api/media/${a}`, 10, 1, true, "auto-edit"],
-    ["2984 - Without music", `/api/media/${b}`, 13, 1, true, "auto-edit"]
+  assert.equal((await desk(env, ready)).code, "moved_on");
+  const rows = await review();
+  assert.deepEqual(rows.map((r) => [r.title, r.videoUrl, r.size, r.round, r.approvedAt, r.creatorName]), [
+    ["2984 - With music", `/api/media/${a}`, 10, 1, "", "Creator A"],
+    ["2984 - Without music", `/api/media/${b}`, 13, 1, "", "Creator A"]
   ]);
-  assert.equal(new Set(rows.map((r) => r.id)).size, 2);
-  assert.deepEqual(await library(as(CREATOR)), rows);
-  assert.equal(JSON.stringify(rows).includes("secret note"), false);
-  assert.deepEqual(await library(as(OTHER)), []);
-  assert.deepEqual(await library(LUCKY), []);
-  assert.deepEqual((await call(workflowApi, env, OWNER, "GET")).items, []); // the queue itself is untouched
+  for (const who of [OWNER, as(CREATOR), as(OTHER), LUCKY]) assert.deepEqual(await library(who), []);
+  for (const who of [as(CREATOR), LUCKY]) assert.equal("autoReview" in (await get(who)), false);
 
-  await call(luckyApi, env, LUCKY, "PATCH", { id, action: "changes", note: "bigger text" });
-  assert.deepEqual((await library(OWNER)).map((r) => r.latest), [true, true]); // still the newest until round 2 is ready
+  const video = rows[0].id;
+  assert.equal((await decide(as(CREATOR), { id, video, action: "approve", name: "Mine" })).status, 403);
+  assert.equal((await decide(LUCKY, { id, video, action: "approve", name: "Mine" })).status, 403);
+  assert.equal((await decide(OWNER, { id, video, action: "approve", name: " " })).code, "bad_input");
+  assert.equal((await decide(OWNER, { id, video: "nope", action: "approve", name: "A" })).code, "not_found");
+  assert.equal((await decide(OWNER, { id, video, action: "approve", name: "Nifty gap trap" })).ok, true);
+  const mine = await library(as(CREATOR));
+  assert.deepEqual(mine.map((r) => [r.title, r.videoUrl, r.latest]), [["Nifty gap trap", `/api/media/${a}`, true]]);
+  assert.deepEqual(await library(OWNER), mine);
+  assert.deepEqual(await library(as(OTHER)), []);
+  assert.equal(JSON.stringify(mine).includes("secret note"), false);
+  assert.equal((await call(luckyApi, env, LUCKY, "DELETE", { id })).code, "bad_state"); // its file is in use
+
+  // Round 2: waits again. The creator keeps round 1, which turns old only when round 2 is approved.
+  await decide(LUCKY, { id, action: "changes", note: "bigger text" });
   const c = await deskUpload(env, id, "round two");
   await desk(env, { action: "update", id, round: 2, state: "ready", outputs: [{ label: "With music", key: c, size: 9 }] });
-  assert.deepEqual((await library(as(CREATOR))).map((r) => [r.round, r.latest]).sort(), [[1, false], [1, false], [2, true]]);
+  assert.deepEqual((await review()).map((r) => [r.round, !!r.approvedAt]).sort(), [[1, true], [2, false]]);
+  assert.deepEqual((await library(as(CREATOR))).map((r) => [r.round, r.latest]), [[1, true]]);
+  const second = (await review()).find((r) => r.round === 2).id;
+  await decide(OWNER, { id, video: second, action: "approve", name: "Nifty gap trap" });
+  assert.deepEqual((await library(as(CREATOR))).map((r) => [r.round, r.latest]).sort(), [[1, false], [2, true]]);
 
-  await call(luckyApi, env, LUCKY, "DELETE", { id });
-  assert.deepEqual(await library(OWNER), []);
+  await decide(OWNER, { id, video, action: "remove" });
+  await decide(OWNER, { id, video: second, action: "unapprove" });
+  assert.deepEqual(await library(as(CREATOR)), []);
+  assert.deepEqual((await review()).map((r) => [r.round, r.title, r.approvedAt]), [[2, "Nifty gap trap", ""]]);
 });

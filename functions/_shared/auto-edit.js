@@ -10,7 +10,7 @@
  *   failed   → could not be edited; Lucky can try again
  *
  * One doc in R2 with etag-conditional writes. Creators never see this page, only the edited
- * videos themselves, in their Content Library (desk383, libraryVideos below).
+ * videos the Main Admin approved, in their Content Library (desk384, libraryVideos below).
  * The "_" key prefix keeps /api/media from ever serving it.
  */
 
@@ -45,7 +45,17 @@ export function mediaUrl(key) {
 
 function normalizeOutput(o) {
   const key = safeKeyUnder(o && o.key, AUTO_EDIT_OUTPUT_PREFIX);
-  return key ? { label: str(o.label, 60) || "Edited video", key, size: int(o.size) } : null;
+  if (!key) return null;
+  return {
+    label: str(o.label, 60) || "Edited video",
+    key,
+    size: int(o.size),
+    // desk384: the Main Admin's decision on this file, and the name the creator sees.
+    name: str(o.name, 200),
+    approvedAt: str(o.approvedAt, 40),
+    approvedBy: normEmail(o.approvedBy),
+    removedAt: str(o.removedAt, 40)
+  };
 }
 
 function normalizeRound(r, i) {
@@ -146,39 +156,60 @@ export function currentRound(job) {
   return job.rounds[job.rounds.length - 1];
 }
 
+/** One edited file of a job, as the Control panel names it when approving. */
+export function outputId(job, round, output) {
+  return `${job.id}:${round.n}:${output.key.split("/").slice(-2).join("/")}`;
+}
+
+function videoRow(job, round, output, latest) {
+  return {
+    id: outputId(job, round, output),
+    source: "auto-edit",
+    jobId: job.id,
+    round: round.n,
+    latest,
+    creatorEmail: job.creatorEmail,
+    title: output.name || `${job.title} - ${output.label}`,
+    videoUrl: mediaUrl(output.key),
+    size: output.size,
+    readyAt: round.readyAt || job.updatedAt
+  };
+}
+
 /**
- * desk383: every edited video for the Content Library, newest first, one row per file.
- * Read straight from the jobs, so nothing can be listed twice, earlier jobs show up by themselves
- * and a deleted job takes its rows with it. The notes Lucky wrote stay out.
- * `creatorEmail` empty = every creator (Main Admin).
+ * Rows for the files `keep` accepts, newest first, each file once. Read straight from the jobs, so
+ * nothing is listed twice and earlier jobs show up by themselves. `latest` = the newest round listed.
  */
-export function libraryVideos(doc, creatorEmail) {
-  const mail = normEmail(creatorEmail);
+function videoRows(jobs, keep) {
   const rows = [];
-  for (const job of doc.jobs) {
-    if (mail && job.creatorEmail !== mail) continue;
-    const done = job.rounds.filter((r) => r.outputs.length);
+  for (const job of jobs) {
+    const rounds = job.rounds.filter((r) => r.outputs.some(keep)).reverse();
     const seen = new Set();
-    for (const r of done.slice().reverse()) { // newest round first: a file reused later counts as latest
+    for (const r of rounds) {
       for (const o of r.outputs) {
-        if (seen.has(o.key)) continue;
+        if (!keep(o) || seen.has(o.key)) continue;
         seen.add(o.key);
-        rows.push({
-          id: `${job.id}:${r.n}:${o.key.split("/").slice(-2).join("/")}`,
-          source: "auto-edit",
-          jobId: job.id,
-          round: r.n,
-          latest: r === done[done.length - 1],
-          creatorEmail: job.creatorEmail,
-          title: `${job.title} - ${o.label}`,
-          videoUrl: mediaUrl(o.key),
-          size: o.size,
-          readyAt: r.readyAt || job.updatedAt
-        });
+        rows.push([videoRow(job, r, o, r === rounds[0]), o, job]);
       }
     }
   }
-  return rows.sort((a, b) => b.readyAt.localeCompare(a.readyAt)); // same time: the desk's own order
+  return rows.sort((a, b) => b[0].readyAt.localeCompare(a[0].readyAt)); // same time: the desk's own order
+}
+
+/** desk384: the Content Library gets only what the Main Admin approved. Empty email = every creator. */
+export function libraryVideos(doc, creatorEmail) {
+  const mail = normEmail(creatorEmail);
+  return videoRows(doc.jobs.filter((j) => !mail || j.creatorEmail === mail), (o) => !!o.approvedAt).map(([row]) => row);
+}
+
+/**
+ * desk384: Approval & Review (Main Admin only): the newest round of every job, waiting or approved,
+ * and whatever was approved earlier. An older round nobody approved is out of date, so it is left out.
+ */
+export function reviewVideos(doc) {
+  return videoRows(doc.jobs, (o) => !o.removedAt)
+    .filter(([row, o]) => row.latest || o.approvedAt)
+    .map(([row, o, job]) => ({ ...row, creatorName: job.creatorName, label: o.label, approvedAt: o.approvedAt }));
 }
 
 /** What Lucky's page gets: playable links instead of storage keys. */

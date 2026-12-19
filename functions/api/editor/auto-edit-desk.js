@@ -80,7 +80,8 @@ async function update(env, body) {
     }
     if (body.state === "ready") {
       const mine = `${AUTO_EDIT_OUTPUT_PREFIX}${job.id}/`;
-      const outputs = (Array.isArray(body.outputs) ? body.outputs : []).filter((o) => o && safeKeyUnder(o.key, mine));
+      const outputs = (Array.isArray(body.outputs) ? body.outputs : []).filter((o) => o && safeKeyUnder(o.key, mine))
+        .map(({ label, key, size }) => ({ label, key, size })); // approving is the Main Admin's alone (desk384)
       if (!outputs.length) return { error: "Edited video missing", status: 400, code: "bad_input" };
       Object.assign(round, { outputs, summary: body.summary, readyAt: new Date().toISOString() });
     }

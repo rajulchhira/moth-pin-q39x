@@ -876,7 +876,7 @@
   }
 
   /** Content Library: videos the Main Admin marked Completed, with their final file + metadata, and
-   * (desk383) every Auto Edit video that is ready. One that was also Completed shows once, as Completed. */
+   * (desk384) the Auto Edit videos they approved. One that was also Completed shows once, as Completed. */
   function studioLibrary(email) {
     const wf = workflowCached(email);
     if (!wf.loaded) return [];
@@ -927,7 +927,7 @@
     }
     const wf = workflowCached(email);
     return (wf.loaded ? "1" : "0") + "|" + (wf.items || []).map((x) => `${x.id}:${x.status}:${x.updatedAt}`).join(",")
-      + "|" + (wf.autoEdits || []).map((x) => `${x.id}:${x.latest}`).join(",");
+      + "|" + (wf.autoEdits || []).map((x) => `${x.id}:${x.latest}:${x.title}`).join(",");
   }
 
   function studioBusy() {
@@ -1787,7 +1787,11 @@
     }
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) throw new Error(data.error || "Could not load the videos");
-    return { items: Array.isArray(data.items) ? data.items : [], creators: Array.isArray(data.creators) ? data.creators : [] };
+    return {
+      items: Array.isArray(data.items) ? data.items : [],
+      autoReview: Array.isArray(data.autoReview) ? data.autoReview : [],
+      creators: Array.isArray(data.creators) ? data.creators : []
+    };
   }
 
   /* desk347: every video is two separate rows in Approval & Review —
@@ -1798,15 +1802,27 @@
   const RAW_MENU = ["under_review", "editing"];
   const EDIT_MENU = ["post_review", "client_review", "completed"]; // desk353: + Completed (title / description form)
   const EDIT_STAGES = ["post_review", "client_review", "completed"];
+  // desk384: an Auto Edit video comes here as soon as it is ready; approving it (with a name) puts it
+  // in the creator's Content Library.
+  const AUTO_MENU = ["post_review", "completed"];
 
   function approvalCreatorName(st, x) {
     const c = st.creators.find((y) => studioEmailKey(y.email) === studioEmailKey(x.creatorEmail));
     return (c && c.name) || x.creatorName || x.creatorEmail || "Creator";
   }
 
-  function approvalRows(items) {
+  function approvalRows(st) {
     const rows = [];
-    for (const x of items) {
+    const queued = new Set(st.items.flatMap((x) => (x.versions || []).map((v) => v.videoUrl)));
+    for (const a of st.autoReview) {
+      if (!a.approvedAt && queued.has(a.videoUrl)) continue; // Lucky also sent it: that row decides
+      rows.push({
+        key: `auto:${a.id}`, kind: "auto", auto: a, status: a.approvedAt ? "completed" : "post_review", title: a.title,
+        x: { creatorEmail: a.creatorEmail, creatorName: a.creatorName, updatedAt: a.approvedAt || a.readyAt },
+        cut: { videoUrl: a.videoUrl, name: `${a.title}.mp4` }
+      });
+    }
+    for (const x of st.items) {
       const cut = latestCut(x);
       if (x.raw && !x.raw.deleted) {
         rows.push({ key: `${x.id}:raw`, kind: "raw", x, status: x.status === "under_review" ? "under_review" : "editing", title: x.title });
@@ -1838,13 +1854,14 @@
   }
 
   function approvalStatusSelectHTML(row) {
-    const menu = row.kind === "raw" ? RAW_MENU : EDIT_MENU;
+    const menu = row.kind === "raw" ? RAW_MENU : row.kind === "auto" ? AUTO_MENU : EDIT_MENU;
     const opts = menu.map((k) => `<option value="${k}"${k === row.status ? " selected" : ""}>${esc(WORKFLOW_STATUS_LABEL[k] || k)}</option>`).join("");
     return `<select class="ad-ap-status ad-ap-status-${esc(row.status)}" data-ap-status aria-label="Status of ${esc(row.title)}">${opts}</select>`;
   }
 
   function approvalNotesHTML(row) {
     const x = row.x;
+    if (row.kind === "auto") return `<small class="crm-eq-sub">Auto Edit · ${esc(row.auto.label)} · Round ${esc(row.auto.round)}</small>`;
     if (row.kind === "raw" && x.status === "editing" && x.feedback && x.feedback.note) {
       return `<small class="crm-eq-note"><b>Changes · from ${x.feedback.from === "creator" ? "Creator" : "Admin"}:</b> ${esc(x.feedback.note)}</small>`;
     }
@@ -1869,7 +1886,7 @@
 
   function approvalViewHTML(row) {
     const url = approvalMediaUrl(row, false);
-    const label = row.kind === "raw" ? "Creator's video" : `Lucky's edit · v${row.cut ? row.cut.n : 1}`;
+    const label = row.kind === "raw" ? "Creator's video" : row.kind === "auto" ? `Auto Edit · Round ${row.auto.round}` : `Lucky's edit · v${row.cut ? row.cut.n : 1}`;
     const body = !url ? `<p class="muted">No video file to show.</p>`
       : (row.kind === "raw" || isSameOriginMedia(row.cut.videoUrl))
         ? `<figure><figcaption>${esc(label)}</figcaption><video src="${esc(url)}" controls preload="metadata" playsinline></video></figure>`
@@ -1889,6 +1906,45 @@
     </form>`;
   }
 
+  /** desk384: approving an Auto Edit video asks for the name the creator will see. */
+  function approvalNameFormHTML(row) {
+    return `<form class="ad-ap-panel crm-eq-form" data-ap-form="approve" data-key="${esc(row.key)}">
+      <p class="ad-ap-panel-title">Approve — the video goes to ${esc(approvalCreatorName(adminApproval, row.x))}'s Content Library with this name</p>
+      <label>Video name<input name="name" required maxlength="200" value="${esc(row.title)}"></label>
+      <div class="ad-ap-panel-actions"><button type="submit" class="crm-btn crm-btn-primary crm-btn-sm">Approve</button>
+      <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-ap-close>Cancel</button></div>
+    </form>`;
+  }
+
+  function openApprovalNameForm(row) {
+    adminApproval.open = { key: row.key, kind: "approve" };
+    paintAdminApproval();
+    adminApproval.host.querySelector('[data-ap-form="approve"] input[name="name"]')?.select();
+  }
+
+  async function approvalAutoSend(row, action, name) {
+    const st = adminApproval;
+    if (!st || st.busy) return;
+    st.busy = true;
+    try {
+      const res = await fetch("/api/editor/auto-edit", {
+        method: "PATCH",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ id: row.auto.jobId, video: row.auto.id, action, name })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || "Could not update the video");
+      st.open = null;
+      await refreshAdminApproval();
+    } catch (err) {
+      alert(err.message || "Could not update the video");
+    } finally {
+      st.busy = false;
+      paintAdminApproval();
+    }
+  }
+
   function paintAdminApproval() {
     const st = adminApproval;
     if (!st || !st.host || !st.host.isConnected) return;
@@ -1898,7 +1954,7 @@
         : `<div class="ad-card"><p class="muted">Loading videos…</p></div>`;
       return;
     }
-    const all = approvalRows(st.items);
+    const all = approvalRows(st);
     const counts = { all: all.length };
     for (const k of APPROVAL_STATUSES) counts[k] = all.filter((r) => r.status === k).length;
     const list = all
@@ -1913,13 +1969,14 @@
           <td class="ad-ap-creator"><span class="ad-ap-avatar" aria-hidden="true">${esc(String(name).trim().charAt(0).toUpperCase() || "?")}</span><b>${esc(name)}</b></td>
           <td class="crm-eq-title"><b>${esc(row.title)}</b>${approvalNotesHTML(row)}</td>
           <td class="ad-ap-status-cell">${approvalStatusSelectHTML(row)}</td>
-          <td class="ad-ap-actions">
+          <td class="ad-ap-actions${row.kind === "auto" && !row.auto.approvedAt ? " ad-ap-actions-4" : ""}">
+            ${row.kind === "auto" && !row.auto.approvedAt ? `<button type="button" class="crm-btn crm-btn-primary crm-btn-sm" data-ap-approve>Approve</button>` : ""}
             <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm${open === "view" ? " on" : ""}" data-ap-view>View</button>
             ${approvalDownloadHTML(row)}
             <button type="button" class="crm-btn crm-btn-sm ad-ap-delete" data-ap-delete>Delete</button>
           </td>
           <td class="ad-ap-client">${approvalClientDecisionHTML(row) || `<span class="ad-ap-client-none">—</span>`}</td>
-        </tr>${open ? `<tr class="ad-ap-panel-row"><td colspan="5">${open === "complete" ? approvalCompleteFormHTML(row) : approvalViewHTML(row)}</td></tr>` : ""}`;
+        </tr>${open ? `<tr class="ad-ap-panel-row"><td colspan="5">${open === "complete" ? approvalCompleteFormHTML(row) : open === "approve" ? approvalNameFormHTML(row) : approvalViewHTML(row)}</td></tr>` : ""}`;
     }).join("");
     st.host.innerHTML = `<div class="ad-approval">
       <div class="ad-ap-chips" role="toolbar" aria-label="Filter by status">
@@ -1938,7 +1995,7 @@
 
   function approvalRowByKey(key) {
     if (!adminApproval) return null;
-    return approvalRows(adminApproval.items).find((r) => r.key === key) || null;
+    return approvalRows(adminApproval).find((r) => r.key === key) || null;
   }
 
   async function approvalRequest(method, body) {
@@ -2011,6 +2068,15 @@
         paintAdminApproval();
         return;
       }
+      if (t.closest("[data-ap-approve]")) {
+        openApprovalNameForm(row);
+        return;
+      }
+      if (t.closest("[data-ap-delete]") && row.kind === "auto") {
+        if (!confirm(`Remove “${row.title}” from Approval & Review${row.auto.approvedAt ? " and the creator's Content Library" : ""}?\n\nThe video file stays on Lucky's Auto Edit page.`)) return;
+        approvalAutoSend(row, "remove");
+        return;
+      }
       if (t.closest("[data-ap-delete]")) {
         if (row.kind === "raw") {
           if (!confirm(`Delete “${row.title}” everywhere?\n\nIt is removed from Approval & Review, Lucky's CRM and the creator's CRM${latestCut(row.x) ? ", with Lucky's edits" : ""} — including the creator's raw recording in Recording Submissions.\n\nThis can't be undone.`)) return;
@@ -2029,6 +2095,11 @@
       const to = sel.value;
       sel.value = row.status; // stays as-is until the change is saved
       if (to === row.status) return;
+      if (row.kind === "auto") {
+        if (to === "completed") openApprovalNameForm(row);
+        else if (confirm(`Move “${row.title}” back to Post Review? The creator stops seeing it.`)) approvalAutoSend(row, "unapprove");
+        return;
+      }
       const x = row.x;
       if (row.kind === "raw") {
         if (to === "editing" && x.status !== "under_review") return; // already past Under Review
@@ -2051,12 +2122,19 @@
       approvalSend("PATCH", { id: x.id, action: "set_status", status: to }, "Could not change the status");
     });
     host.addEventListener("submit", (e) => {
-      const form = e.target instanceof Element ? e.target.closest('form[data-ap-form="completed"]') : null;
+      const form = e.target instanceof Element ? e.target.closest("form[data-ap-form]") : null;
       if (!form) return;
       e.preventDefault();
       const row = approvalRowByKey(form.getAttribute("data-key"));
       if (!row) return;
       const fd = new FormData(form);
+      if (form.getAttribute("data-ap-form") === "approve") {
+        const name = String(fd.get("name") || "").trim();
+        if (!name) return;
+        form.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+        approvalAutoSend(row, "approve", name);
+        return;
+      }
       const title = String(fd.get("title") || "").trim();
       const description = String(fd.get("description") || "").trim();
       if (!title || !description) return;
@@ -2072,13 +2150,15 @@
     try {
       const data = await loadAdminApproval();
       if (adminApproval !== st) return;
-      const before = JSON.stringify(st.items.map((x) => [x.id, x.status, x.updatedAt]));
+      const mark = () => JSON.stringify([st.items.map((x) => [x.id, x.status, x.updatedAt]), st.autoReview.map((a) => [a.id, a.approvedAt, a.title])]);
+      const before = mark();
       st.items = data.items;
+      st.autoReview = data.autoReview;
       st.creators = data.creators;
-      changed = !st.loaded || before !== JSON.stringify(st.items.map((x) => [x.id, x.status, x.updatedAt]));
+      changed = !st.loaded || before !== mark();
       st.loaded = true;
       st.error = "";
-      approvalLastGood = { items: st.items, creators: st.creators };
+      approvalLastGood = { items: st.items, autoReview: st.autoReview, creators: st.creators };
     } catch (err) {
       if (!st.loaded) {
         st.error = err.message || "Could not load the videos";
@@ -2101,7 +2181,7 @@
   function mountAdminApproval(host) {
     if (!adminApproval || adminApproval.host !== host) {
       if (adminApproval && adminApproval.timer) clearInterval(adminApproval.timer);
-      adminApproval = { host, items: approvalLastGood ? approvalLastGood.items : [], creators: approvalLastGood ? approvalLastGood.creators : [], loaded: !!approvalLastGood, error: "", filter: "all", open: null, busy: false, timer: 0 };
+      adminApproval = { host, items: approvalLastGood ? approvalLastGood.items : [], autoReview: approvalLastGood ? approvalLastGood.autoReview : [], creators: approvalLastGood ? approvalLastGood.creators : [], loaded: !!approvalLastGood, error: "", filter: "all", open: null, busy: false, timer: 0 };
     }
     const st = adminApproval;
     bindAdminApproval(host);
@@ -2307,7 +2387,7 @@
         <div class="crm-section-head">
           <div>
             <h3>Content Library</h3>
-            <p>Completed videos with their final file, title, description, and hashtags, plus Auto Edit videos as soon as they are ready.</p>
+            <p>Completed videos with their final file, title, description, and hashtags, plus approved Auto Edit videos.</p>
           </div>
           <span class="crm-studio-count">${loaded ? rows.length : "…"} item${rows.length === 1 ? "" : "s"}</span>
         </div>

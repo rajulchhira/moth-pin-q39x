@@ -42,7 +42,7 @@ import {
   resolveEditorActor,
   workflowStats
 } from "../../_shared/editor-workflow.js";
-import { libraryVideos, readAutoEditDoc } from "../../_shared/auto-edit.js";
+import { libraryVideos, readAutoEditDoc, reviewVideos } from "../../_shared/auto-edit.js";
 import { normEmail } from "../../_shared/staff-auth.js";
 import { deleteStudioMedia, readStudioDoc, updateStudioDoc } from "../../_shared/creator-studio.js";
 import { parseJsonBody, socialCors, socialJson } from "../../_shared/social-auth.js";
@@ -181,14 +181,15 @@ async function handler(event) {
           stats: { totalCreators: 0, underReview: 0, editing: 0, clientReview: 0, completed: 0 }
         }, 503);
       }
-      // desk383: edited videos from Auto Edit, for the Content Library (the Main Admin: every creator's,
-      // a creator: their own). Lucky has them on his Auto Edit page. The queue loads even if this can't.
+      // desk384: Auto Edit videos. Approved ones are for the Content Library (the Main Admin: every
+      // creator's, a creator: their own); the ones to approve go to the Main Admin only. Lucky has them
+      // on his Auto Edit page. The queue loads even if this can't.
       const forLibrary = !luckyView && !actor.isLucky && !actor.isEditor && (actor.isOwner || actor.isCreator);
-      const [staffRes, autoEdits] = await Promise.all([
+      const [staffRes, autoDoc] = await Promise.all([
         readStaffDoc(event.env).catch(() => null),
         forLibrary
-          ? readAutoEditDoc(event.env).then(({ doc }) => libraryVideos(doc, actor.isOwner ? "" : actor.email)).catch(() => [])
-          : []
+          ? readAutoEditDoc(event.env).then(({ doc }) => doc).catch(() => null)
+          : null
       ]);
       const creators = creatorDirectory(staffRes && staffRes.doc && staffRes.doc.staff);
       const items = scopedItems(actor, wf.doc.items, luckyView);
@@ -223,7 +224,8 @@ async function handler(event) {
           isLucky: !!actor.isLucky
         },
         items,
-        autoEdits,
+        autoEdits: autoDoc ? libraryVideos(autoDoc, actor.isOwner ? "" : actor.email) : [],
+        ...(autoDoc && actor.isOwner ? { autoReview: reviewVideos(autoDoc) } : {}),
         creators,
         stats,
         updatedAt: wf.doc.updatedAt || ""
