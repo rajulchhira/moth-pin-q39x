@@ -2489,6 +2489,7 @@ body.crm-body {
 .crm-eq-form button { justify-self: start; }
 .crm-eq-meta { flex-basis: 100%; }
 .crm-lib-tags { display: block; margin-top: 4px; font-size: 0.76rem; color: #93c5fd; }
+:is(html.crm-html, .owner-crm-desk)[data-crm-theme="light"] .crm-lib-title .crm-lib-tags { color: #4f46e5; } /* desk383 */
 
 /* desk341: Control → Approval & Review — light page, so set the CRM colours explicitly */
 .ad-approval {

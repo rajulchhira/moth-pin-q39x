@@ -17,6 +17,7 @@ const b64 = (bytes) => Buffer.from(bytes).toString("base64");
 const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
 const PUB = b64(await crypto.subtle.exportKey("raw", pair.publicKey));
 const CREATOR = "creator-a@bizgarh.in";
+const OTHER = "creator-b@bizgarh.in";
 const LUCKY = { email: "lucky@bizgarh.in", role: "subadmin" };
 const OWNER = { email: "owner@bizgarh.in", role: "owner" };
 
@@ -64,6 +65,7 @@ async function makeEnv() {
   const staff = await prepareStaffRosterForWrite(env, {
     staff: [
       { email: CREATOR, name: "Creator A", role: "subadmin", password: "creator-a-pass-1", status: "active", creatorEnabled: true },
+      { email: OTHER, name: "Creator B", role: "subadmin", password: "creator-b-pass-1", status: "active", creatorEnabled: true },
       { email: LUCKY.email, name: "Lucky Yadav", role: "subadmin", password: "lucky-pass-123", status: "active", creatorEnabled: true }
     ]
   });
@@ -129,7 +131,7 @@ test("a video needs a real upload in its own folder and a real creator", async (
   assert.equal((await addVideo(env)).code, "exists");
 });
 
-test("upload → edit → changes → edit → Main Admin, with the creator seeing nothing before that", async () => {
+test("upload → edit → changes → edit → Main Admin, with nothing in the creator's queue before that", async () => {
   const env = await makeEnv();
   let r = await addVideo(env);
   const id = r.jobs[0].id;
@@ -190,4 +192,38 @@ test("scripts saved under the older ids come back with the neutral ones", async 
   await updateStudioDoc(env, CREATOR, OWNER.email, (d) => ({ ...d, scripts: [{ id: "factory_yt_7", name: "a.docx", mediaKey: "creator-studio/x/a.docx", source: "control", uploadedBy: "old@bizgarh.in" }] }));
   const [row] = (await readStudioDoc(env, CREATOR)).doc.scripts;
   assert.deepEqual([row.id, row.format, row.uploadedBy], ["posted_yt_7", "long", "studio@bizgarh.in"]);
+});
+
+test("desk383: ready videos are in the Content Library for the Main Admin and that creator only", async () => {
+  const env = await makeEnv();
+  const as = (email) => ({ email, role: "subadmin" });
+  const library = async (who) => (await call(workflowApi, env, who, "GET")).autoEdits;
+  const id = (await addVideo(env, { name: "2984.mp4", note: "secret note" })).jobs[0].id;
+  assert.deepEqual(await library(OWNER), []); // waiting: nothing yet
+
+  const a = await deskUpload(env, id, "with music");
+  const b = await deskUpload(env, id, "without music");
+  const ready = { action: "update", id, round: 1, state: "ready", outputs: [{ label: "With music", key: a, size: 10 }, { label: "Without music", key: b, size: 13 }, { label: "With music", key: a, size: 10 }] };
+  assert.equal((await desk(env, ready)).ok, true);
+  assert.equal((await desk(env, ready)).code, "moved_on"); // sent twice: still listed once
+  const rows = await library(OWNER);
+  assert.deepEqual(rows.map((r) => [r.title, r.videoUrl, r.size, r.round, r.latest, r.source]), [
+    ["2984 - With music", `/api/media/${a}`, 10, 1, true, "auto-edit"],
+    ["2984 - Without music", `/api/media/${b}`, 13, 1, true, "auto-edit"]
+  ]);
+  assert.equal(new Set(rows.map((r) => r.id)).size, 2);
+  assert.deepEqual(await library(as(CREATOR)), rows);
+  assert.equal(JSON.stringify(rows).includes("secret note"), false);
+  assert.deepEqual(await library(as(OTHER)), []);
+  assert.deepEqual(await library(LUCKY), []);
+  assert.deepEqual((await call(workflowApi, env, OWNER, "GET")).items, []); // the queue itself is untouched
+
+  await call(luckyApi, env, LUCKY, "PATCH", { id, action: "changes", note: "bigger text" });
+  assert.deepEqual((await library(OWNER)).map((r) => r.latest), [true, true]); // still the newest until round 2 is ready
+  const c = await deskUpload(env, id, "round two");
+  await desk(env, { action: "update", id, round: 2, state: "ready", outputs: [{ label: "With music", key: c, size: 9 }] });
+  assert.deepEqual((await library(as(CREATOR))).map((r) => [r.round, r.latest]).sort(), [[1, false], [1, false], [2, true]]);
+
+  await call(luckyApi, env, LUCKY, "DELETE", { id });
+  assert.deepEqual(await library(OWNER), []);
 });

@@ -9,7 +9,8 @@
  *   sent     → attached to the editing queue as a final cut (changes can still be asked)
  *   failed   → could not be edited; Lucky can try again
  *
- * One doc in R2 with etag-conditional writes. Creators never see any of this.
+ * One doc in R2 with etag-conditional writes. Creators never see this page, only the edited
+ * videos themselves, in their Content Library (desk383, libraryVideos below).
  * The "_" key prefix keeps /api/media from ever serving it.
  */
 
@@ -143,6 +144,41 @@ export async function updateAutoEditDoc(env, change, attempts = 6) {
 
 export function currentRound(job) {
   return job.rounds[job.rounds.length - 1];
+}
+
+/**
+ * desk383: every edited video for the Content Library, newest first, one row per file.
+ * Read straight from the jobs, so nothing can be listed twice, earlier jobs show up by themselves
+ * and a deleted job takes its rows with it. The notes Lucky wrote stay out.
+ * `creatorEmail` empty = every creator (Main Admin).
+ */
+export function libraryVideos(doc, creatorEmail) {
+  const mail = normEmail(creatorEmail);
+  const rows = [];
+  for (const job of doc.jobs) {
+    if (mail && job.creatorEmail !== mail) continue;
+    const done = job.rounds.filter((r) => r.outputs.length);
+    const seen = new Set();
+    for (const r of done.slice().reverse()) { // newest round first: a file reused later counts as latest
+      for (const o of r.outputs) {
+        if (seen.has(o.key)) continue;
+        seen.add(o.key);
+        rows.push({
+          id: `${job.id}:${r.n}:${o.key.split("/").slice(-2).join("/")}`,
+          source: "auto-edit",
+          jobId: job.id,
+          round: r.n,
+          latest: r === done[done.length - 1],
+          creatorEmail: job.creatorEmail,
+          title: `${job.title} - ${o.label}`,
+          videoUrl: mediaUrl(o.key),
+          size: o.size,
+          readyAt: r.readyAt || job.updatedAt
+        });
+      }
+    }
+  }
+  return rows.sort((a, b) => b.readyAt.localeCompare(a.readyAt)); // same time: the desk's own order
 }
 
 /** What Lucky's page gets: playable links instead of storage keys. */

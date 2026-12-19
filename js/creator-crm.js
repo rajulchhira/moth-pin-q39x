@@ -851,7 +851,9 @@
     const items = (Array.isArray(data.items) ? data.items : [])
       .filter((x) => x && studioEmailKey(x.creatorEmail) === mail)
       .sort((a, b) => String(b.updatedAt || b.createdAt || "").localeCompare(String(a.updatedAt || a.createdAt || "")));
-    const pack = { items, loaded: true };
+    const autoEdits = (Array.isArray(data.autoEdits) ? data.autoEdits : [])
+      .filter((x) => x && studioEmailKey(x.creatorEmail) === mail);
+    const pack = { items, autoEdits, loaded: true };
     workflowCache.set(mail, pack);
     return pack;
   }
@@ -873,11 +875,12 @@
     }));
   }
 
-  /** Content Library: only videos the Main Admin marked Completed, with their final file + metadata. */
+  /** Content Library: videos the Main Admin marked Completed, with their final file + metadata, and
+   * (desk383) every Auto Edit video that is ready. One that was also Completed shows once, as Completed. */
   function studioLibrary(email) {
     const wf = workflowCached(email);
     if (!wf.loaded) return [];
-    return wf.items
+    const completed = wf.items
       .filter((x) => x.status === "completed")
       .map((x) => {
         const cut = latestCut(x);
@@ -891,6 +894,18 @@
           updatedAt: x.completedAt || x.updatedAt || x.createdAt || ""
         };
       });
+    const files = new Set(completed.map((r) => r.videoUrl));
+    const auto = (wf.autoEdits || []).filter((x) => !files.has(x.videoUrl)).map((x) => ({
+      id: x.id,
+      title: x.title,
+      caption: "",
+      hashtags: [],
+      videoUrl: x.videoUrl,
+      tag: `Auto Edit · Round ${x.round}`,
+      old: !x.latest,
+      updatedAt: x.readyAt || ""
+    }));
+    return completed.concat(auto).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
   }
 
   function isSameOriginMedia(url) {
@@ -911,7 +926,8 @@
       return (c.loaded ? "1" : "0") + "|" + (rows || []).map((r) => r.id + (r.format || "")).join(",");
     }
     const wf = workflowCached(email);
-    return (wf.loaded ? "1" : "0") + "|" + (wf.items || []).map((x) => `${x.id}:${x.status}:${x.updatedAt}`).join(",");
+    return (wf.loaded ? "1" : "0") + "|" + (wf.items || []).map((x) => `${x.id}:${x.status}:${x.updatedAt}`).join(",")
+      + "|" + (wf.autoEdits || []).map((x) => `${x.id}:${x.latest}`).join(",");
   }
 
   function studioBusy() {
@@ -2278,7 +2294,7 @@
           const tags = r.hashtags.length ? `<small class="crm-lib-tags">${esc(r.hashtags.join(" "))}</small>` : "";
           return `<tr data-lib-id="${esc(r.id)}">
           <td class="crm-lib-preview-cell">${libraryThumbHTML(r)}</td>
-          <td class="crm-lib-title">${esc(r.title)}</td>
+          <td class="crm-lib-title">${esc(r.title)}${r.tag ? `<small class="crm-lib-tags">${r.old ? "Old version · " : ""}${esc(r.tag)}</small>` : ""}</td>
           <td class="crm-lib-caption" title="${esc(r.caption || "")}"><span class="crm-lib-caption-text">${esc(r.caption || "—")}</span>${tags}</td>
           <td>—</td>
           <td class="crm-lib-actions">${watch}${dl}${!watch && !dl ? "—" : ""}</td>
@@ -2291,7 +2307,7 @@
         <div class="crm-section-head">
           <div>
             <h3>Content Library</h3>
-            <p>Completed videos with their final file, title, description, and hashtags.</p>
+            <p>Completed videos with their final file, title, description, and hashtags, plus Auto Edit videos as soon as they are ready.</p>
           </div>
           <span class="crm-studio-count">${loaded ? rows.length : "…"} item${rows.length === 1 ? "" : "s"}</span>
         </div>

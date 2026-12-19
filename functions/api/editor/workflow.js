@@ -42,6 +42,7 @@ import {
   resolveEditorActor,
   workflowStats
 } from "../../_shared/editor-workflow.js";
+import { libraryVideos, readAutoEditDoc } from "../../_shared/auto-edit.js";
 import { normEmail } from "../../_shared/staff-auth.js";
 import { deleteStudioMedia, readStudioDoc, updateStudioDoc } from "../../_shared/creator-studio.js";
 import { parseJsonBody, socialCors, socialJson } from "../../_shared/social-auth.js";
@@ -180,7 +181,15 @@ async function handler(event) {
           stats: { totalCreators: 0, underReview: 0, editing: 0, clientReview: 0, completed: 0 }
         }, 503);
       }
-      const staffRes = await readStaffDoc(event.env).catch(() => null);
+      // desk383: edited videos from Auto Edit, for the Content Library (the Main Admin: every creator's,
+      // a creator: their own). Lucky has them on his Auto Edit page. The queue loads even if this can't.
+      const forLibrary = !luckyView && !actor.isLucky && !actor.isEditor && (actor.isOwner || actor.isCreator);
+      const [staffRes, autoEdits] = await Promise.all([
+        readStaffDoc(event.env).catch(() => null),
+        forLibrary
+          ? readAutoEditDoc(event.env).then(({ doc }) => libraryVideos(doc, actor.isOwner ? "" : actor.email)).catch(() => [])
+          : []
+      ]);
       const creators = creatorDirectory(staffRes && staffRes.doc && staffRes.doc.staff);
       const items = scopedItems(actor, wf.doc.items, luckyView);
       // desk342: Lucky's Under Review card still counts videos waiting for the admin (not in his list).
@@ -214,6 +223,7 @@ async function handler(event) {
           isLucky: !!actor.isLucky
         },
         items,
+        autoEdits,
         creators,
         stats,
         updatedAt: wf.doc.updatedAt || ""
