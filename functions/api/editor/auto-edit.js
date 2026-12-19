@@ -21,6 +21,7 @@ import { mediaBucket } from "../../_shared/media.js";
 import { normEmail } from "../../_shared/staff-auth.js";
 import { parseJsonBody, socialCors, socialJson } from "../../_shared/social-auth.js";
 import {
+  addRound,
   AUTO_EDIT_SOURCE_PREFIX,
   autoEditId,
   currentRound,
@@ -136,9 +137,7 @@ async function handler(event) {
         const job = d.jobs.find((j) => j.id === id);
         if (!job) return { error: "Video not found", status: 404, code: "not_found" };
         if (body.action === "changes") {
-          if (job.state !== "ready" && job.state !== "sent") return { error: "This video is not ready yet", status: 409, code: "bad_state" };
-          if (!note) return { error: "Write what needs to change", status: 400, code: "bad_input" };
-          job.rounds.push({ n: currentRound(job).n + 1, note, by: actor.email, at: now, readyAt: "", summary: "", outputs: [] });
+          return addRound(job, note, actor.email);
         } else if (body.action === "retry") {
           if (job.state !== "failed") return { error: "This video did not fail", status: 409, code: "bad_state" };
         } else {

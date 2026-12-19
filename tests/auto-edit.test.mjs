@@ -269,3 +269,38 @@ test("desk385: the name and caption come from the script and go to the creator w
   [row] = (await get({ email: CREATOR, role: "subadmin" })).autoEdits;
   assert.deepEqual([row.title, row.caption, row.label], ["Trading Day 1", "My own caption", "With music"]);
 });
+
+test("desk386: a signed approval puts the whole round in the creator's library; changes start a new round", async () => {
+  const env = await makeEnv();
+  const library = async () => (await call(workflowApi, env, { email: CREATOR, role: "subadmin" }, "GET")).autoEdits.map((r) => [r.title, r.label, r.caption]).sort();
+  const review = async () => (await desk(env, { action: "sync" })).review;
+  const id = (await addVideo(env)).jobs[0].id;
+  assert.equal((await desk(env, { action: "approve", id, round: 1, name: "A" })).code, "bad_state"); // not edited yet
+  assert.equal((await desk(env, { action: "changes", id, round: 1, note: "x" })).code, "bad_state");
+  assert.deepEqual(await review(), []);
+  const a = await deskUpload(env, id, "one");
+  await desk(env, { action: "update", id, round: 1, state: "ready", outputs: [{ label: "With music", key: a }] });
+  assert.deepEqual(await review(), [{ id, round: 1, title: "1 rule", creatorName: "Creator A", name: "", caption: "" }]);
+
+  assert.equal((await desk(env, { action: "approve", id, round: 1, name: "A" }, { signText: "{}" })).status, 401);
+  assert.equal((await desk(env, { action: "changes", id, round: 1, note: " " })).code, "bad_input");
+  assert.equal((await desk(env, { action: "changes", id, round: 1, note: "bigger text" })).ok, true);
+  const job = (await call(luckyApi, env, LUCKY, "GET")).jobs[0];
+  assert.deepEqual([job.state, job.rounds.length, job.rounds[1].note], ["waiting", 2, "bigger text"]);
+  assert.equal((await desk(env, { action: "approve", id, round: 1, name: "A" })).code, "moved_on"); // an old message
+  assert.equal((await desk(env, { action: "approve", id, round: 2, name: "A" })).code, "bad_state");
+
+  const b = await deskUpload(env, id, "two");
+  const c = await deskUpload(env, id, "three");
+  await desk(env, { action: "update", id, round: 2, state: "ready", outputs: [{ label: "With music", key: b }, { label: "Without music", key: c }] });
+  await desk(env, { action: "describe", id, name: "Day 1", captions: ["Buyer + seller #trading", "Other"] });
+  assert.deepEqual((await review()).map((r) => [r.name, r.caption]), [["Day 1", "Buyer + seller #trading"]]);
+  assert.equal((await desk(env, { action: "approve", id, round: 2, name: " " })).code, "bad_input");
+  assert.equal((await desk(env, { action: "approve", id: "ae_nope", round: 2, name: "A" })).code, "not_found");
+  assert.deepEqual(await library(), []);
+  assert.equal((await desk(env, { action: "approve", id, round: 2, name: "Buyers and sellers" })).ok, true);
+  assert.deepEqual(await library(), [["Buyers and sellers", "With music", "Buyer + seller #trading"], ["Buyers and sellers", "Without music", "Buyer + seller #trading"]]);
+  assert.equal((await desk(env, { action: "approve", id, round: 2, name: "Other" })).code, "already");
+  assert.equal((await desk(env, { action: "changes", id, round: 2, note: "late" })).code, "already");
+  assert.deepEqual(await review(), []);
+});

@@ -5,9 +5,11 @@
  *   POST text = the raw JSON body
  *   PUT  text = `PUT.${key}.${uploadId}.${part}.${sha256 hex of the bytes}`
  *
- * POST { action: "sync", styles }                              → open jobs (with source links)
+ * POST { action: "sync", styles }                              → open jobs (with source links) + videos waiting for approval
  *      { action: "update", id, round, state, stage, error, summary, outputs }
  *      { action: "describe", id, name, captions }               → the video's name and captions (desk385)
+ *      { action: "approve", id, round, name }                  → the whole round into the creator's Content Library (desk386)
+ *      { action: "changes", id, round, note }                  → edit it again with this note (desk386)
  *      { action: "upload-start", id, name }                    → { key, uploadId }
  *      { action: "upload-finish", key, uploadId, parts }
  * PUT  ?key=&uploadId=&part=                                   → one part of an edited video
@@ -15,14 +17,17 @@
 
 import { injectEnv } from "../../_shared/adapt.js";
 import { mediaBucket } from "../../_shared/media.js";
+import { POSTED_ACTOR } from "../../_shared/creator-studio.js";
 import { verifyIntakeSignature } from "../../_shared/script-intake.js";
 import {
   AUTO_EDIT_OUTPUT_PREFIX,
   AUTO_EDIT_PUBLIC_KEY,
+  addRound,
   currentRound,
   mediaUrl,
   readAutoEditDoc,
   safeKeyUnder,
+  undecidedOutputs,
   updateAutoEditDoc
 } from "../../_shared/auto-edit.js";
 
@@ -61,6 +66,10 @@ async function sync(env, body) {
   const open = doc.jobs.filter((j) => j.state === "waiting" || j.state === "editing").reverse(); // oldest first
   return json({
     ok: true,
+    review: doc.jobs.filter((j) => undecidedOutputs(j).length).map((j) => ({
+      id: j.id, round: currentRound(j).n, title: j.title, creatorName: j.creatorName,
+      name: j.name, caption: j.captions[0] || ""
+    })),
     jobs: open.map((j) => ({
       id: j.id, creatorEmail: j.creatorEmail, creatorName: j.creatorName, title: j.title, state: j.state,
       sourceUrl: mediaUrl(j.sourceKey), sourceName: j.sourceName, sourceSize: j.sourceSize,
@@ -82,7 +91,7 @@ async function update(env, body) {
     if (body.state === "ready") {
       const mine = `${AUTO_EDIT_OUTPUT_PREFIX}${job.id}/`;
       const outputs = (Array.isArray(body.outputs) ? body.outputs : []).filter((o) => o && safeKeyUnder(o.key, mine))
-        .map(({ label, key, size }) => ({ label, key, size })); // approving is the Main Admin's alone (desk384)
+        .map(({ label, key, size }) => ({ label, key, size })); // an upload is never approved by itself (desk384)
       if (!outputs.length) return { error: "Edited video missing", status: 400, code: "bad_input" };
       Object.assign(round, { outputs, summary: body.summary, readyAt: new Date().toISOString() });
     }
@@ -104,6 +113,40 @@ async function describe(env, body) {
     const job = d.jobs.find((j) => j.id === body.id);
     if (!job) return { error: "Job not found", status: 404, code: "not_found" };
     Object.assign(job, { name, captions: body.captions });
+  });
+  return stop ? fail(stop.status, stop.code, stop.error) : json({ ok: true });
+}
+
+/**
+ * desk386: the Main Admin (or someone they named) decided away from this site. Always about one round,
+ * so an old message can't approve a newer edit; what was decided here in Control stays as it is.
+ */
+async function approve(env, body) {
+  const name = String(body.name || "").trim().slice(0, 150);
+  if (!name) return fail(400, "bad_input", "Write the video name");
+  const { stop } = await updateAutoEditDoc(env, (d) => {
+    const job = d.jobs.find((j) => j.id === body.id);
+    if (!job) return { error: "Job not found", status: 404, code: "not_found" };
+    const round = currentRound(job);
+    if (round.n !== Number(body.round)) return { error: "Job moved on", status: 409, code: "moved_on" };
+    const waiting = undecidedOutputs(job);
+    if (!waiting.length) return { error: "Nothing is waiting", status: 409, code: round.outputs.some((o) => o.approvedAt) ? "already" : "bad_state" };
+    const approvedAt = new Date().toISOString();
+    for (const o of waiting) {
+      Object.assign(o, { name, caption: o.caption || job.captions[0] || "", approvedAt, approvedBy: POSTED_ACTOR });
+    }
+  });
+  return stop ? fail(stop.status, stop.code, stop.error) : json({ ok: true });
+}
+
+async function changes(env, body) {
+  const note = String(body.note || "").trim().slice(0, 2000);
+  const { stop } = await updateAutoEditDoc(env, (d) => {
+    const job = d.jobs.find((j) => j.id === body.id);
+    if (!job) return { error: "Job not found", status: 404, code: "not_found" };
+    if (currentRound(job).n !== Number(body.round)) return { error: "Job moved on", status: 409, code: "moved_on" };
+    if (currentRound(job).outputs.some((o) => o.approvedAt)) return { error: "Already approved", status: 409, code: "already" };
+    return addRound(job, note, POSTED_ACTOR);
   });
   return stop ? fail(stop.status, stop.code, stop.error) : json({ ok: true });
 }
@@ -157,7 +200,7 @@ export async function onRequest(context) {
     let body;
     try { body = JSON.parse(raw); } catch { body = null; }
     if (!body || typeof body !== "object") return fail(400, "bad_input", "Invalid JSON");
-    const run = { sync, update, describe, "upload-start": uploadStart, "upload-finish": uploadFinish }[body.action];
+    const run = { sync, update, describe, approve, changes, "upload-start": uploadStart, "upload-finish": uploadFinish }[body.action];
     return run ? await run(env, body) : fail(400, "bad_action", "Unknown action");
   } catch (err) {
     console.error("auto-edit-desk", (err && err.message) || err);

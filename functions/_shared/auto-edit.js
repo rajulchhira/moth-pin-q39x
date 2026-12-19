@@ -218,6 +218,21 @@ export function reviewVideos(doc) {
     .map(([row, o, job]) => ({ ...row, creatorName: job.creatorName, file: job.title, captions: job.captions, approvedAt: o.approvedAt }));
 }
 
+/** desk386: files of the newest round that nobody approved or took off the list yet. */
+export function undecidedOutputs(job) {
+  if (job.state !== "ready" && job.state !== "sent") return [];
+  return currentRound(job).outputs.filter((o) => !o.approvedAt && !o.removedAt);
+}
+
+/** "Edit it again with this note": a new round, back in line. Used by Lucky's page and the signed desk. */
+export function addRound(job, note, by) {
+  if (job.state !== "ready" && job.state !== "sent") return { error: "This video is not ready yet", status: 409, code: "bad_state" };
+  if (!note) return { error: "Write what needs to change", status: 400, code: "bad_input" };
+  const at = new Date().toISOString();
+  job.rounds.push({ n: currentRound(job).n + 1, note, by, at, readyAt: "", summary: "", outputs: [] });
+  Object.assign(job, { state: "waiting", stage: "", error: "", updatedAt: at });
+}
+
 /** What Lucky's page gets: playable links instead of storage keys. */
 export function publicJob(job, styles) {
   const style = (styles || {})[job.creatorEmail];
