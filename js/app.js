@@ -10810,7 +10810,6 @@ function courseBuyBoxHTML(c, langs, watchers, extraClass) {
           <li>${iconSvg("badge")} <span>Earn a Certificate</span></li>
         </ul>
         <div class="cd-price">${rupeeAmount(courseFinalPrice(c.price))}</div>
-        ${Number(c.price) > 0 ? `<p class="cd-price-note">Incl. ${COURSE_GST_PERCENT}% GST + ${COURSE_PLATFORM_FEE_PERCENT}% platform fee</p>` : ""}
         <button class="btn btn-primary btn-block cd-cta js-enroll">Buy Now →</button>
         ${hasComm ? (commOpen
           ? `<a class="btn btn-ghost btn-block cd-comm-cta" href="#courseCommunity">Community</a>`
@@ -14146,3 +14145,4 @@ else setTimeout(startPublicBootThenReveal, 0);
 /* cache-bust desk380: faster video uploads — parts go up in parallel, dropped parts retry */
 /* cache-bust desk381: uploads survive a sleeping phone, resume, and use the Mumbai address */
 /* cache-bust desk382: uploads go on with the screen off */
+/* cache-bust desk389: no GST / platform fee line under the course price; the breakdown shows at payment */
