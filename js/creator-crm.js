@@ -320,6 +320,34 @@
     });
   }
 
+  /* ---------- desk388: the creator's share of a sale ----------
+   * A course is charged base price + 18% GST + 2% platform fee (desk379). Since then every order
+   * keeps `net` = base price after any discount (GST and fee excluded) and stores `gst`,
+   * `platformFee` and `paid` (what the learner paid) beside it. Older orders have no GST: their
+   * net is the course revenue as it is. Bizgarh and the creator split that 50:50. */
+  const CREATOR_REVENUE_SHARE = 0.5;
+  const money2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+  /** Course revenue of an order: what the learner paid minus GST, platform fee and discount. */
+  function orderCourseRevenue(o) {
+    if (!o) return 0;
+    let net = Math.max(0, Number(o.net != null ? o.net : o.amount || 0) || 0);
+    const charges = Math.max(0, Number(o.gst) || 0) + Math.max(0, Number(o.platformFee) || 0);
+    const paid = Math.max(0, Number(o.paid) || 0);
+    // Never deduct twice: only when this net still holds the GST + fee (net above paid − charges).
+    if (charges > 0 && paid > 0 && net > paid - charges + 0.01) net = Math.max(0, net - charges);
+    return money2(net);
+  }
+
+  /** The creator's 50% of an order's course revenue. */
+  function creatorShareOf(o) {
+    return money2(orderCourseRevenue(o) * CREATOR_REVENUE_SHARE);
+  }
+
+  function sumCreatorShare(orders) {
+    return money2((orders || []).reduce((s, o) => s + creatorShareOf(o), 0));
+  }
+
   /**
    * Metric rules (creator-scoped):
    * - Total Students: unique emails enrolled in any of this creator's courses
@@ -327,8 +355,8 @@
    *   falls inside the selected period (default 30 days)
    * - Active Students: subset of Total with either (a) any lesson progress on a
    *   creator course, or (b) an enroll into a creator course in the last ACTIVE_DAYS (14)
-   * - Total Revenue: ₹ sum of PAID order net attributed to this creator, else
-   *   commission finals, else enroll × course price for owned courses in period
+   * - Total Revenue: the creator's 50% share of the course revenue (paid − GST − platform fee)
+   *   of PAID orders attributed to this creator in the period (desk388)
    */
   function computeMetrics(staff, periodDays) {
     const days = Number(periodDays) || DEFAULT_PERIOD;
@@ -378,7 +406,9 @@
 
     const rangeKey = days + "d";
     const summary = creatorSalesSummary(staff, rangeKey);
-    const revenue = summary.revenue;
+    // desk388: only the creator's share. paidOrders = PAID orders in the period (refunded,
+    // cancelled, failed and pending orders are not PAID, so they never count).
+    const revenue = sumCreatorShare(summary.paidOrders);
     const bounds = (typeof AdminCore !== "undefined" && typeof AdminCore.rangeBounds === "function")
       ? AdminCore.rangeBounds(rangeKey)
       : { from: Date.now() - days * 86400000, to: Date.now() };
@@ -386,7 +416,7 @@
     const prevRevenue = summary.paidOrdersAll.reduce((acc, o) => {
       const t = new Date(o.at || 0).getTime();
       if (Number.isFinite(t) && t >= prevStart && t < bounds.from) {
-        return acc + Number(o.net != null ? o.net : o.amount || 0);
+        return acc + creatorShareOf(o);
       }
       return acc;
     }, 0);
@@ -432,7 +462,7 @@
       let revenue = 0;
       paid.forEach((o) => {
         const t = new Date(o.at || 0).getTime();
-        if (t >= start && t < end) revenue += Number(o.net != null ? o.net : o.amount || 0);
+        if (t >= start && t < end) revenue += creatorShareOf(o); // desk388
       });
       return {
         label: new Date(start + 86400000).toLocaleDateString("en-IN", { day: "numeric", month: "short" }),
@@ -447,7 +477,7 @@
     if (v >= 1e7) return "₹" + (v / 1e7).toFixed(2).replace(/\.00$/, "") + "Cr";
     if (v >= 1e5) return "₹" + (v / 1e5).toFixed(2).replace(/\.00$/, "") + "L";
     if (v >= 1e3) return "₹" + (v / 1e3).toFixed(1).replace(/\.0$/, "") + "K";
-    return "₹" + Math.round(v).toLocaleString("en-IN");
+    return "₹" + v.toLocaleString("en-IN", { maximumFractionDigits: 2, minimumFractionDigits: Number.isInteger(money2(v)) ? 0 : 2 });
   }
 
   function fmtNum(n) {
@@ -4267,7 +4297,8 @@
   }
 
   function inrFull(n) {
-    return "₹" + Math.round(Number(n || 0)).toLocaleString("en-IN");
+    const v = money2(n); // desk388: keep paise (₹224.50), not a rounded ₹225
+    return "₹" + v.toLocaleString("en-IN", { maximumFractionDigits: 2, minimumFractionDigits: Number.isInteger(v) ? 0 : 2 });
   }
 
   function creatorOrders(staff) {
@@ -4562,7 +4593,7 @@
           name: o.name || "—",
           email: o.email || "—",
           course: courseTitle(o.courseId),
-          amount: Number(o.net || o.amount || 0),
+          amount: creatorShareOf(o), // desk388: adds up to the Total Revenue card
           at: o.at || "",
           status: o.status || "PAID"
         })),
@@ -4638,10 +4669,12 @@
         email: o.email || "—",
         course: courseTitle(o.courseId),
         courseId: o.courseId || "—",
-        gross: Number(o.amount || o.net || 0),
+        // desk388: customer paid → minus discount, GST + fee → course revenue → your 50%.
+        gross: money2(Number(o.paid) || (orderCourseRevenue(o) + Number(o.discount || 0) + Number(o.gst || 0) + Number(o.platformFee || 0))),
         discount: Number(o.discount || 0),
-        tax: Number(o.tax || 0),
-        net: Number(o.net || o.amount || 0),
+        tax: money2((Number(o.gst) || 0) + (Number(o.platformFee) || 0)),
+        net: orderCourseRevenue(o),
+        share: creatorShareOf(o),
         method: o.method || "upi",
         tx: o.tx || "—",
         at: o.at || "",
@@ -4820,7 +4853,7 @@
         { key: "name", label: "Student" },
         { key: "email", label: "Email" },
         { key: "course", label: "Course" },
-        { key: "amount", label: "Amount", fmt: "inr" },
+        { key: "amount", label: "Your share (50%)", fmt: "inr" },
         { key: "at", label: "Paid on", fmt: "date" },
         { key: "status", label: "Status" }
       ],
@@ -4833,10 +4866,11 @@
           { key: "email", label: "Email" },
           { key: "course", label: "Course" },
           { key: "courseId", label: "Course ID" },
-          { key: "gross", label: "Gross", fmt: "inr" },
+          { key: "gross", label: "Customer paid", fmt: "inr" },
           { key: "discount", label: "Discount", fmt: "inr" },
-          { key: "tax", label: "Tax", fmt: "inr" },
-          { key: "net", label: "Net", fmt: "inr" },
+          { key: "tax", label: "GST + platform fee", fmt: "inr" },
+          { key: "net", label: "Course revenue", fmt: "inr" },
+          { key: "share", label: "Your share (50%)", fmt: "inr" },
           { key: "method", label: "Method" },
           { key: "tx", label: "Txn" },
           { key: "at", label: "Paid on", fmt: "date" },
@@ -6621,3 +6655,4 @@
 /* cache-bust desk373: Control → CRM → Lucky opens his own Creator Studio */
 /* cache-bust desk381: uploads resume after a lock or drop; uploaded videos list; Try again */
 /* cache-bust desk382: uploads go on with the screen off and continue by themselves after a reload */
+/* cache-bust desk388: Total Revenue = the creator's 50% of course revenue (paid − GST − platform fee) */
