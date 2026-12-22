@@ -374,8 +374,9 @@ async function handler(event) {
           item.creatorDenial = null; // desk345: a new status starts a fresh creator decision
           if (to === "completed") {
             if (!latest) return wrong("Lucky hasn't uploaded the edited video yet");
-            if (!item.creatorApproval || item.creatorApproval.version !== latest.n) {
-              return wrong("The creator has not approved this video yet");
+            // desk398: Client Review is optional — the Main Admin may complete an edit straight from Post Review.
+            if (item.status !== "post_review" && item.status !== "client_review") {
+              return wrong(`A video in ${STATUS_LABELS[item.status] || item.status} can't be completed`);
             }
             const meta = body.meta && typeof body.meta === "object" ? body.meta : {};
             const title = String(meta.title || "").trim().slice(0, 200);

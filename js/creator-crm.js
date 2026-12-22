@@ -1917,6 +1917,7 @@
     if (x.creatorDenial && x.creatorDenial.version === v) {
       return `<span class="ad-ap-decision ad-ap-decision-no">Denied</span>${x.creatorDenial.note ? `<small class="ad-ap-decision-note">${esc(x.creatorDenial.note)}</small>` : ""}`; // desk392: with the feedback
     }
+    if (x.status === "completed") return ""; // desk398: completed without Client Review
     return `<span class="ad-ap-decision ad-ap-decision-wait">Waiting</span>`;
   }
 
@@ -2184,11 +2185,9 @@
         if (to === "under_review" && !confirm(`Move “${row.title}” back to Under Review? Lucky won't see it until you move it to Editing again.${latestCut(x) && x.status !== "editing" ? "\n\nLucky's edit row is hidden until then." : ""}`)) return;
       } else {
         if (to === "completed") {
-          const cut = latestCut(x);
-          if (!cut || !x.creatorApproval || x.creatorApproval.version !== cut.n) {
-            alert(`The creator hasn't approved “${row.title}” yet.\n\nIt can be marked Completed once the creator presses Approve in Client Review.`);
-            return;
-          }
+          // desk398: Client Review can be skipped; only a video the creator denied asks first.
+          if (eqDecision({ cut: latestCut(x), creatorApproval: x.creatorApproval, creatorDenial: x.creatorDenial }) === "denied"
+            && !confirm(`The creator denied “${row.title}”. Mark it Completed anyway?`)) return;
           adminApproval.open = { key: row.key, kind: "complete" };
           paintAdminApproval();
           adminApproval.host.querySelector('[data-ap-form="completed"] textarea[name="description"]')?.focus();
@@ -6690,3 +6689,4 @@
 /* cache-bust desk395: an approved video shows Approved only; its details are filled in on Approval & Review */
 /* cache-bust desk396: same code as desk395; scripts and styles are now cached for 5 minutes, not a year */
 /* cache-bust desk397: no "Approved from / by" line under the title; the Approved badge says it */
+/* cache-bust desk398: Approval & Review can complete a video without Client Review */
