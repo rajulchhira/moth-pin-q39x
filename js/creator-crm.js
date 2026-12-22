@@ -1077,6 +1077,27 @@
     if (body) body.innerHTML = html;
   }
 
+  /** desk390: print the script on screen (Word or PDF) without downloading it. */
+  function printOpenScript() {
+    const frame = document.querySelector("#crmScriptViewerBody .crm-script-frame");
+    if (!frame) return;
+    try {
+      frame.contentWindow.focus();
+      frame.contentWindow.print();
+    } catch {
+      // A browser that shows the PDF in its own viewer: open it in a tab, where it can be printed.
+      if (!scriptViewerUrl || !window.open(scriptViewerUrl, "_blank")) alert("Printing is not available here. Please use Download.");
+    }
+  }
+
+  /** Print appears once the script itself has loaded. */
+  function showScriptPrint(frame) {
+    frame.addEventListener("load", () => {
+      const btn = document.querySelector("[data-script-print]");
+      if (btn && frame.isConnected) btn.style.display = "";
+    }, { once: true });
+  }
+
   async function openScriptViewer(id, name, downloadPath) {
     closeScriptViewer();
     const overlay = document.createElement("div");
@@ -1091,6 +1112,7 @@
         <header class="crm-course-popup-head">
           <h2 title="${esc(name)}">${esc(name || "Script")}</h2>
           <div class="crm-file-actions">
+            <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-script-print style="display:none">Print</button>
             ${dlBtn}
             <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-script-viewer-close>Close</button>
           </div>
@@ -1098,6 +1120,7 @@
         <div class="crm-script-viewer-body" id="crmScriptViewerBody"><div class="crm-file-empty">Loading script…</div></div>
       </div>`;
     overlay.addEventListener("click", (e) => {
+      if (e.target instanceof Element && e.target.closest("[data-script-print]")) { printOpenScript(); return; }
       if (e.target === overlay || (e.target instanceof Element && e.target.closest("[data-script-viewer-close]"))) closeScriptViewer();
     });
     document.body.appendChild(overlay);
@@ -1108,21 +1131,27 @@
       const kind = scriptKind(name, blob.type);
       if (kind === "pdf") {
         scriptViewerUrl = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
-        setScriptViewerBody(`<iframe class="crm-script-frame" title="${esc(name)}" src="${esc(scriptViewerUrl)}"></iframe>`);
+        setScriptViewerBody(`<iframe class="crm-script-frame" title="${esc(name)}"></iframe>`);
+        const pdf = $("#crmScriptViewerBody .crm-script-frame");
+        showScriptPrint(pdf);
+        pdf.src = scriptViewerUrl;
         return;
       }
       if (kind === "docx") {
         const mammoth = await loadMammoth();
         const out = await mammoth.convertToHtml({ arrayBuffer: await blob.arrayBuffer() });
         if (!$("#crmScriptViewer")) return;
-        const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+        const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(String(name || "Script").replace(/\.docx$/i, ""))}</title><style>
           body{font:15px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif;color:#1f2937;background:#fff;margin:0;padding:28px 32px;max-width:820px}
           img{max-width:100%;height:auto} table{border-collapse:collapse} td,th{border:1px solid #d1d5db;padding:4px 8px}
+          @media print{body{padding:0;max-width:none}}
         </style></head><body>${out.value || "<p>This document is empty.</p>"}</body></html>`;
         const frame = document.createElement("iframe");
         frame.className = "crm-script-frame";
         frame.title = name || "Script";
-        frame.setAttribute("sandbox", "");
+        // Scripts stay blocked; these two only let this page open the print window.
+        frame.setAttribute("sandbox", "allow-same-origin allow-modals");
+        showScriptPrint(frame);
         frame.srcdoc = doc;
         const body = $("#crmScriptViewerBody");
         if (body) { body.innerHTML = ""; body.appendChild(frame); }
@@ -6656,3 +6685,4 @@
 /* cache-bust desk381: uploads resume after a lock or drop; uploaded videos list; Try again */
 /* cache-bust desk382: uploads go on with the screen off and continue by themselves after a reload */
 /* cache-bust desk388: Total Revenue = the creator's 50% of course revenue (paid − GST − platform fee) */
+/* cache-bust desk390: Print in the script viewer */
