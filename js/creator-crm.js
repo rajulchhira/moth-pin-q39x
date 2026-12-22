@@ -1144,8 +1144,19 @@
         const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(String(name || "Script").replace(/\.docx$/i, ""))}</title><style>
           body{font:15px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif;color:#1f2937;background:#fff;margin:0;padding:28px 32px;max-width:820px}
           img{max-width:100%;height:auto} table{border-collapse:collapse} td,th{border:1px solid #d1d5db;padding:4px 8px}
-          @media print{body{padding:0;max-width:none}}
-        </style></head><body>${out.value || "<p>This document is empty.</p>"}</body></html>`;
+          .sheet,.sheet>*>tr>td{display:block;border:0;padding:0}
+          .sheet>thead,.sheet>tfoot{display:none}
+          /* desk391: with no page margin the browser has no room for its date, title and link lines;
+             the empty head and foot rows repeat on every page and give the paper its margin. */
+          @page{margin:0}
+          @media print{
+            body{padding:0;max-width:none}
+            .sheet{display:table;width:100%}
+            .sheet>*>tr>td{display:table-cell;padding:0 16mm}
+            .sheet>thead{display:table-header-group} .sheet>tfoot{display:table-footer-group}
+            .sheet>thead>tr>td,.sheet>tfoot>tr>td{height:15mm}
+          }
+        </style></head><body><table class="sheet"><thead><tr><td></td></tr></thead><tfoot><tr><td></td></tr></tfoot><tbody><tr><td>${out.value || "<p>This document is empty.</p>"}</td></tr></tbody></table></body></html>`;
         const frame = document.createElement("iframe");
         frame.className = "crm-script-frame";
         frame.title = name || "Script";
@@ -6686,3 +6697,4 @@
 /* cache-bust desk382: uploads go on with the screen off and continue by themselves after a reload */
 /* cache-bust desk388: Total Revenue = the creator's 50% of course revenue (paid − GST − platform fee) */
 /* cache-bust desk390: Print in the script viewer */
+/* cache-bust desk391: script prints without the browser's date, title and link lines */
