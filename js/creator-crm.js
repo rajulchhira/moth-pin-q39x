@@ -1735,16 +1735,6 @@
     return "";
   }
 
-  function eqMetaFormHTML(r) {
-    const m = r.meta || {};
-    return `<form class="crm-eq-form crm-eq-meta" data-eq-form="complete" data-eq-id="${esc(r.id)}">
-      <label>Video title<input name="title" required maxlength="200" value="${esc(m.title || r.title || "")}"></label>
-      <label>Video description<textarea name="description" rows="3" required maxlength="5000">${esc(m.description || "")}</textarea></label>
-      <label>Hashtags<input name="hashtags" required placeholder="#trading #stocks" value="${esc((m.hashtags || []).join(" "))}"></label>
-      <button type="submit" class="crm-btn crm-btn-primary crm-btn-sm">Mark Completed</button>
-    </form>`;
-  }
-
   function eqNotesHTML(r) {
     const bits = [];
     if (r.raw) bits.push(r.raw.deleted ? "Raw video deleted" : `Raw: ${r.raw.name || "recording"}`);
@@ -1776,7 +1766,8 @@
     if (r.statusKey === "editing" || r.statusKey === "post_review") {
       if (r.cut) out.push(`<button type="button" class="crm-btn crm-btn-primary crm-btn-sm" data-eq-action="send_to_client" data-eq-id="${esc(r.id)}">Send to Client Review</button>`);
     } else if (r.statusKey === "client_review") {
-      if (r.creatorApproval) out.push(eqMetaFormHTML(r));
+      // desk395: the title and description are filled in on Control → Approval & Review, not here.
+      if (r.creatorApproval) out.push(`<span class="crm-eq-decision crm-eq-decision-ok">Approved</span>`);
       else if (eqDecision(r) === "denied") out.push(`<span class="crm-eq-decision crm-eq-decision-no">Denied</span>`);
       else out.push(eqDecisionHTML(r)); // desk392: Control can answer for the creator
     } else if (r.statusKey === "under_review") {
@@ -2312,16 +2303,6 @@
       const action = form.getAttribute("data-eq-form");
       const id = form.getAttribute("data-eq-id");
       const fd = new FormData(form);
-      if (action === "complete") {
-        const meta = {
-          title: String(fd.get("title") || "").trim(),
-          description: String(fd.get("description") || "").trim(),
-          hashtags: String(fd.get("hashtags") || "").trim()
-        };
-        if (!confirm(`Mark "${meta.title}" Completed? It moves to the creator's Content Library.`)) return;
-        eqRun(form, id, action, "", meta);
-        return;
-      }
       eqRun(form, id, action, String(fd.get("note") || "").trim());
     });
   }
@@ -2347,7 +2328,7 @@
           <div>
             <h3>Editing Queue</h3>
             <p>${admin
-              ? "Send each edited video to the creator. Mark Completed after it is approved."
+              ? "Send each edited video to the creator. After it is approved, complete it in Approval & Review."
               : "Under Review → Editing → Client Review → Completed. Approve or request changes when a video reaches Client Review."}</p>
           </div>
           <span class="crm-studio-count">${loaded ? rows.length : "…"} video${rows.length === 1 ? "" : "s"}</span>
@@ -6710,3 +6691,4 @@
 /* cache-bust desk392: Client Review Approve / Deny with feedback for Control */
 /* cache-bust desk393: same code as desk392 at a new address; the edge kept an old file under the last one */
 /* cache-bust desk394: Editing Queue: feedback only after Deny, no Lucky buttons or notes */
+/* cache-bust desk395: an approved video shows Approved only; its details are filled in on Approval & Review */
