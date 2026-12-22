@@ -1715,16 +1715,6 @@
     </details>`;
   }
 
-  function eqFeedbackFormHTML(r, action, label, placeholder) {
-    return `<details class="crm-eq-more">
-      <summary class="crm-btn crm-btn-ghost crm-btn-sm">${esc(label)}</summary>
-      <form class="crm-eq-form" data-eq-form="${esc(action)}" data-eq-id="${esc(r.id)}">
-        <textarea name="note" rows="3" required maxlength="2000" placeholder="${esc(placeholder)}"></textarea>
-        <button type="submit" class="crm-btn crm-btn-primary crm-btn-sm">Send</button>
-      </form>
-    </details>`;
-  }
-
   /** desk392: Approve / Deny in Client Review. Deny asks for feedback, which goes to Control, not Lucky. */
   function eqDecisionHTML(r) {
     return `<button type="button" class="crm-btn crm-btn-primary crm-btn-sm crm-eq-approve" data-eq-action="creator_approve" data-eq-id="${esc(r.id)}">Approve</button>
@@ -1732,7 +1722,7 @@
         <summary class="crm-btn crm-btn-sm crm-eq-deny-btn">Deny</summary>
         <form class="crm-eq-form" data-eq-form="creator_deny" data-eq-id="${esc(r.id)}">
           <textarea name="note" rows="3" required maxlength="2000" placeholder="What should change in this video?"></textarea>
-          <button type="submit" class="crm-btn crm-btn-primary crm-btn-sm">Deny and send feedback</button>
+          <button type="submit" class="crm-btn crm-btn-primary crm-btn-sm">Send feedback</button>
         </form>
       </details>`;
   }
@@ -1784,19 +1774,16 @@
     if (rawUrl) out.push(eqPreviewHTML(rawUrl, "Raw video"));
     if (cutUrl) out.push(eqPreviewHTML(cutUrl, r.statusKey === "editing" || r.statusKey === "post_review" ? "Preview final" : "Final video"));
     if (r.statusKey === "editing" || r.statusKey === "post_review") {
-      if (!r.cut) out.push(`<span class="crm-eq-wait">Lucky is editing</span>`);
-      else out.push(`<button type="button" class="crm-btn crm-btn-primary crm-btn-sm" data-eq-action="send_to_client" data-eq-id="${esc(r.id)}">Send to Client Review</button>`);
-      out.push(eqFeedbackFormHTML(r, "admin_feedback", "Send feedback to Lucky", "What should Lucky change?"));
+      if (r.cut) out.push(`<button type="button" class="crm-btn crm-btn-primary crm-btn-sm" data-eq-action="send_to_client" data-eq-id="${esc(r.id)}">Send to Client Review</button>`);
     } else if (r.statusKey === "client_review") {
       if (r.creatorApproval) out.push(eqMetaFormHTML(r));
       else if (eqDecision(r) === "denied") out.push(`<span class="crm-eq-decision crm-eq-decision-no">Denied</span>`);
       else out.push(eqDecisionHTML(r)); // desk392: Control can answer for the creator
-      out.push(eqFeedbackFormHTML(r, "admin_feedback", "Send feedback to Lucky", "What should Lucky change?"));
     } else if (r.statusKey === "under_review") {
       // desk342: Under Review = the admin checks the raw video; Lucky sees it only after "Move to Editing".
       out.push(`<button type="button" class="crm-btn crm-btn-primary crm-btn-sm" data-eq-action="set_status" data-eq-status="editing" data-eq-id="${esc(r.id)}">Move to Editing</button>`);
     }
-    return out.join("");
+    return out.join("") || "—";
   }
 
   function eqCreatorActionsHTML(r) {
@@ -2360,7 +2347,7 @@
           <div>
             <h3>Editing Queue</h3>
             <p>${admin
-              ? "Review Lucky's edits: send them to the creator, or send feedback back to Lucky. Mark Completed after the creator approves."
+              ? "Send each edited video to the creator. Mark Completed after it is approved."
               : "Under Review → Editing → Client Review → Completed. Approve or request changes when a video reaches Client Review."}</p>
           </div>
           <span class="crm-studio-count">${loaded ? rows.length : "…"} video${rows.length === 1 ? "" : "s"}</span>
@@ -6722,3 +6709,4 @@
 /* cache-bust desk391: script prints without the browser's date, title and link lines */
 /* cache-bust desk392: Client Review Approve / Deny with feedback for Control */
 /* cache-bust desk393: same code as desk392 at a new address; the edge kept an old file under the last one */
+/* cache-bust desk394: Editing Queue: feedback only after Deny, no Lucky buttons or notes */

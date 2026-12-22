@@ -2478,6 +2478,7 @@ body.crm-body {
 .crm-eq-form textarea,
 .crm-eq-form input {
   width: 100%;
+  box-sizing: border-box;
   padding: 8px 10px;
   border-radius: 10px;
   border: 1px solid var(--crm-line);
@@ -2786,3 +2787,6 @@ body.crm-body {
 /* desk382 */
 .crm-upload-awake { width: 100%; margin-top: 12px; padding: 12px 14px; white-space: normal; }
 /* cache-bust desk382 */
+/* desk394: the Deny feedback box is wide enough to type in */
+.crm-eq-table form[data-eq-form="creator_deny"] { width: 240px; max-width: 100%; }
+/* cache-bust desk394 */
