@@ -610,6 +610,19 @@ export function creatorSafeItem(item) {
 }
 
 /**
+ * desk392: what Lucky / editors get. The creator's reason for a Deny is for Control only: Lucky sees
+ * that the video was denied, and the Main Admin decides what to tell him.
+ */
+export function editorSafeItem(item) {
+  if (!item) return item;
+  return {
+    ...item,
+    creatorDenial: item.creatorDenial ? { ...item.creatorDenial, note: "" } : null,
+    history: (item.history || []).map((h) => (h.action === "creator_denied" ? { ...h, note: "" } : h))
+  };
+}
+
+/**
  * Resolve who is calling the Editor CRM API from the HttpOnly staff cookie + live roster.
  * @returns {null | { email, role, name, creatorEnabled, isOwner, isEditor, isCreator, isLucky }}
  */
@@ -677,8 +690,9 @@ export function canAdminReview(actor) {
   return !!(actor && actor.isOwner);
 }
 
-/** Only the creator the video belongs to approves it or asks for changes. */
+/** The creator the video belongs to decides in Client Review; the Main Admin may do it for them (desk392). */
 export function canCreatorDecide(actor, item) {
+  if (canAdminReview(actor)) return true;
   return !!(actor && item && actor.email && normEmail(item.creatorEmail) === normEmail(actor.email));
 }
 

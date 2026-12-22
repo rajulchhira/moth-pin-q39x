@@ -1725,6 +1725,26 @@
     </details>`;
   }
 
+  /** desk392: Approve / Deny in Client Review. Deny asks for feedback, which goes to Control, not Lucky. */
+  function eqDecisionHTML(r) {
+    return `<button type="button" class="crm-btn crm-btn-primary crm-btn-sm crm-eq-approve" data-eq-action="creator_approve" data-eq-id="${esc(r.id)}">Approve</button>
+      <details class="crm-eq-more">
+        <summary class="crm-btn crm-btn-sm crm-eq-deny-btn">Deny</summary>
+        <form class="crm-eq-form" data-eq-form="creator_deny" data-eq-id="${esc(r.id)}">
+          <textarea name="note" rows="3" required maxlength="2000" placeholder="What should change in this video?"></textarea>
+          <button type="submit" class="crm-btn crm-btn-primary crm-btn-sm">Deny and send feedback</button>
+        </form>
+      </details>`;
+  }
+
+  /** The creator's answer for the cut on screen: "approved", "denied" or "". */
+  function eqDecision(r) {
+    const v = r.cut ? r.cut.n : 0;
+    if (r.creatorApproval && r.creatorApproval.version === v) return "approved";
+    if (r.creatorDenial && r.creatorDenial.version === v) return "denied";
+    return "";
+  }
+
   function eqMetaFormHTML(r) {
     const m = r.meta || {};
     return `<form class="crm-eq-form crm-eq-meta" data-eq-form="complete" data-eq-id="${esc(r.id)}">
@@ -1745,7 +1765,11 @@
       html += `<small class="crm-eq-note"><b>Changes required · from ${who}:</b> ${esc(r.feedback.note)}</small>`;
     }
     if (r.statusKey === "client_review" && r.creatorApproval) {
-      html += `<small class="crm-eq-ok">Approved by the creator${r.creatorApproval.at ? " · " + esc(new Date(r.creatorApproval.at).toLocaleDateString("en-IN")) : ""}</small>`;
+      const byAdmin = r.creatorApproval.by && r.creatorApproval.by !== String(r.creatorEmail || "").toLowerCase();
+      html += `<small class="crm-eq-ok">${byAdmin ? "Approved from Control" : "Approved by the creator"}${r.creatorApproval.at ? " · " + esc(new Date(r.creatorApproval.at).toLocaleDateString("en-IN")) : ""}</small>`;
+    }
+    if (r.statusKey === "client_review" && eqDecision(r) === "denied" && r.creatorDenial.note) {
+      html += `<small class="crm-eq-note"><b>${adminQueueMode() ? "Denied · feedback:" : "Your feedback:"}</b> ${esc(r.creatorDenial.note)}</small>`;
     }
     if (r.statusKey === "completed" && r.meta && r.meta.title) {
       html += `<small class="crm-eq-sub">Published as “${esc(r.meta.title)}”</small>`;
@@ -1765,7 +1789,8 @@
       out.push(eqFeedbackFormHTML(r, "admin_feedback", "Send feedback to Lucky", "What should Lucky change?"));
     } else if (r.statusKey === "client_review") {
       if (r.creatorApproval) out.push(eqMetaFormHTML(r));
-      else out.push(`<span class="crm-eq-wait">Waiting for the creator</span>`);
+      else if (eqDecision(r) === "denied") out.push(`<span class="crm-eq-decision crm-eq-decision-no">Denied</span>`);
+      else out.push(eqDecisionHTML(r)); // desk392: Control can answer for the creator
       out.push(eqFeedbackFormHTML(r, "admin_feedback", "Send feedback to Lucky", "What should Lucky change?"));
     } else if (r.statusKey === "under_review") {
       // desk342: Under Review = the admin checks the raw video; Lucky sees it only after "Move to Editing".
@@ -1778,16 +1803,14 @@
     const cutUrl = r.cut ? r.cut.videoUrl : "";
     if (r.statusKey === "client_review") {
       // desk345: two choices — Approve / Deny. The decision shows in Control's Approval & Review.
-      const v = r.cut ? r.cut.n : 0;
-      if (r.creatorApproval && r.creatorApproval.version === v) {
+      const decision = eqDecision(r);
+      if (decision === "approved") {
         return `${eqPreviewHTML(cutUrl, "Watch")}<span class="crm-eq-decision crm-eq-decision-ok">Approved</span>`;
       }
-      if (r.creatorDenial && r.creatorDenial.version === v) {
+      if (decision === "denied") {
         return `${eqPreviewHTML(cutUrl, "Watch")}<span class="crm-eq-decision crm-eq-decision-no">Denied</span>`;
       }
-      return `${eqPreviewHTML(cutUrl, "Watch")}
-        <button type="button" class="crm-btn crm-btn-primary crm-btn-sm crm-eq-approve" data-eq-action="creator_approve" data-eq-id="${esc(r.id)}">Approve</button>
-        <button type="button" class="crm-btn crm-btn-sm crm-eq-deny-btn" data-eq-action="creator_deny" data-eq-id="${esc(r.id)}">Deny</button>`;
+      return `${eqPreviewHTML(cutUrl, "Watch")} ${eqDecisionHTML(r)}`;
     }
     if (r.statusKey === "completed") return eqPreviewHTML(cutUrl, "Watch");
     return "—";
@@ -1918,7 +1941,7 @@
       return `<span class="ad-ap-decision ad-ap-decision-ok">Approved</span>`;
     }
     if (x.creatorDenial && x.creatorDenial.version === v) {
-      return `<span class="ad-ap-decision ad-ap-decision-no">Denied</span>`; // desk355: no reason asked or shown
+      return `<span class="ad-ap-decision ad-ap-decision-no">Denied</span>${x.creatorDenial.note ? `<small class="ad-ap-decision-note">${esc(x.creatorDenial.note)}</small>` : ""}`; // desk392: with the feedback
     }
     return `<span class="ad-ap-decision ad-ap-decision-wait">Waiting</span>`;
   }
@@ -2292,8 +2315,7 @@
       const action = btn.getAttribute("data-eq-action");
       const id = btn.getAttribute("data-eq-id");
       if (action === "send_to_client" && !confirm("Send this edited video to the creator for approval?")) return;
-      if (action === "creator_approve" && !confirm("Approve this video? Bizgarh will then publish it to your Content Library.")) return;
-      if (action === "creator_deny" && !confirm("Deny this video? Lucky will make a new edit.")) return; // desk355: no reason asked
+      if (action === "creator_approve" && !confirm(adminQueueMode() ? "Approve this video for the creator?" : "Approve this video? Bizgarh will then publish it to your Content Library.")) return;
       eqRun(btn, id, action, "", undefined, btn.getAttribute("data-eq-status") || "");
     });
     document.addEventListener("submit", (e) => {
@@ -6698,3 +6720,4 @@
 /* cache-bust desk388: Total Revenue = the creator's 50% of course revenue (paid − GST − platform fee) */
 /* cache-bust desk390: Print in the script viewer */
 /* cache-bust desk391: script prints without the browser's date, title and link lines */
+/* cache-bust desk392: Client Review Approve / Deny with feedback for Control */
