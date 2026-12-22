@@ -1744,10 +1744,6 @@
       const who = r.feedback.from === "creator" ? "Creator" : "Admin";
       html += `<small class="crm-eq-note"><b>Changes required · from ${who}:</b> ${esc(r.feedback.note)}</small>`;
     }
-    if (r.statusKey === "client_review" && r.creatorApproval) {
-      const byAdmin = r.creatorApproval.by && r.creatorApproval.by !== String(r.creatorEmail || "").toLowerCase();
-      html += `<small class="crm-eq-ok">${byAdmin ? "Approved from Control" : "Approved by the creator"}${r.creatorApproval.at ? " · " + esc(new Date(r.creatorApproval.at).toLocaleDateString("en-IN")) : ""}</small>`;
-    }
     if (r.statusKey === "client_review" && eqDecision(r) === "denied" && r.creatorDenial.note) {
       html += `<small class="crm-eq-note"><b>${adminQueueMode() ? "Denied · feedback:" : "Your feedback:"}</b> ${esc(r.creatorDenial.note)}</small>`;
     }
@@ -6693,3 +6689,4 @@
 /* cache-bust desk394: Editing Queue: feedback only after Deny, no Lucky buttons or notes */
 /* cache-bust desk395: an approved video shows Approved only; its details are filled in on Approval & Review */
 /* cache-bust desk396: same code as desk395; scripts and styles are now cached for 5 minutes, not a year */
+/* cache-bust desk397: no "Approved from / by" line under the title; the Approved badge says it */
