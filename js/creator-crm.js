@@ -6692,3 +6692,4 @@
 /* cache-bust desk393: same code as desk392 at a new address; the edge kept an old file under the last one */
 /* cache-bust desk394: Editing Queue: feedback only after Deny, no Lucky buttons or notes */
 /* cache-bust desk395: an approved video shows Approved only; its details are filled in on Approval & Review */
+/* cache-bust desk396: same code as desk395; scripts and styles are now cached for 5 minutes, not a year */
