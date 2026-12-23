@@ -1331,7 +1331,7 @@
   /** The record of this video; made on first use, so its id and storage key never change. */
   function unfinishedRecord(fp, file, mail) {
     const found = fp ? unfinishedAll()[fp] : null;
-    if (found) return found;
+    if (found && found.item) return found;
     const id = studioUid("rec");
     const row = {
       email: mail,
@@ -1366,6 +1366,12 @@
     try { return (await navigator.locks.query()).held.some((l) => l.name === UPLOAD_LOCK); } catch { return false; }
   }
 
+  /** The copy of this video kept on the phone, or null. */
+  async function savedVideoFile(fp, item) {
+    const blob = await getVideoBlob(savedVideoKey(fp)).catch(() => null);
+    return blob && blob.size === item.size ? new File([blob], item.name, { type: item.mime }) : null;
+  }
+
   /** Once per page: continue the videos that were cut off when the page last closed. */
   const resumedFor = new Set();
   async function resumeSavedVideos(staff) {
@@ -1377,8 +1383,8 @@
     if (!rows.length || await uploadingInOtherTab()) return;
     const files = [];
     for (const [fp, r] of rows) {
-      const blob = await getVideoBlob(savedVideoKey(fp)).catch(() => null);
-      if (blob && blob.size === r.item.size) files.push(new File([blob], r.item.name, { type: r.item.mime }));
+      const file = await savedVideoFile(fp, r.item);
+      if (file) files.push(file);
       else saveUnfinished(fp, { saved: false });
     }
     if (typeof mediaPageAwake === "function") await mediaPageAwake();
@@ -1390,9 +1396,9 @@
   function uploadAwakeHTML() {
     if (!uploads.recordings) return "";
     if (typeof mediaUploadAwake === "function" && !mediaUploadAwake()) {
-      return `<button type="button" class="crm-btn crm-btn-primary crm-upload-awake">Tap here so the upload continues with the screen off</button>`;
+      return `<button type="button" class="crm-btn crm-btn-primary crm-upload-awake">Tap here to keep the upload running</button>`;
     }
-    return `<p class="crm-upload-progress-note">You can turn the screen off. Keep this page open and don't pause the “Uploading videos” player. If the phone still stops the upload, it continues by itself when you open this page again.</p>`;
+    return `<p class="crm-upload-progress-note">Keep this page open and the screen on. If the phone stops the upload, it continues from the same place when you open this page again.</p>`;
   }
 
   function paintUploadAwake() {
@@ -1441,13 +1447,19 @@
     const mail = studioEmailKey(email);
     const failed = failedRecordings.filter((f) => f.email === mail);
     const rows = failed.map((f) => `<li class="crm-upload-row is-error">
-      <div class="crm-upload-progress-head"><b title="${esc(f.name)}">${esc(f.name)}</b><span>Not uploaded</span></div>
+      <div class="crm-upload-progress-head"><b title="${esc(f.name)}">${esc(f.name)}</b><span>${f.uploaded ? "Not saved yet" : "Not uploaded"}</span></div>
       <div class="crm-upload-progress-meta">${esc(f.error)}</div>
     </li>`);
     if (!failed.length) {
-      Object.values(unfinishedAll()).filter((r) => r.email === mail && !r.uploaded && r.item).forEach((r) => {
-        const tags = (r.resume && r.resume.etags) || [];
-        const pct = tags.length ? Math.floor((tags.filter(Boolean).length / tags.length) * 100) : 0;
+      Object.values(unfinishedAll()).filter((r) => r.email === mail && r.item).forEach((r) => {
+        if (r.uploaded) { // desk399: never out of sight until it is in the list below
+          rows.push(`<li class="crm-upload-row is-saving">
+            <div class="crm-upload-progress-head"><b title="${esc(r.item.name)}">${esc(r.item.name)}</b><span>Uploaded</span></div>
+            <div class="crm-upload-progress-meta">Adding it to your list. No need to upload it again.</div>
+          </li>`);
+          return;
+        }
+        const pct = Math.floor((r.frac || 0) * 100);
         rows.push(`<li class="crm-upload-row is-queued">
           <div class="crm-upload-progress-head"><b title="${esc(r.item.name)}">${esc(r.item.name)}</b><span>Stopped at ${pct}%</span></div>
           <div class="crm-upload-progress-meta">${r.saved ? "Continues by itself in a moment." : `Choose this video again to continue from ${pct}%.`}</div>
@@ -1455,11 +1467,12 @@
       });
     }
     if (!rows.length) return "";
+    const removable = failed.length || Object.values(unfinishedAll()).some((r) => r.email === mail && !r.uploaded);
     const buttons = failed.length
       ? `<button type="button" class="crm-btn crm-btn-primary crm-btn-sm" data-upload-retry>Try again</button>`
       : "";
     return `<div class="crm-upload-progress">
-      <div class="crm-upload-progress-head"><b>Unfinished uploads</b>${buttons}<button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-upload-dismiss>Remove</button></div>
+      <div class="crm-upload-progress-head"><b>Unfinished uploads</b>${buttons}${removable ? `<button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-upload-dismiss>Remove</button>` : ""}</div>
       <ul class="crm-upload-rows">${rows.join("")}</ul>
     </div>`;
   }
@@ -1506,7 +1519,7 @@
       ? esc(f.error || "Upload failed")
       : f.state === "cancelled"
         ? "Upload cancelled — this video was not saved."
-        : `${esc(fmtBytes(Math.min(f.loaded, f.size)))} of ${esc(fmtBytes(f.size))}`;
+        : `${esc(fmtBytes(Math.min(f.loaded, f.size)))} of ${esc(fmtBytes(f.size))}${f.stuck ? " · Weak network, still trying" : ""}`;
     // desk361: a video can be cancelled while it waits or uploads (not once it is being saved).
     const cancel = f.ctrl && (f.state === "queued" || f.state === "uploading")
       ? `<button type="button" class="crm-upload-cancel" data-upload-cancel="${esc(kind)}" data-upload-index="${i}" aria-label="Cancel uploading ${esc(f.name)}">Cancel</button>`
@@ -1574,6 +1587,11 @@
     e.returnValue = "";
   }
 
+  /* desk399: while a phone uploads, the moving backdrop and blur stand still so it stays cooler. */
+  function calmPhone(on) {
+    document.documentElement.classList.toggle("crm-uploading", !!on && typeof MEDIA_ON_PHONE !== "undefined" && MEDIA_ON_PHONE);
+  }
+
   /**
    * Upload `files` with `concurrency` workers. `work(file, entry, onProgress)` does the upload +
    * register for one file. Returns the entries (each ends "done" or "error").
@@ -1588,21 +1606,32 @@
     };
     bindUploadCancel();
     window.addEventListener("beforeunload", warnLeaveDuringUpload);
+    calmPhone(true);
     paintUpload(kind);
     // Throttled repaint with a trailing paint, so the last progress update is never dropped.
     let lastPaint = 0;
     let trailing = null;
+    const every = typeof MEDIA_ON_PHONE !== "undefined" && MEDIA_ON_PHONE ? 1000 : 150;
     const tick = (force) => {
       const now = Date.now();
-      if (force || now - lastPaint > 150) {
+      if (force || now - lastPaint > every) {
         lastPaint = now;
         if (trailing) { clearTimeout(trailing); trailing = null; }
         paintUpload(kind);
       } else if (!trailing) {
-        trailing = setTimeout(() => { trailing = null; lastPaint = Date.now(); paintUpload(kind); }, 150);
+        trailing = setTimeout(() => { trailing = null; lastPaint = Date.now(); paintUpload(kind); }, every);
       }
     };
     const entries = uploads[kind].files;
+    // Say so when a video has not moved for 15 seconds, instead of looking frozen.
+    const stuckWatch = setInterval(() => {
+      let changed = false;
+      for (const f of entries) {
+        const stuck = f.state === "uploading" && Date.now() - f.movedAt > 15000;
+        if (stuck !== !!f.stuck) { f.stuck = stuck; changed = true; }
+      }
+      if (changed) tick(true);
+    }, 3000);
     let next = 0;
     const worker = async () => {
       while (next < files.length) {
@@ -1610,11 +1639,14 @@
         const entry = entries[i];
         if (entry.state === "cancelled") continue; // cancelled while waiting
         entry.state = "uploading";
+        entry.movedAt = Date.now();
         tick(true);
         try {
           await work(files[i], entry, (frac) => {
             if (entry.state === "cancelled") return;
-            entry.loaded = Math.round(entry.size * Math.max(0, Math.min(1, frac)));
+            const loaded = Math.round(entry.size * Math.max(0, Math.min(1, frac)));
+            if (loaded > entry.loaded) { entry.movedAt = Date.now(); entry.stuck = false; }
+            entry.loaded = loaded;
             if (frac >= 1) entry.state = "saving";
             tick(frac >= 1);
           });
@@ -1626,6 +1658,7 @@
           } else {
             entry.state = "error";
             entry.error = String(err && err.message || "Upload failed");
+            entry.code = String(err && err.code || "");
           }
         }
         tick(true);
@@ -1634,8 +1667,10 @@
     try {
       await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, files.length)) }, worker));
     } finally {
+      clearInterval(stuckWatch);
       if (trailing) clearTimeout(trailing);
       uploads[kind] = null;
+      calmPhone(anyUploadRunning());
       paintUpload(kind);
       if (!anyUploadRunning()) window.removeEventListener("beforeunload", warnLeaveDuringUpload);
     }
@@ -2606,7 +2641,7 @@
         ? RECORDINGS_MEDIA_MISSING_MSG
         : (raw || "Upload failed"));
       try {
-        if (typeof mediaRemoteReady !== "function" || typeof putMediaRemote !== "function") {
+        if (typeof mediaRemoteReady !== "function" || typeof putMediaRemote !== "function" || typeof RecordingUpload === "undefined") {
           throw new Error("Media upload is not available in this build");
         }
         const ready = await mediaRemoteReady();
@@ -2634,15 +2669,20 @@
         if (fp) unfinishedActive.add(fp);
         try {
           if (!old.uploaded) {
-            await putMediaRemote(item.mediaKey, typed, onProgress, {
-              signal,
-              resume: old.resume || null,
-              onState: fp ? (resume) => saveUnfinished(fp, { email: mail, item, resume }) : undefined
-            });
+            // desk399: small pieces that the server keeps and joins (js/recording-upload.js).
+            const pieceSize = old.pieceSize || RecordingUpload.PIECE;
+            if (fp) saveUnfinished(fp, { email: mail, item, pieceSize, resume: undefined });
+            let shown = 0;
+            if (old.frac) onProgress(Math.min(0.99, old.frac)); // continued: don't start the row at 0%
+            await RecordingUpload.put(item.mediaKey, typed, (frac) => {
+              onProgress(frac);
+              if (fp && frac - shown >= 0.02 && !(signal && signal.aborted)) { shown = frac; saveUnfinished(fp, { frac }); }
+            }, { signal, pieceSize, reopen: fp ? () => savedVideoFile(fp, item) : null });
             // Cancelled right as the file finished: don't add it to Recording Submissions.
             if (signal && signal.aborted) throw new Error("Media upload cancelled");
             saveUnfinished(fp, { email: mail, item, uploaded: true });
           }
+          entry.uploaded = true;
           entry.state = "saving";
           await registerRecording(staff.email, item);
           saveUnfinished(fp, null);
@@ -2665,13 +2705,24 @@
       }
       // Kept on screen with "Try again" (it continues from where it stopped).
       failedRecordings = kept.concat(entries.flatMap((e, i) => (e.state === "error"
-        ? [{ file: accepted[i], fp: e.fp || "", name: e.name, size: e.size, error: mediaMsg(e.error), email: mail }]
+        ? [{ file: accepted[i], fp: e.fp || "", uploaded: !!e.uploaded, name: e.name, size: e.size, error: mediaMsg(e.error), email: mail }]
         : [])));
+      // desk399: the phone let go of the video but its saved copy is here: a reload can read it again.
+      const lost = entries.some((e) => e.state === "error" && e.code === "MEDIA_FILE_GONE" && e.fp && (unfinishedAll()[e.fp] || {}).saved);
+      if (lost && !isOwnerDesk() && currentView() === "recording-submissions"
+        && Date.now() - Number(sessionStorage.getItem("bizgarhUploadReload") || 0) > 120000) {
+        sessionStorage.setItem("bizgarhUploadReload", String(Date.now()));
+        location.reload();
+        return;
+      }
       // Parallel saves can answer out of order — re-read the final list once.
       await fetchRemoteStudio(staff.email).catch(() => {});
       // Only repaint if the creator is still on this view (they may have navigated away).
       if (currentView() === "recording-submissions") renderRecordings(rootForStudio(), staff);
-      const failed = entries.filter((e) => e.state === "error").length;
+      const failed = entries.filter((e) => e.state === "error" && !e.uploaded).length;
+      if (entries.some((e) => e.state === "error" && e.uploaded)) {
+        alert("The video is uploaded but not in your list yet. It is added by itself when you sign in and open this page again. No need to upload it again.");
+      }
       if (failed) alert(`${failed} video${failed === 1 ? " was" : "s were"} not uploaded. Tap “Try again” to continue from where it stopped.`);
       return;
     }
@@ -6565,7 +6616,7 @@
     window.addEventListener("bizgarh:staff", () => { if (!isOwnerDesk()) liveSyncCrm({ force: true }); });
     if (!window.__bizgarhCrmLiveTimer) {
       window.__bizgarhCrmLiveTimer = setInterval(() => {
-        if (isOwnerDesk()) return;
+        if (isOwnerDesk() || document.documentElement.classList.contains("crm-uploading")) return;
         if (document.visibilityState === "visible") liveSyncCrm();
       }, 12000);
     }
@@ -6690,3 +6741,4 @@
 /* cache-bust desk396: same code as desk395; scripts and styles are now cached for 5 minutes, not a year */
 /* cache-bust desk397: no "Approved from / by" line under the title; the Approved badge says it */
 /* cache-bust desk398: Approval & Review can complete a video without Client Review */
+/* cache-bust desk399: steady recording uploads on phones */

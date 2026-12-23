@@ -4,17 +4,23 @@
  * PUT       /api/media/:key — staff single-shot upload (≤ ~95MB request)
  * POST      /api/media/:key?action=multipart-init|multipart-resume|multipart-complete|multipart-abort
  * PUT       /api/media/:key?action=part&uploadId=&partNumber=
+ * Recordings (desk399): PUT ?action=piece (X-Upload-Piece: n), POST ?action=pieces-start|pieces-join|pieces-drop
  */
 
 import { injectEnv } from "../../_shared/adapt.js";
 import {
   assertMediaWrite,
   buildAttachmentHeader,
+  dropOldUploadPieces,
+  dropUploadPieces,
+  listUploadPieces,
   mediaBucket,
   mediaCors,
   mediaUploadToken,
   parseRange,
   sanitizeMediaKey,
+  UPLOAD_PIECE_MAX,
+  uploadPieceKey,
   uploadTokenOk
 } from "../../_shared/media.js";
 import {
@@ -126,6 +132,48 @@ async function handleGet(context, key, headOnly) {
   return new Response(object.body, { status: 200, headers });
 }
 
+/** desk399: the token for the pieces of one recording (sent to the address answered in Mumbai). */
+const PIECES = "pieces";
+function piecesAllowed(request, key) {
+  return key.startsWith(CREATOR_STUDIO_MEDIA_PREFIX) && uploadTokenOk(request, key, PIECES);
+}
+
+async function putPiece(context, key, bucket) {
+  const n = Number(context.request.headers.get("X-Upload-Piece") || NaN);
+  const length = Number(context.request.headers.get("Content-Length")) || 0;
+  if (!key.startsWith(CREATOR_STUDIO_MEDIA_PREFIX) || !(Number.isInteger(n) && n >= 0 && n < 50000) || length > UPLOAD_PIECE_MAX) {
+    return json(context.request, { ok: false, error: "Bad piece", code: "bad_piece" }, 400);
+  }
+  const saved = await bucket.put(uploadPieceKey(key, n), context.request.body);
+  return json(context.request, { ok: true, piece: n, size: saved.size });
+}
+
+/** Join pieces from..to-1 into one part of the multipart upload. */
+async function joinPieces(context, key, bucket, body) {
+  const [from, to, size, partNumber] = [body.from, body.to, body.size, body.partNumber].map(Number);
+  const uploadId = String(body.uploadId || "").trim();
+  if (!uploadId || !(from >= 0 && to > from && to - from <= 20) || !(size > 0 && size <= UPLOAD_PIECE_MAX) || !(partNumber >= 1 && partNumber <= 10000)) {
+    return json(context.request, { ok: false, error: "Bad join", code: "bad_part" }, 400);
+  }
+  const pieces = await Promise.all(Array.from({ length: to - from }, async (_, i) => {
+    const obj = await bucket.get(uploadPieceKey(key, from + i));
+    return obj ? new Uint8Array(await obj.arrayBuffer()) : null;
+  }));
+  if (pieces.some((p) => !p) || pieces.reduce((sum, p) => sum + p.length, 0) !== size) {
+    return json(context.request, { ok: false, error: "Part of the video is missing", code: "piece_missing" }, 409);
+  }
+  const whole = new Uint8Array(size);
+  let at = 0;
+  for (const p of pieces) { whole.set(p, at); at += p.length; }
+  try {
+    const part = await bucket.resumeMultipartUpload(key, uploadId).uploadPart(partNumber, whole);
+    return json(context.request, { ok: true, partNumber, etag: part.etag });
+  } catch (err) {
+    if (!uploadGone(err)) throw err;
+    return json(context.request, { ok: false, error: "This upload has expired. Please try again.", code: "upload_gone" }, 410);
+  }
+}
+
 /** R2 says the multipart upload was finished, aborted or has expired. */
 function uploadGone(err) {
   return /multipart upload does not exist|NoSuchUpload|\(10024\)/i.test(String((err && err.message) || err || ""));
@@ -136,13 +184,14 @@ async function handlePut(context, key) {
   const url = new URL(context.request.url);
   const action = String(url.searchParams.get("action") || "").toLowerCase();
   // desk381: parts may carry the token of their own upload instead of the staff cookie.
-  if (!(action === "part" && uploadTokenOk(context.request, key, String(url.searchParams.get("uploadId") || "").trim()))) {
+  if (!(action === "part" && uploadTokenOk(context.request, key, String(url.searchParams.get("uploadId") || "").trim()))
+    && !(action === "piece" && piecesAllowed(context.request, key))) {
     assertMediaWrite(context.request);
   }
 
   // Creator Studio scripts: when MEDIA R2 is unbound, store small PDF/Word bytes in SALES KV.
   if (!bucket && String(key || "").startsWith(CREATOR_STUDIO_MEDIA_PREFIX)) {
-    if (action === "part") {
+    if (action === "part" || action === "piece") {
       return json(context.request, {
         ok: false,
         error: "Video/recording uploads need MEDIA R2 storage. Bind the bizgarh-media bucket as MEDIA in Cloudflare Pages, then redeploy.",
@@ -180,6 +229,8 @@ async function handlePut(context, key) {
     }, 503);
   }
 
+  if (action === "piece") return putPiece(context, key, bucket);
+
   if (action === "part") {
     const uploadId = String(url.searchParams.get("uploadId") || "").trim();
     const partNumber = Number(url.searchParams.get("partNumber") || 0);
@@ -208,7 +259,8 @@ async function handlePut(context, key) {
 }
 
 async function handlePost(context, key) {
-  const email = assertMediaWrite(context.request);
+  const action = String(new URL(context.request.url).searchParams.get("action") || "").toLowerCase();
+  const email = action === "pieces-join" && piecesAllowed(context.request, key) ? "" : assertMediaWrite(context.request);
   const bucket = mediaBucket(context.env);
   if (!bucket) {
     return json(context.request, {
@@ -217,10 +269,29 @@ async function handlePost(context, key) {
       code: "media_missing"
     }, 503);
   }
-  const url = new URL(context.request.url);
-  const action = String(url.searchParams.get("action") || "").toLowerCase();
   let body = {};
   try { body = await context.request.json(); } catch { body = {}; }
+
+  if (/^pieces-/.test(action) && !key.startsWith(CREATOR_STUDIO_MEDIA_PREFIX)) {
+    return json(context.request, { ok: false, error: "Recordings only", code: "bad_key" }, 400);
+  }
+  // Which pieces are already here? `done`: the joined file is, only the answer was lost.
+  if (action === "pieces-start") {
+    const size = Number(body.size) || 0;
+    const [head, have] = await Promise.all([bucket.head(key), listUploadPieces(bucket, key)]);
+    context.waitUntil(dropOldUploadPieces(bucket).catch(() => {}));
+    return json(context.request, {
+      ok: true,
+      done: !!(head && size && Number(head.size) === size),
+      have,
+      uploadToken: mediaUploadToken(email, key, PIECES)
+    });
+  }
+  if (action === "pieces-join") return joinPieces(context, key, bucket, body);
+  if (action === "pieces-drop") {
+    await dropUploadPieces(bucket, key);
+    return json(context.request, { ok: true });
+  }
 
   if (action === "multipart-init" || action === "init") {
     const contentType = safeMediaType(body.contentType || context.request.headers.get("Content-Type"), "video/mp4");
@@ -267,6 +338,7 @@ async function handlePost(context, key) {
         return json(context.request, { ok: false, error: "This upload has expired. Please upload the video again.", code: "upload_gone" }, 410);
       }
     }
+    if (body.pieces) context.waitUntil(dropUploadPieces(bucket, key).catch(() => {}));
     return json(context.request, {
       ok: true,
       key,
