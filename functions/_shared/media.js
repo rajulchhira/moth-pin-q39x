@@ -23,7 +23,7 @@ export function mediaCors(origin, methods) {
   return {
     "Access-Control-Allow-Origin": ALLOW_ORIGINS.includes(o) ? o : "https://www.bizgarh.com",
     "Access-Control-Allow-Methods": methods || "GET, HEAD, PUT, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Content-Range, X-Staff-Email, X-Staff-Role, X-Staff-Creator, X-Upload-Token, Range",
+    "Access-Control-Allow-Headers": "Content-Type, Content-Range, X-Staff-Email, X-Staff-Role, X-Staff-Creator, X-Upload-Token, X-Upload-Piece, Range",
     "Access-Control-Expose-Headers": "Accept-Ranges, Content-Length, Content-Range, Content-Disposition, ETag",
     "Access-Control-Max-Age": "86400"
   };
@@ -95,6 +95,48 @@ export function mediaUploadToken(email, key, uploadId) {
 export function uploadTokenOk(request, key, uploadId) {
   const t = verifySession(header(request, "X-Upload-Token"));
   return !!(t && t.k === "u" && uploadId && t.m === key && t.u === uploadId);
+}
+
+/**
+ * desk399: recordings go up in small pieces, each its own object, until the server joins them.
+ * The key starts with "_", so /api/media can never serve one.
+ */
+export const UPLOAD_PIECE_MAX = 5 * 1024 * 1024;
+const PIECES_ROOT = "_private/upload-pieces/";
+export const uploadPiecesPrefix = (key) => `${PIECES_ROOT}${key}//`;
+export const uploadPieceKey = (key, n) => uploadPiecesPrefix(key) + String(n).padStart(6, "0");
+
+/** [[number, bytes]] of the pieces stored for this file. */
+export async function listUploadPieces(bucket, key) {
+  const prefix = uploadPiecesPrefix(key);
+  const out = [];
+  let cursor;
+  do {
+    const page = await bucket.list({ prefix, cursor });
+    page.objects.forEach((o) => out.push([Number(o.key.slice(prefix.length)), o.size]));
+    cursor = page.truncated ? page.cursor : "";
+  } while (cursor);
+  return out;
+}
+
+export async function dropUploadPieces(bucket, key) {
+  const have = await listUploadPieces(bucket, key);
+  for (let i = 0; i < have.length; i += 1000) {
+    await bucket.delete(have.slice(i, i + 1000).map(([n]) => uploadPieceKey(key, n)));
+  }
+}
+
+/** Pieces of uploads nobody came back to for a week. */
+export async function dropOldUploadPieces(bucket) {
+  const before = Date.now() - 7 * 86400000;
+  let cursor;
+  for (let i = 0; i < 5; i += 1) {
+    const page = await bucket.list({ prefix: PIECES_ROOT, cursor });
+    const old = page.objects.filter((o) => new Date(o.uploaded).getTime() < before).map((o) => o.key);
+    if (old.length) await bucket.delete(old);
+    if (!page.truncated) return;
+    cursor = page.cursor;
+  }
 }
 
 export function parseRange(rangeHeader, size) {

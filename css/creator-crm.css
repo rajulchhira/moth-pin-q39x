@@ -2790,3 +2790,6 @@ body.crm-body {
 /* desk394: the Deny feedback box is wide enough to type in */
 .crm-eq-table form[data-eq-form="creator_deny"] { width: 240px; max-width: 100%; }
 /* cache-bust desk394 */
+/* desk399: while a phone uploads, nothing on the page moves or blurs, so the phone stays cooler */
+html.crm-uploading .crm-mesh > * { animation: none !important; will-change: auto; }
+html.crm-uploading .crm-app * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
