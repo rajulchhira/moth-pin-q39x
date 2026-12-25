@@ -286,6 +286,26 @@ img { display: block; max-width: 100%; }
 .cl-community-copy small { display: block; margin-top: 2px; font-family: var(--body); font-weight: 600; font-size: 13px; opacity: 0.85; }
 .cl-community-go { position: relative; padding: 8px 14px; border-radius: 999px; background: rgba(255, 255, 255, 0.18); border: 1px solid rgba(255, 255, 255, 0.35); font-weight: 800; font-size: 13.5px; }
 
+/* desk400: the Bizgarh app on Google Play (every link-in-bio page) */
+.cl-app {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 76px;
+  padding: 14px 16px;
+  border-radius: 22px;
+  background: #fff;
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  transition: transform 0.15s ease;
+}
+.cl-app:active { transform: scale(0.985); }
+.cl-app-ico { display: grid; place-items: center; width: 46px; height: 46px; flex: none; border-radius: 14px; background: var(--indigo-soft); }
+.cl-app-ico svg { width: 26px; height: 26px; }
+.cl-app-copy { flex: 1; min-width: 0; font-family: var(--head); font-weight: 800; font-size: 16px; line-height: 1.25; }
+.cl-app-copy small { display: block; margin-top: 2px; font-family: var(--body); font-weight: 600; font-size: 13px; color: var(--muted); }
+.cl-app-go { padding: 8px 16px; border-radius: 999px; background: var(--indigo); color: #fff; font-weight: 800; font-size: 13.5px; }
+
 /* desk298: premium "Open for collab" card with the Bizgarh desk email. */
 .cl-collab {
   position: relative;
@@ -482,7 +502,7 @@ img { display: block; max-width: 100%; }
   .cl-trace .candle { animation: none; opacity: 0.85; }
   .cl-buy::after { display: none; }
   .cl-skel { animation: none; }
-  .cl-sticky, .cl-buy, .cl-social, .cl-collab { transition: none; }
+  .cl-sticky, .cl-buy, .cl-social, .cl-collab, .cl-app { transition: none; }
   .cl-collab::after, .cl-collab-dot { animation: none; }
 }
 

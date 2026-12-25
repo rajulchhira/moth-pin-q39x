@@ -7995,9 +7995,12 @@ function headerHTML() {
     ${getUser() ? "" : `<a href="/dashboard">My Dashboard</a>
     <a href="/learning">My Learning</a>`}
     <a href="/contact">Help</a>
+    <a href="${PLAY_STORE_URL}" target="_blank" rel="noopener noreferrer">Get the app</a>
     <div class="mnav-auth">${authMobile}</div>
   </nav>`;
 }
+
+const PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=com.bizgarh.bizgarh_mobile"; // desk400: also in links.html and rehan.html
 
 function footerHTML() {
   return `
@@ -8008,6 +8011,7 @@ function footerHTML() {
           <a class="logo" href="${homeHref()}">${brandLogoHTML()}</a>
           <p>A learning platform for aspiring traders and investors. Learn from top market experts, build practical skills, and understand the market beyond tips.</p>
           <a class="footer-mail" href="mailto:desk@bizgarh.com">desk@bizgarh.com</a>
+          <a class="footer-app" href="${PLAY_STORE_URL}" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#00a0ff" d="M4.2 2.6a1.6 1.6 0 0 0-.5 1.2v16.4c0 .5.2.9.5 1.2L13.4 12z"/><path fill="#00d76a" d="M4.2 2.6 13.4 12l3-3L6 2.8c-.7-.4-1.3-.5-1.8-.2z"/><path fill="#ff3a44" d="M4.2 21.4c.5.3 1.1.2 1.8-.2L16.4 15l-3-3z"/><path fill="#ffc900" d="m13.4 12 3 3 3.6-2.1c1-.6 1-1.4 0-1.9L16.4 9z"/></svg><span>Get the app on<b>Google Play</b></span></a>
         </div>
         <nav class="footer-nav" aria-label="Footer">
           <div>

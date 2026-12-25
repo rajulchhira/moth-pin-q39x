@@ -90,7 +90,7 @@ test("creator page course cards show Explore and the learn link, no price or enr
   assert.doesNotMatch(js, /priceBlock|buyLabel|cl-off-tag|Enroll for/);
   assert.doesNotMatch(html, /clStickyPrice/);
   assert.match(html, /tabindex="-1">Explore<\/a>/);
-  assert.match(html, /\/css\/creator-links\.css\?v=desk303/);
+  assert.match(html, /\/css\/creator-links\.css\?v=desk400/);
   assert.match(html, /\/js\/creator-links\.js\?v=desk303/);
 });
 
@@ -127,7 +127,7 @@ test("Bizgarh /links uses the creator page design with no courses (desk302, owne
   const html = fs.readFileSync(path.join(ROOT, "links.html"), "utf8");
   assert.match(html, /window\.__creatorSlug = "bizgarh"/);
   assert.match(html, /<body class="cl-body cl-brandpage">/);
-  assert.match(html, /\/css\/creator-links\.css\?v=desk303/);
+  assert.match(html, /\/css\/creator-links\.css\?v=desk400/);
   assert.match(html, /\/js\/creator-links\.js\?v=desk303/);
   assert.match(html, /href="mailto:desk@bizgarh\.com\?subject=Collab%20with%20Bizgarh" data-link-id="collab-email"/);
   assert.doesNotMatch(html, /"\/js\/links\.js|"\/css\/links\.css|links-scene/);
@@ -137,4 +137,14 @@ test("Bizgarh /links uses the creator page design with no courses (desk302, owne
   assert.match(js, /if \(!box \|\| BRAND\) return;/);
   assert.match(js, /if \(BRAND\) return; \/\/ desk302: no course bar/);
   assert.match(js, /who && !BRAND \? "Collab with " \+ who \+ " at Bizgarh" : "Collab with Bizgarh"/);
+});
+
+test("the Google Play link is on every link-in-bio page and in the site footer (desk400)", () => {
+  const link = "https://play.google.com/store/apps/details?id=com.bizgarh.bizgarh_mobile";
+  const gradle = fs.readFileSync(path.join(ROOT, "mobile/android/app/build.gradle"), "utf8");
+  assert.match(gradle, /applicationId\s*=?\s*"com\.bizgarh\.bizgarh_mobile"/);
+  for (const page of ["links.html", "rehan.html"]) { // rehan.html also serves /c/<slug>
+    assert.ok(fs.readFileSync(path.join(ROOT, page), "utf8").includes(`class="cl-app" href="${link}"`), page);
+  }
+  assert.ok(fs.readFileSync(path.join(ROOT, "js/app.js"), "utf8").includes(`PLAY_STORE_URL = "${link}"`));
 });
