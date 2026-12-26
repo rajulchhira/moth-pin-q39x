@@ -389,10 +389,10 @@ class MentorDetailScreen extends StatelessWidget {
               CircleAvatar(
                 radius: 36,
                 backgroundColor: accent.withOpacity(0.18),
-                backgroundImage: mentor.photoAsset != null
-                    ? AssetImage(mentor.photoAsset!)
-                    : null,
-                child: mentor.photoAsset == null
+                backgroundImage: mentor.spare,
+                foregroundImage: mentor.photo,
+                onForegroundImageError: mentor.photo == null ? null : (_, __) {},
+                child: mentor.spare == null
                     ? Text(
                         mentor.initials,
                         style: bgText(

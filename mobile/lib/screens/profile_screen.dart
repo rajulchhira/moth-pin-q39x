@@ -210,7 +210,7 @@ class ProfileScreen extends StatelessWidget {
           const SizedBox(height: 10),
           Center(
             child: Text(
-              'Bizgarh mobile · v$appVersion',
+              'Bizgarh mobile · v$appVersion ($appBuild)',
               style: bgText(
                 fontWeight: FontWeight.w600,
                 fontSize: 12,

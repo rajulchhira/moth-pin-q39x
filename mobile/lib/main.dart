@@ -65,6 +65,7 @@ class _BizgarhAppState extends State<BizgarhApp> with WidgetsBindingObserver {
   final _messenger = GlobalKey<ScaffoldMessengerState>();
   bool _booting = true;
   DateTime _catalogAt = DateTime.now();
+  Timer? _live;
 
   @override
   void initState() {
@@ -86,6 +87,15 @@ class _BizgarhAppState extends State<BizgarhApp> with WidgetsBindingObserver {
     );
     WidgetsBinding.instance.addObserver(this);
     _boot();
+    _watchWebsite();
+  }
+
+  /// While the app is open, a change made in Control shows here without a new version of the app.
+  void _watchWebsite() {
+    _live?.cancel();
+    if (_catalog.autoRefresh) {
+      _live = Timer.periodic(const Duration(seconds: 30), (_) => _catalog.checkForChanges());
+    }
   }
 
   void _tell(String text) {
@@ -112,7 +122,10 @@ class _BizgarhAppState extends State<BizgarhApp> with WidgetsBindingObserver {
   /// Back in the app, often from buying or watching on the website: show what changed there.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed || _booting) return;
+    if (state == AppLifecycleState.paused) _live?.cancel();
+    if (state != AppLifecycleState.resumed) return;
+    _watchWebsite();
+    if (_booting) return;
     if (_auth.isSignedIn) {
       // ignore: unawaited_futures
       _catalog.loadMine(_auth.api);
@@ -124,6 +137,9 @@ class _BizgarhAppState extends State<BizgarhApp> with WidgetsBindingObserver {
       _catalogAt = now;
       // ignore: unawaited_futures
       _catalog.refresh();
+    } else if (_catalog.autoRefresh) {
+      // ignore: unawaited_futures
+      _catalog.checkForChanges();
     }
   }
 
@@ -163,6 +179,7 @@ class _BizgarhAppState extends State<BizgarhApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _live?.cancel();
     _auth.removeListener(_authChanged);
     _payments.dispose();
     _auth.dispose();

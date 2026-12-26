@@ -204,15 +204,16 @@ class ExpertPortraitCard extends StatelessWidget {
         fit: StackFit.expand,
         children: [
           ColoredBox(color: accent.withOpacity(0.85)),
-          if (mentor.photoAsset != null)
-            Image.asset(
-              mentor.photoAsset!,
-              fit: BoxFit.cover,
-              alignment: Alignment.topCenter,
-              errorBuilder: (_, __, ___) => _InitialsFallback(mentor: mentor),
-            )
-          else
-            _InitialsFallback(mentor: mentor),
+          _InitialsFallback(mentor: mentor),
+          for (final picture in [mentor.spare, mentor.photo])
+            if (picture != null)
+              Image(
+                image: picture,
+                fit: BoxFit.cover,
+                alignment: Alignment.topCenter,
+                gaplessPlayback: true,
+                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+              ),
           const DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(

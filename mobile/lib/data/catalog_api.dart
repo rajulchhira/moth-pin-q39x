@@ -24,6 +24,17 @@ class CatalogApi {
   Future<Map<String, dynamic>> fetchWebinars() =>
       getJson?.call('/api/catalog/webinars') ?? _get(webinarsUri);
 
+  /// Changes whenever something is saved in Control.
+  Future<Map<String, dynamic>> fetchVersion() =>
+      getJson?.call('/api/catalog/version') ?? _get(Uri.parse('$origin/api/catalog/version'));
+
+  /// Instructor pages as set in Control, and who is on the team.
+  Future<Map<String, dynamic>> fetchInstructors() =>
+      getJson?.call('/api/catalog/instructors') ?? _get(Uri.parse('$origin/api/catalog/instructors'));
+
+  Future<Map<String, dynamic>> fetchStaff() =>
+      getJson?.call('/api/catalog/staff') ?? _get(Uri.parse('$origin/api/catalog/staff'));
+
   /// Learners per course, the same live figures the website shows.
   Future<Map<String, dynamic>> fetchLearnerCounts() =>
       getJson?.call('/api/catalog/commerce') ??
