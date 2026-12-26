@@ -24,22 +24,36 @@ class CatalogApi {
   Future<Map<String, dynamic>> fetchWebinars() =>
       getJson?.call('/api/catalog/webinars') ?? _get(webinarsUri);
 
-  Future<Map<String, dynamic>> _get(Uri uri) async {
+  /// Learners per course, the same live figures the website shows.
+  Future<Map<String, dynamic>> fetchLearnerCounts() =>
+      getJson?.call('/api/catalog/commerce') ??
+      _get(
+        Uri.parse('$origin/api/catalog/commerce'),
+        body: const {'action': 'learner_counts'},
+      );
+
+  Future<Map<String, dynamic>> _get(Uri uri, {Map<String, dynamic>? body}) async {
     final client = _client ?? HttpClient();
     final owned = _client == null;
     try {
-      final req = await client.getUrl(uri);
+      final req = await client.openUrl(body == null ? 'GET' : 'POST', uri);
       req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      if (body != null) {
+        // The site answers this only to its own pages; this app is one of them.
+        req.headers.set('Origin', origin);
+        req.headers.contentType = ContentType.json;
+        req.write(jsonEncode(body));
+      }
       req.followRedirects = true;
       final res = await req.close().timeout(const Duration(seconds: 12));
-      final body = await res.transform(utf8.decoder).join();
+      final text = await res.transform(utf8.decoder).join();
       if (res.statusCode < 200 || res.statusCode >= 300) {
         throw HttpException(
           'Catalog HTTP ${res.statusCode}',
           uri: uri,
         );
       }
-      final decoded = jsonDecode(body);
+      final decoded = jsonDecode(text);
       if (decoded is! Map) {
         throw const FormatException('Catalog response is not an object');
       }

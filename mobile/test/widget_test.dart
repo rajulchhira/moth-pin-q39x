@@ -259,8 +259,7 @@ void main() {
     await tester.tap(
       find.text('Slingshot: The 5-Minute Trading Edge').hitTestable().first,
     );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle(); // until the list underneath is out of the way
     expect(find.text('TXNDEMOSLING01'), findsNothing);
     expect(find.text('Date'), findsOneWidget);
     expect(find.text('12 Aug 2026'), findsOneWidget);

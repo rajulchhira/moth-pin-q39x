@@ -11,6 +11,7 @@ import '../theme/bg_text.dart';
 import '../theme/colors.dart';
 import '../widgets/auto_marquee.dart';
 import '../widgets/brand_mark.dart';
+import '../widgets/open_link.dart';
 import '../widgets/popular_course_card.dart';
 import 'course_detail_screen.dart';
 
@@ -215,7 +216,7 @@ class _HomeScreenState extends State<HomeScreen>
                       (constraints.maxWidth - gap * (cols - 1)) / cols;
                   final coverH = tileW / PopularCategoryTile.coverAspect;
                   final tileH =
-                      coverH + 8 + PopularCategoryTile.labelHeight;
+                      coverH + 8 + PopularCategoryTile.labelHeight * textGrowth(context);
                   const cats = SampleData.popularCategories;
                   return Wrap(
                     spacing: gap,
@@ -252,7 +253,7 @@ class _HomeScreenState extends State<HomeScreen>
           ),
           SliverToBoxAdapter(
             child: AutoMarquee(
-              height: PopularCourseCard.cardHeight,
+              height: PopularCourseCard.heightFor(context),
               itemCount: popular.length,
               itemExtent: PopularCourseCard.cardWidth,
               gap: 14,
@@ -327,14 +328,23 @@ class _HomeScreenState extends State<HomeScreen>
           if (live.isNotEmpty)
             SliverToBoxAdapter(
               child: SizedBox(
-                height: LiveWebinarCard.cardHeight,
+                height: LiveWebinarCard.heightFor(context) + 10,
                 child: ListView.separated(
                   padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
                   scrollDirection: Axis.horizontal,
                   itemCount: live.length,
                   separatorBuilder: (_, __) => const SizedBox(width: 14),
                   itemBuilder: (context, index) {
-                    return LiveWebinarCard(item: live[index]);
+                    final item = live[index];
+                    return LiveWebinarCard(
+                      item: item,
+                      onTap: () => openLink(
+                        context,
+                        item.id.isEmpty
+                            ? '${catalog.origin}/live'
+                            : '${catalog.origin}/webinar?id=${Uri.encodeComponent(item.id)}',
+                      ),
+                    );
                   },
                 ),
               ),

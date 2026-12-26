@@ -7,6 +7,12 @@ import '../theme/colors.dart';
 import 'category_glyph.dart';
 import 'course_cover_image.dart';
 
+/// How much taller text is with the phone's font size setting (never less than 1).
+double textGrowth(BuildContext context) {
+  final scale = MediaQuery.textScalerOf(context).scale(11) / 11;
+  return scale < 1 ? 1 : scale;
+}
+
 /// “Most popular courses” marquee card — horizontal ~3:2 cover, equal sizes.
 /// Layout: gradient/image cover with uppercase topic label; below: bold title,
 /// grey instructor, then star rating + price.
@@ -22,6 +28,10 @@ class PopularCourseCard extends StatelessWidget {
   static const double textBlockHeight = 78;
   static const double cardHeight = imageHeight + textBlockHeight; // 210
 
+  /// Taller when the phone uses large text, so nothing is cut off.
+  static double heightFor(BuildContext context) =>
+      imageHeight + textBlockHeight * textGrowth(context);
+
   @override
   Widget build(BuildContext context) {
     final hasCover = CourseCoverImage.hasCover(course);
@@ -30,9 +40,10 @@ class PopularCourseCard extends StatelessWidget {
         : null;
     final colors = course.coverColors.map(Color.new).toList();
 
+    final grow = textGrowth(context);
     final body = SizedBox(
       width: cardWidth,
-      height: cardHeight,
+      height: heightFor(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -104,14 +115,14 @@ class PopularCourseCard extends StatelessWidget {
           ),
           SizedBox(
             width: cardWidth,
-            height: textBlockHeight,
+            height: textBlockHeight * grow,
             child: Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   SizedBox(
-                    height: 34, // always reserve 2 title lines
+                    height: 34 * grow, // always reserve 2 title lines
                     child: Text(
                       course.title,
                       maxLines: 2,
@@ -370,7 +381,7 @@ class PopularCategoryTile extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         SizedBox(
-          height: labelHeight,
+          height: labelHeight * textGrowth(context),
           child: Text(
             category.title,
             textAlign: TextAlign.center,
@@ -400,22 +411,29 @@ class PopularCategoryTile extends StatelessWidget {
 
 /// Website-style upcoming webinar card (banner + when / title / by / FREE).
 class LiveWebinarCard extends StatelessWidget {
-  const LiveWebinarCard({super.key, required this.item});
+  const LiveWebinarCard({super.key, required this.item, this.onTap});
 
   final LiveClass item;
+  final VoidCallback? onTap;
 
   static const double cardWidth = 260;
   static const double bannerHeight = 148;
   static const double cardHeight = 280;
 
+  static double heightFor(BuildContext context) => cardHeight * textGrowth(context);
+
   @override
   Widget build(BuildContext context) {
     final photo = SampleData.photoAssetForInstructor(item.mentor);
     final colors = item.coverColors.map(Color.new).toList();
+    final grow = textGrowth(context);
 
-    return SizedBox(
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: SizedBox(
       width: cardWidth,
-      height: cardHeight,
+      height: heightFor(context),
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: BgColors.white,
@@ -429,7 +447,7 @@ class LiveWebinarCard extends StatelessWidget {
             children: [
               SizedBox(
                 width: cardWidth,
-                height: bannerHeight,
+                height: bannerHeight * grow,
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
@@ -540,7 +558,7 @@ class LiveWebinarCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       SizedBox(
-                        height: 36,
+                        height: 36 * grow,
                         child: Text(
                           item.title,
                           maxLines: 2,
@@ -574,7 +592,7 @@ class LiveWebinarCard extends StatelessWidget {
                               color: BgColors.indigo,
                             ),
                           ),
-                          if (item.free) ...[
+                          if (item.free && item.listPrice > 0) ...[
                             const SizedBox(width: 8),
                             Text(
                               '₹${item.listPrice}',
@@ -595,6 +613,7 @@ class LiveWebinarCard extends StatelessWidget {
             ],
           ),
         ),
+      ),
       ),
     );
   }

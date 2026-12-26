@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../state/auth_state.dart';
-import '../state/profile_state.dart';
 import '../theme/bg_text.dart';
 import '../theme/colors.dart';
 
@@ -54,17 +53,28 @@ class _AuthScreenState extends State<AuthScreen> {
   }
 
   void _finish(AuthState auth) {
-    final profile = ProfileScope.read(context);
-    profile.applyAccount(
-      name: auth.name,
-      email: auth.email,
-    );
     // As the first screen there is nothing to go back to: LoginGate shows the app instead.
     final navigator = Navigator.of(context);
     if (navigator.canPop()) navigator.pop(true);
   }
 
+  /// One step back inside this screen: code → where it was asked for → login.
+  void _stepBack(AuthState auth) {
+    final from = _pane;
+    final signingUp = auth.pendingOtp?.purpose == 'signup';
+    if (from == _AuthPane.otp || from == _AuthPane.reset) auth.clearOtp();
+    setState(() {
+      _error = null;
+      _pane = from != _AuthPane.otp
+          ? _AuthPane.login
+          : signingUp
+              ? _AuthPane.signup
+              : _AuthPane.forgot;
+    });
+  }
+
   Future<void> _run(Future<String?> Function() action) async {
+    AuthScope.read(context).clearNotice();
     setState(() {
       _busy = true;
       _error = null;
@@ -80,6 +90,7 @@ class _AuthScreenState extends State<AuthScreen> {
   String get _otpTyped => _otp.text;
 
   Future<void> _google(AuthState auth) async {
+    auth.clearNotice();
     setState(() {
       _busy = true;
       _error = null;
@@ -100,6 +111,7 @@ class _AuthScreenState extends State<AuthScreen> {
   Widget build(BuildContext context) {
     final auth = AuthScope.of(context);
     final pending = auth.pendingOtp;
+    final message = _error ?? auth.notice;
 
     String title;
     String subtitle;
@@ -122,7 +134,12 @@ class _AuthScreenState extends State<AuthScreen> {
         subtitle = 'Choose a password for ${pending?.email ?? 'your account'}';
     }
 
-    return Scaffold(
+    return PopScope(
+      canPop: _pane == _AuthPane.login,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !_busy) _stepBack(auth);
+      },
+      child: Scaffold(
       backgroundColor: BgColors.canvas,
       appBar: AppBar(
         backgroundColor: BgColors.canvas,
@@ -151,7 +168,7 @@ class _AuthScreenState extends State<AuthScreen> {
             ),
           ),
           const SizedBox(height: 22),
-          if (_error != null) ...[
+          if (message != null) ...[
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
@@ -159,7 +176,7 @@ class _AuthScreenState extends State<AuthScreen> {
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Text(
-                _error!,
+                message,
                 style: bgText(
                   fontWeight: FontWeight.w700,
                   fontSize: 13,
@@ -175,6 +192,7 @@ class _AuthScreenState extends State<AuthScreen> {
           if (_pane == _AuthPane.otp) ..._otpFields(auth, pending),
           if (_pane == _AuthPane.reset) ..._resetFields(auth),
         ],
+      ),
       ),
     );
   }
@@ -398,6 +416,13 @@ class _AuthScreenState extends State<AuthScreen> {
                 }),
         child: Text(
           'Send a new code',
+          style: bgText(fontWeight: FontWeight.w700, color: BgColors.indigo),
+        ),
+      ),
+      TextButton(
+        onPressed: _busy ? null : () => _stepBack(auth),
+        child: Text(
+          'Change email',
           style: bgText(fontWeight: FontWeight.w700, color: BgColors.indigo),
         ),
       ),
