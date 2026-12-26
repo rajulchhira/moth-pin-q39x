@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 import 'package:flutter/services.dart';
 
 import 'data/play_store.dart';
@@ -145,7 +146,17 @@ class _BizgarhAppState extends State<BizgarhApp> with WidgetsBindingObserver {
       _catalog.loadMine(_auth.api).then((_) => _payments.checkUnfinished());
     } else {
       _profile.clearAccount();
+      _forgetLessonLogin();
       _catalog.clearMine();
+    }
+  }
+
+  /// The lesson screen keeps its own copy of the login (cookies).
+  Future<void> _forgetLessonLogin() async {
+    try {
+      await WebViewCookieManager().clearCookies();
+    } catch (_) {
+      // no lesson was ever opened here; the next one logs in afresh anyway
     }
   }
 
