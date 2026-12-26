@@ -341,15 +341,32 @@ export function emptyInstructorsDoc() {
   };
 }
 
+/**
+ * desk408: photos the owner sent for people whose saved DP is still the Bizgarh logo.
+ * Applied to the staff and instructor docs on read and write, so the site and every CRM
+ * show the same face. A photo uploaded in Control always wins.
+ */
+const DEFAULT_FACES = {
+  "sheliee-soni": "/img/instructors/sheliee-soni.jpg?v=desk408",
+  "tabrej-khan": "/img/instructors/tabrej-khan.jpg?v=desk408"
+};
+function withDefaultFace(row, key) {
+  const photo = String(row.photo || "").trim();
+  if (photo && !/^\/img\/bizgarh-avatar\.png(\?|$)/.test(photo)) return row;
+  const slug = String(row.name || key || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  if (Object.hasOwn(DEFAULT_FACES, slug)) row.photo = DEFAULT_FACES[slug];
+  return row;
+}
+
 /** Drop oversized inline photos so instructor KV stays under the write budget. */
-function sanitizeInstructorEdit(patch) {
+function sanitizeInstructorEdit(patch, key) {
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) return null;
   const out = { ...patch };
   if (typeof out.photo === "string" && out.photo.startsWith("data:") && out.photo.length > INLINE_MEDIA_MAX) {
     out.photo = "";
     out.photoInlineDropped = true;
   }
-  return out;
+  return withDefaultFace(out, key);
 }
 
 export function normalizeInstructorsDoc(body, actorEmail) {
@@ -359,7 +376,7 @@ export function normalizeInstructorsDoc(body, actorEmail) {
   for (const [id, patch] of Object.entries(editsIn)) {
     const key = String(id || "").trim();
     if (!key) continue;
-    const clean = sanitizeInstructorEdit(patch);
+    const clean = sanitizeInstructorEdit(patch, key);
     if (!clean) continue;
     edits[key] = clean;
   }
@@ -427,7 +444,7 @@ function sanitizeStaffRow(row) {
     out.photo = "";
     out.photoInlineDropped = true;
   }
-  return out;
+  return withDefaultFace(out);
 }
 
 /** Public-safe projection — no passwords. */
