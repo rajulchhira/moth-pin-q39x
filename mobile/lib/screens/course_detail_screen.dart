@@ -9,6 +9,7 @@ import '../state/payment_state.dart';
 import '../theme/bg_text.dart';
 import '../theme/colors.dart';
 import '../widgets/course_card.dart';
+import '../widgets/open_course.dart';
 import 'auth_screen.dart';
 
 /// Lightweight classroom page — mirrors site course detail essentials.
@@ -31,23 +32,6 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) PaymentScope.read(context).loadPrice(course.id);
       });
-    }
-  }
-
-  /// Lessons play on www.bizgarh.com (the same account works there); so do free enrolments.
-  Future<void> _openOnWebsite(BuildContext context) async {
-    final origin = CatalogScope.read(context).origin;
-    final uri = Uri.parse('$origin/course?id=${Uri.encodeComponent(course.id)}');
-    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    if (!ok && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Could not open www.bizgarh.com',
-            style: bgText(fontWeight: FontWeight.w600),
-          ),
-        ),
-      );
     }
   }
 
@@ -179,7 +163,7 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
               }
               if (!context.mounted) return;
               if (owned || free) {
-                await _openOnWebsite(context);
+                await openCourse(context, course.id);
               } else {
                 await payments.buy(course.id);
               }
@@ -213,9 +197,9 @@ class _CourseDetailScreenState extends State<CourseDetailScreen> {
               padding: const EdgeInsets.only(top: 8),
               child: Text(
                 owned
-                    ? 'Lessons play on www.bizgarh.com — log in there with this same account.'
+                    ? 'You own this course. Lessons open here in the app, already logged in.'
                     : free
-                        ? 'Opens www.bizgarh.com to enroll — use this same account there.'
+                        ? 'Enroll here in the app. You are already logged in.'
                         : 'Pay safely with Google Play. GST and all fees are included in the price shown there.',
                 textAlign: TextAlign.center,
                 style: bgText(fontWeight: FontWeight.w600, fontSize: 12, color: BgColors.muted),
