@@ -109,7 +109,7 @@ void main() {
     final site = _Site();
     await _open(t, site);
     await _tab(t, 'Profile');
-    expect(find.text('Bizgarh mobile · v$appVersion', skipOffstage: false), findsOneWidget);
+    expect(find.text('Bizgarh mobile · v$appVersion ($appBuild)', skipOffstage: false), findsOneWidget);
     await _tap(t, 'Edit Profile');
     await t.enterText(find.byType(TextField).at(0), 'Asha Verma');
     await t.enterText(find.byType(TextField).at(1), '9876543210');
@@ -338,6 +338,71 @@ void main() {
     expect(taps, 1);
     expect(find.text('FREE'), findsOneWidget);
     expect(find.text('₹0'), findsNothing);
+  });
+
+  test('Experts are the ones the website shows, course or not', () async {
+    SharedPreferences.setMockInitialValues({});
+    Map<String, dynamic> edit(String name, {Object? hidden = false, String photo = ''}) =>
+        {'name': name, 'email': '${name.split(' ').first.toLowerCase()}@x.in', 'hidden': hidden, 'title': 'Full Time Trader', 'photo': photo};
+    Map<String, dynamic> person(String mail, {String role = 'subadmin', String status = 'active', bool expert = false}) =>
+        {'email': '$mail@x.in', 'role': role, 'status': status, 'showAsExpert': expert};
+    var version = 'one';
+    var anandTitle = 'Full Time Trader';
+    final asked = <String>[];
+    final catalog = CatalogState(
+      autoRefresh: false,
+      api: CatalogApi(getJson: (p) async {
+        asked.add(p);
+        return switch (p) {
+            '/api/catalog/version' => {'ok': true, 'version': version},
+            '/api/catalog/instructors' => {
+                'ok': true,
+                'edits': {
+                  'a': edit('Rehan Khan', photo: '/img/new.jpg'),
+                  'b': {...edit('Anand Basu', photo: 'data:image/png;base64,aGk='), 'title': anandTitle},
+                  'c': edit('Hidden Person', hidden: true),
+                  'd': edit('Ticked Later', hidden: true, photo: '/img/a.png'),
+                  'e': edit('Suspended One'),
+                  'f': edit('Editor One'),
+                  'g': edit('Nobody Known'),
+                },
+              },
+            '/api/catalog/staff' => {
+                'ok': true,
+                'roster': [
+                  person('rehan'), person('anand'), person('hidden'), person('ticked', expert: true),
+                  person('suspended', status: 'suspended'), person('editor', role: 'editor'),
+                ],
+              },
+            _ => {'ok': true},
+          };
+      }),
+    );
+    await catalog.refresh();
+    expect([for (final m in catalog.mentors) m.name], ['Rehan Khan', 'Anand Basu', 'Ticked Later']);
+    final [rehan, anand, later] = catalog.mentors;
+    // Changed in Control: shown instead of the picture that came with the app.
+    expect((rehan.photo! as NetworkImage).url, 'https://www.bizgarh.com/img/new.jpg');
+    expect(rehan.title, 'Full Time Trader');
+    expect(anand.learners, '2,00,200+');
+    expect(anand.title, 'Full Time Trader');
+    expect(anand.photo, isA<MemoryImage>());
+    expect((later.photo! as NetworkImage).url, 'https://www.bizgarh.com/img/a.png');
+
+    // Nothing changed on the website: only the short question is asked.
+    asked.clear();
+    await catalog.checkForChanges();
+    expect(asked, ['/api/catalog/version']);
+    // Changed in Control: the app shows it without a new version of the app.
+    version = 'two';
+    anandTitle = 'Head trader';
+    await catalog.checkForChanges();
+    expect(catalog.mentors[1].title, 'Head trader');
+
+    // The next start shows them at once, before the internet answers.
+    final next = CatalogState(autoRefresh: false, api: CatalogApi(getJson: (_) async => throw 'offline'));
+    await next.boot();
+    expect([for (final m in next.mentors) m.name], ['Rehan Khan', 'Anand Basu', 'Ticked Later']);
   });
 
   for (final (size, text) in [(const Size(320, 640), 1.0), (const Size(360, 740), 1.3), (const Size(360, 740), 2.0)]) {

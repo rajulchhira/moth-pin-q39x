@@ -1,3 +1,5 @@
+import 'package:flutter/widgets.dart';
+
 class CommunityRoom {
   const CommunityRoom({
     required this.id,
@@ -152,17 +154,22 @@ class Mentor {
     required this.initials,
     required this.accent,
     this.photoAsset,
+    this.photo,
   });
 
-  Mentor copyWith({required String learners}) => Mentor(
+  Mentor copyWith({required String learners, Mentor? page}) => Mentor(
         name: name,
-        title: title,
-        tags: tags,
+        title: page?.title ?? title,
+        tags: page?.tags ?? tags,
         learners: learners,
         initials: initials,
         accent: accent,
         photoAsset: photoAsset,
+        photo: page?.photo ?? photo,
       );
+
+  /// The picture that came with the app, for when [photo] is missing or cannot load.
+  ImageProvider? get spare => photoAsset != null ? AssetImage(photoAsset!) : null;
 
   final String name;
   final String title;
@@ -172,6 +179,8 @@ class Mentor {
   final String initials;
   final int accent;
   final String? photoAsset;
+  /// As set in Control.
+  final ImageProvider? photo;
 }
 
 class PopularCategory {

@@ -1,3 +1,5 @@
+import 'package:flutter/widgets.dart';
+
 import '../models/course.dart';
 import 'sample_data.dart';
 
@@ -333,6 +335,74 @@ abstract final class CatalogMerge {
     return out.isEmpty ? fallback : out;
   }
 
+  /// The instructor pages of the team, as set in Control. `expert` marks those shown without a
+  /// published course: the same rule as staffShowsOnPublicExperts() in the website's js/app.js.
+  static List<Map<String, dynamic>> expertRows(Map<String, dynamic> instructors, Map<String, dynamic> staff) {
+    final edits = instructors['edits'] is Map ? (instructors['edits'] as Map).values : const [];
+    final roster = staff['roster'] is List ? staff['roster'] as List : const [];
+    String mail(Object? v) => '${v ?? ''}'.trim().toLowerCase();
+    final team = {
+      for (final s in roster)
+        if (s is Map &&
+            (const ['subadmin', 'admin', 'creator'].contains(s['role']) || s['creatorEnabled'] == true) &&
+            !const ['owner', 'superadmin', 'editor'].contains(s['role']) &&
+            !const ['suspended', 'inactive'].contains(s['status']))
+          mail(s['email']): s['showAsExpert'] == true,
+    };
+    final out = <Map<String, dynamic>>[];
+    for (final e in edits) {
+      if (e is! Map) continue;
+      final name = '${e['name'] ?? ''}'.trim();
+      final ticked = team[mail(e['email'])];
+      if (name.isEmpty || ticked == null) continue;
+      final tags = [
+        if (e['tags'] is List)
+          for (final t in e['tags'] as List)
+            if ('$t'.trim().isNotEmpty) '$t'.trim(),
+      ];
+      out.add({
+        'name': name,
+        'title': '${e['title'] ?? ''}'.trim(),
+        'tags': tags,
+        'photo': '${e['photo'] ?? ''}'.trim(),
+        'expert': ticked || e['hidden'] == false,
+      });
+    }
+    return out;
+  }
+
+  static Mentor mentorFromRow(Map row, String origin) {
+    final name = '${row['name']}';
+    final title = '${row['title']}';
+    return Mentor(
+          name: name,
+          title: title.isEmpty ? 'Stock market instructor' : title,
+          tags: [for (final t in row['tags'] as List) '$t'],
+          learners: '',
+          initials: _initials(name),
+          accent: 0xFF4F46E5,
+          photoAsset: SampleData.photoAssetForInstructor(name),
+          photo: _photo('${row['photo']}', origin),
+    );
+  }
+
+  static ImageProvider? _photo(String src, String origin) {
+    if (src.isEmpty) return null;
+    if (src.startsWith('data:')) {
+      try {
+        return MemoryImage(UriData.parse(src).contentAsBytes());
+      } catch (_) {
+        return null;
+      }
+    }
+    return NetworkImage(src.startsWith('/') ? '$origin$src' : src);
+  }
+
+  static String _initials(String name) {
+    final parts = name.split(RegExp(r'\s+')).where((p) => p.isNotEmpty);
+    return parts.isEmpty ? 'BG' : parts.take(2).map((p) => p[0].toUpperCase()).join();
+  }
+
   /// Mentors derived from the live course list (unique instructors).
   static List<Mentor> mentorsFromCourses(List<Course> courses) {
     final seen = <String>{};
@@ -341,17 +411,13 @@ abstract final class CatalogMerge {
       final name = c.instructor.trim();
       if (name.isEmpty || !seen.add(name.toLowerCase())) continue;
       final bundled = SampleData.photoAssetForInstructor(name);
-      final parts = name.split(RegExp(r'\s+')).where((p) => p.isNotEmpty);
-      final initials = parts.isEmpty
-          ? 'BG'
-          : parts.take(2).map((p) => p[0].toUpperCase()).join();
       out.add(
         Mentor(
           name: name,
           title: 'Stock market instructor',
           tags: const ['Bizgarh classroom'],
           learners: c.learners,
-          initials: initials,
+          initials: _initials(name),
           accent: c.coverColors.isNotEmpty ? c.coverColors.last : 0xFF4F46E5,
           photoAsset: bundled,
         ),

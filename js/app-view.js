@@ -5,7 +5,10 @@
   document.documentElement.classList.add("bg-in-app");
   var css = document.createElement("style");
   css.textContent =
-    ".bg-in-app #site-header,.bg-in-app #site-footer,.bg-in-app .cd-crumb,.bg-in-app #toTop,.bg-in-app #drmInAppTip{display:none!important}" +
+    ".bg-in-app #site-header,.bg-in-app #site-footer,.bg-in-app .cd-crumb,.bg-in-app #toTop,.bg-in-app #drmInAppTip," +
+    // The app's own course page already shows these.
+    ".bg-in-app .is-owned .cd-head,.bg-in-app .is-owned .cd-learn-card,.bg-in-app .is-owned .cd-about-card,.bg-in-app .is-owned .cd-community-card,.bg-in-app .is-owned .faq-block{display:none!important}" +
+    ".bg-in-app,.bg-in-app body{background:#f8fafc!important}" +
     ".bg-in-app .page{padding-top:8px!important}";
   document.head.appendChild(css);
 

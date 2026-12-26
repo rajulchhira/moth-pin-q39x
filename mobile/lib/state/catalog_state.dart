@@ -20,6 +20,7 @@ class CatalogState extends ChangeNotifier {
   }) : _api = api ?? CatalogApi();
 
   static const _cacheKey = 'bizgarh.catalog.courses.v1';
+  static const _expertsKey = 'bizgarh.catalog.experts.v1';
   static const _countsKey = 'bizgarh.catalog.learnerCounts.v1';
 
   /// Same starting figures as INSTRUCTOR_LEARNERS_TAUGHT in the website's js/app.js:
@@ -34,6 +35,12 @@ class CatalogState extends ChangeNotifier {
 
   List<Course> _courses = List<Course>.from(SampleData.courses);
   List<Mentor> _mentors = List<Mentor>.from(SampleData.mentors);
+  // The team's instructor pages, by name in small letters, and who of them is shown without a course.
+  Map<String, Mentor> _pages = const {};
+  List<Mentor> _experts = const [];
+  String _pagesText = '';
+  // What the website's lists looked like when they were last loaded.
+  String? _seenVersion;
   List<LiveClass> _upcomingLive = List<LiveClass>.from(SampleData.upcomingLive);
   bool _loading = false;
   bool _hydrated = false;
@@ -204,12 +211,30 @@ class CatalogState extends ChangeNotifier {
     }
   }
 
+  /// Loads everything again when something was changed in Control since the last time.
+  Future<void> checkForChanges() async {
+    if (_loading) return;
+    final now = await _version();
+    if (now != null && now != _seenVersion) await refresh();
+  }
+
+  Future<String?> _version() async {
+    try {
+      final doc = await _api.fetchVersion();
+      final v = '${doc['version'] ?? ''}';
+      return doc['ok'] == true && v.isNotEmpty ? v : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> refresh() async {
     if (_loading) return;
     _loading = true;
     _error = null;
     notifyListeners();
     try {
+      final version = _version();
       final doc = await _api.fetchCourses();
       if (doc['ok'] == false) {
         throw StateError('${doc['error'] ?? 'catalog unavailable'}');
@@ -219,7 +244,10 @@ class CatalogState extends ChangeNotifier {
       _updatedAt = DateTime.tryParse('${doc['updatedAt'] ?? ''}') ??
           DateTime.now().toUtc();
       await _persistCache(doc);
-      await Future.wait([_refreshWebinars(), _refreshCounts()]);
+      final done = await Future.wait([_refreshWebinars(), _refreshCounts(), _refreshExperts()]);
+      // Something did not load: ask again next time.
+      final seen = await version;
+      if (!done.contains(false)) _seenVersion = seen;
     } catch (err) {
       _error = err.toString();
       debugPrint('Catalog refresh failed: $err');
@@ -229,17 +257,44 @@ class CatalogState extends ChangeNotifier {
     }
   }
 
-  Future<void> _refreshCounts() async {
+  Future<bool> _refreshCounts() async {
     try {
       final doc = await _api.fetchLearnerCounts();
-      if (doc['ok'] == false || doc['counts'] is! Map) return;
+      if (doc['ok'] == false || doc['counts'] is! Map) return true;
       _counts = _readCounts(doc['counts'] as Map);
       _applyCounts();
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_countsKey, jsonEncode(_counts));
+      return true;
     } catch (err) {
       debugPrint('Learner counts refresh failed: $err');
+      return true; // only figures; the next refresh brings them
     }
+  }
+
+  Future<bool> _refreshExperts() async {
+    try {
+      final docs = await Future.wait([_api.fetchInstructors(), _api.fetchStaff()]);
+      if (docs.any((d) => d['ok'] == false)) return false;
+      final text = jsonEncode(CatalogMerge.expertRows(docs[0], docs[1]));
+      if (text == _pagesText) return true;
+      _useExperts(text);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_expertsKey, text);
+      return true;
+    } catch (err) {
+      debugPrint('Experts refresh failed: $err');
+      return false;
+    }
+  }
+
+  void _useExperts(String text) {
+    final rows = (jsonDecode(text) as List).cast<Map>();
+    final all = [for (final r in rows) (CatalogMerge.mentorFromRow(r, _api.origin), r['expert'] == true)];
+    _pagesText = text;
+    _pages = {for (final (m, _) in all) m.name.toLowerCase(): m};
+    _experts = [for (final (m, shown) in all) if (shown) m];
+    _applyCounts();
   }
 
   static Map<String, int> _readCounts(Map raw) => {
@@ -271,9 +326,11 @@ class CatalogState extends ChangeNotifier {
                   : 'New',
         ),
     ];
+    final teaching = CatalogMerge.mentorsFromCourses(_courses);
+    final names = {for (final m in teaching) m.name.trim().toLowerCase()};
     _mentors = [
-      for (final m in CatalogMerge.mentorsFromCourses(_courses))
-        m.copyWith(learners: _taughtBy(m.name)),
+      for (final m in [...teaching, ..._experts.where((m) => names.add(m.name.trim().toLowerCase()))])
+        m.copyWith(learners: _taughtBy(m.name), page: _pages[m.name.trim().toLowerCase()]),
     ];
   }
 
@@ -289,10 +346,10 @@ class CatalogState extends ChangeNotifier {
     return total > 0 ? formatCount(total) : '';
   }
 
-  Future<void> _refreshWebinars() async {
+  Future<bool> _refreshWebinars() async {
     try {
       final doc = await _api.fetchWebinars();
-      if (doc['ok'] == false) return;
+      if (doc['ok'] == false) return false;
       final rows = doc['webinars'] is List ? doc['webinars'] as List : const [];
       final live = <LiveClass>[];
       for (final raw in rows) {
@@ -324,8 +381,10 @@ class CatalogState extends ChangeNotifier {
       }
       // Empty live list from KV is authoritative (site pruned demo webinars).
       _upcomingLive = live;
+      return true;
     } catch (err) {
       debugPrint('Webinar refresh failed: $err');
+      return false;
     }
   }
 
@@ -337,6 +396,8 @@ class CatalogState extends ChangeNotifier {
         _counts = _readCounts(counts);
         _applyCounts();
       }
+      final experts = prefs.getString(_expertsKey);
+      if (experts != null) _useExperts(experts);
       final raw = prefs.getString(_cacheKey);
       if (raw == null || raw.isEmpty) return;
       final decoded = jsonDecode(raw);
