@@ -7,6 +7,7 @@ import 'package:bizgarh_mobile/main.dart';
 import 'package:bizgarh_mobile/models/course.dart';
 import 'package:bizgarh_mobile/state/auth_state.dart';
 import 'package:bizgarh_mobile/state/catalog_state.dart';
+import 'package:bizgarh_mobile/widgets/open_course.dart';
 import 'package:bizgarh_mobile/widgets/popular_course_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -227,6 +228,53 @@ void main() {
     await _tap(t, 'Send ticket');
     expect(site.sent['/api/support']!['message'], 'Video is not playing');
     expect(find.text('Ticket sent'), findsOneWidget);
+  });
+
+  testWidgets('an owned course opens over the app, already logged in', (t) async {
+    final opened = <Uri>[];
+    SiteResponse? answer = const SiteResponse(200, {'ok': true, 'ticket': 'abc.d-e_f'});
+    const channel = MethodChannel('plugins.flutter.io/url_launcher');
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (c) async {
+      opened.add(Uri.parse('${(c.arguments as Map)['url']}'));
+      return true;
+    });
+    addTearDown(() => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+    final api = SiteApi(fake: (m, p, b) async {
+      expect(p, '/api/auth/app-ticket');
+      expect(b, {'action': 'start'});
+      return answer;
+    });
+    late BuildContext context;
+    await t.pumpWidget(AuthScope(
+      notifier: AuthState(signedIn: true, api: api),
+      child: CatalogScope(
+        notifier: CatalogState(),
+        child: MaterialApp(home: Scaffold(body: Builder(builder: (c) {
+          context = c;
+          return const SizedBox();
+        }))),
+      ),
+    ));
+    await openCourse(context, 'sling shot&1');
+    await openCourse(context, 'slingshot', certificate: true);
+    expect(opened, hasLength(2));
+    expect('${opened[0]}', startsWith('https://www.bizgarh.com/app-lesson#'));
+    expect(opened[0].hasQuery, isFalse);
+    expect(Uri.splitQueryString(opened[0].fragment), {'t': 'abc.d-e_f', 'course': 'sling shot&1'});
+    expect(Uri.splitQueryString(opened[1].fragment), {'t': 'abc.d-e_f', 'certificate': 'slingshot'});
+
+    // No login or no internet: say so, and never open a page that asks to sign up.
+    for (final (res, text) in [
+      (null, 'No internet connection. Try again.'),
+      (const SiteResponse(401, {'ok': false, 'code': 'signed_out'}), AuthState.expiredText),
+    ]) {
+      answer = res;
+      await openCourse(context, 'slingshot');
+      await t.pump(const Duration(seconds: 1));
+      expect(find.text(text), findsOneWidget);
+    }
+    expect(opened, hasLength(2));
+    await t.pump(const Duration(seconds: 6));
   });
 
   testWidgets('Policies have no placeholder page', (t) async {

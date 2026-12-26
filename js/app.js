@@ -9248,6 +9248,14 @@ async function startCourseCheckout(id) {
     return;
   }
 
+  // Opened from the Android app (/app-lesson): paid courses are bought in the app itself.
+  let fromApp = false;
+  try { fromApp = sessionStorage.getItem("bgFromApp") === "1"; } catch { /* ignore */ }
+  if (fromApp && Number(course.price || 0) > 0) {
+    toast("Close this page and buy the course in the Bizgarh app");
+    return;
+  }
+
   let contact;
   try {
     contact = await collectCheckoutContact({
@@ -14150,3 +14158,4 @@ else setTimeout(startPublicBootThenReveal, 0);
 /* cache-bust desk381: uploads survive a sleeping phone, resume, and use the Mumbai address */
 /* cache-bust desk382: uploads go on with the screen off */
 /* cache-bust desk389: no GST / platform fee line under the course price; the breakdown shows at payment */
+/* cache-bust desk404: a page opened from the app sends paid purchases back to the app */

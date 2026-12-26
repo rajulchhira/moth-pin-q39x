@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../app_version.dart';
 import '../data/sample_data.dart';
@@ -13,6 +12,7 @@ import '../state/profile_state.dart';
 import '../theme/bg_text.dart';
 import '../theme/colors.dart';
 import '../widgets/brand_mark.dart';
+import '../widgets/open_course.dart';
 import '../widgets/open_link.dart';
 import 'auth_screen.dart';
 import 'course_detail_screen.dart';
@@ -905,13 +905,7 @@ class _CertificatesScreen extends StatelessWidget {
                           ),
                         ),
                         FilledButton(
-                          onPressed: () {
-                            final origin = CatalogScope.read(context).origin;
-                            launchUrl(
-                              Uri.parse('$origin/certificate?course=${Uri.encodeComponent(item.course.id)}'),
-                              mode: LaunchMode.externalApplication,
-                            );
-                          },
+                          onPressed: () => openCourse(context, item.course.id, certificate: true),
                           style: FilledButton.styleFrom(
                             backgroundColor: BgColors.indigo,
                             foregroundColor: Colors.white,
