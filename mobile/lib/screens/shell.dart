@@ -15,6 +15,8 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   late final AppNav _nav;
+  final _pages = GlobalKey<NavigatorState>();
+  bool _pageOpen = false;
 
   @override
   void initState() {
@@ -28,6 +30,14 @@ class _AppShellState extends State<AppShell> {
     super.dispose();
   }
 
+  /// A tab closes whatever was opened over the tabs.
+  void _tab(int index) {
+    _closePages();
+    _nav.goTab(index);
+  }
+
+  void _closePages() => _pages.currentState?.popUntil((route) => route.isFirst);
+
   @override
   Widget build(BuildContext context) {
     return AppNavScope(
@@ -35,25 +45,34 @@ class _AppShellState extends State<AppShell> {
       child: AnimatedBuilder(
         animation: _nav,
         builder: (context, _) {
-          // Back goes to Home first; only Back on Home leaves the app.
+          // Back closes the open page, then goes to Home; only Back on Home leaves the app.
           return PopScope(
-            canPop: _nav.tabIndex == 0,
+            canPop: _nav.tabIndex == 0 && !_pageOpen,
             onPopInvokedWithResult: (didPop, _) {
-              if (!didPop) _nav.goTab(0);
+              if (didPop) return;
+              if (_pageOpen) {
+                _pages.currentState?.maybePop();
+              } else {
+                _nav.goTab(0);
+              }
             },
             child: Scaffold(
-            body: IndexedStack(
-              index: _nav.tabIndex,
-              children: const [
-                HomeScreen(),
-                SearchScreen(),
-                LearningScreen(),
-                ProfileScreen(),
-              ],
+            // Pages open above the tabs' content, so the tabs stay in reach everywhere.
+            body: NotificationListener<NavigationNotification>(
+              onNotification: (_) {
+                final open = _pages.currentState?.canPop() ?? false;
+                if (open != _pageOpen) setState(() => _pageOpen = open);
+                // The answer for the whole app comes from the PopScope above.
+                return true;
+              },
+              child: Navigator(
+                key: _pages,
+                onGenerateRoute: (_) => MaterialPageRoute<void>(builder: (_) => const _Tabs()),
+              ),
             ),
             bottomNavigationBar: NavigationBar(
               selectedIndex: _nav.tabIndex,
-              onDestinationSelected: _nav.goTab,
+              onDestinationSelected: _tab,
               destinations: const [
                 NavigationDestination(
                   icon: Icon(Icons.home_outlined),
@@ -83,4 +102,19 @@ class _AppShellState extends State<AppShell> {
       ),
     );
   }
+}
+
+class _Tabs extends StatelessWidget {
+  const _Tabs();
+
+  @override
+  Widget build(BuildContext context) => IndexedStack(
+        index: AppNavScope.of(context).tabIndex,
+        children: const [
+          HomeScreen(),
+          SearchScreen(),
+          LearningScreen(),
+          ProfileScreen(),
+        ],
+      );
 }
