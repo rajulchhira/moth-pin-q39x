@@ -66,11 +66,22 @@ class AuthState extends ChangeNotifier {
   String _email = '';
   PendingOtp? _pendingOtp;
   bool _ready = false;
+  String _phone = '';
+  String _createdAt = '';
+  String? _notice;
 
   bool get isSignedIn => _signedIn;
   bool get isReady => _ready;
   String get name => _name;
   String get email => _email;
+  /// Mobile number and account date the site sent with the last login ('' when it sent none).
+  String get phone => _phone;
+  String get createdAt => _createdAt;
+
+  /// Why the login screen is showing, when the app itself signed the person out.
+  String? get notice => _notice;
+  void clearNotice() => _notice = null;
+
   AuthSession? get session =>
       _signedIn ? AuthSession(name: _name, email: _email) : null;
   PendingOtp? get pendingOtp => _pendingOtp;
@@ -106,7 +117,11 @@ class AuthState extends ChangeNotifier {
     // Learner login first, then staff (Control / CRM) — the same order as the website.
     final learner = await api.post('/api/auth/login', {'email': key, 'password': password});
     if (learner != null && learner.ok) {
-      await _setSession(name: _nameFrom(learner.body['user'], key), email: key);
+      await _setSession(
+        name: _nameFrom(learner.body['user'], key),
+        email: key,
+        user: learner.body['user'],
+      );
       return null;
     }
     final learnerCode = learner?.code ?? '';
@@ -151,7 +166,7 @@ class AuthState extends ChangeNotifier {
     final user = res.body['user'];
     final mail = user is Map ? '${user['email'] ?? ''}'.trim().toLowerCase() : '';
     if (!res.ok || mail.isEmpty) return res.error('Google login failed. Try again.');
-    await _setSession(name: _nameFrom(user, mail), email: mail);
+    await _setSession(name: _nameFrom(user, mail), email: mail, user: user);
     return null;
   }
 
@@ -238,7 +253,11 @@ class AuthState extends ChangeNotifier {
     // The code proved the email, so an existing account simply signs in.
     if (!reg.ok && reg.code != 'account_exists') return reg.error('Could not create the account');
     _pendingOtp = null;
-    await _setSession(name: _nameFrom(reg.body['user'], s.email, fallback: s.name), email: s.email);
+    await _setSession(
+      name: _nameFrom(reg.body['user'], s.email, fallback: s.name),
+      email: s.email,
+      user: reg.body['user'],
+    );
     return null;
   }
 
@@ -255,7 +274,11 @@ class AuthState extends ChangeNotifier {
     if (res == null) return _offline;
     if (!res.ok) return res.error('Could not update the password');
     _pendingOtp = null;
-    await _setSession(name: _nameFrom(res.body['user'], row.email), email: row.email);
+    await _setSession(
+      name: _nameFrom(res.body['user'], row.email),
+      email: row.email,
+      user: res.body['user'],
+    );
     return null;
   }
 
@@ -266,8 +289,15 @@ class AuthState extends ChangeNotifier {
     return email.split('@').first;
   }
 
-  Future<void> _setSession({required String name, required String email}) async {
+  Future<void> _setSession({
+    required String name,
+    required String email,
+    Object? user,
+  }) async {
     _signedIn = true;
+    _notice = null;
+    _phone = user is Map ? '${user['phone'] ?? ''}'.trim() : '';
+    _createdAt = user is Map ? '${user['createdAt'] ?? ''}'.trim() : '';
     _name = name;
     _email = email.toLowerCase();
     final prefs = await SharedPreferences.getInstance();
@@ -277,14 +307,43 @@ class AuthState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Save the name and mobile number on the account. Returns an error, or null when saved.
+  Future<String?> updateProfile({required String name, required String phone}) async {
+    final email = _email;
+    final res = await api.post('/api/auth/profile', {'name': name, 'phone': phone});
+    if (res == null) return _offline;
+    if (res.status == 401) {
+      await sessionExpired();
+      return expiredText;
+    }
+    if (!res.ok) return res.error('Could not save your profile. Try again.');
+    if (!_signedIn || _email != email) return null;
+    _name = name;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_sessionNameKey, name);
+    notifyListeners();
+    return null;
+  }
+
+  static const expiredText = 'Your login has expired. Please log in again.';
+
+  /// The site no longer accepts this login (it lasts 30 days): back to the login screen.
+  Future<void> sessionExpired() async {
+    if (!_signedIn) return;
+    _notice = expiredText;
+    await signOut();
+  }
+
   Future<void> signOut() async {
     _signedIn = false;
     _name = '';
     _email = '';
+    _phone = '';
+    _createdAt = '';
     _pendingOtp = null;
     // Best effort: also end the session on the site; the phone forgets it either way.
     // ignore: unawaited_futures
-    api.post('/api/auth/logout', const {}).whenComplete(api.clear);
+    api.endSession();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_sessionEmailKey);
     await prefs.remove(_sessionNameKey);

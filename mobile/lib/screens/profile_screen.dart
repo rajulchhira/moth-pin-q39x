@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../app_version.dart';
 import '../data/sample_data.dart';
 import '../models/course.dart';
 import '../state/app_nav.dart';
@@ -12,8 +13,10 @@ import '../state/profile_state.dart';
 import '../theme/bg_text.dart';
 import '../theme/colors.dart';
 import '../widgets/brand_mark.dart';
+import '../widgets/open_link.dart';
 import 'auth_screen.dart';
 import 'course_detail_screen.dart';
+import 'support_screen.dart';
 
 class ProfileScreen extends StatelessWidget {
   const ProfileScreen({super.key});
@@ -69,15 +72,20 @@ class ProfileScreen extends StatelessWidget {
                             color: Colors.white.withOpacity(0.85),
                           ),
                         ),
-                        const SizedBox(height: 6),
-                        Text(
-                          '${profile.city} · ${profile.joined}',
-                          style: bgText(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 12,
-                            color: Colors.white.withOpacity(0.78),
+                        if (profile.city.isNotEmpty || profile.joined.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            [
+                              if (profile.city.isNotEmpty) profile.city,
+                              if (profile.joined.isNotEmpty) profile.joined,
+                            ].join(' · '),
+                            style: bgText(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12,
+                              color: Colors.white.withOpacity(0.78),
+                            ),
                           ),
-                        ),
+                        ],
                       ],
                     ),
                   ),
@@ -180,18 +188,20 @@ class ProfileScreen extends StatelessWidget {
                   Icons.logout_rounded,
                   'Sign out',
                   danger: true,
-                  onTap: () async {
-                    await AuthScope.read(context).signOut();
-                    if (context.mounted) {
-                      ProfileScope.read(context).clearAccount();
-                    }
-                  },
+                  onTap: () => AuthScope.read(context).signOut(),
                 )
               else
                 _SettingsRowData(
                   Icons.login_rounded,
                   'Sign in',
                   onTap: () => openAuthScreen(context),
+                ),
+              if (auth.isSignedIn)
+                _SettingsRowData(
+                  Icons.delete_outline_rounded,
+                  'Delete account',
+                  danger: true,
+                  onTap: () => _open(context, const SupportScreen(deleteAccount: true)),
                 ),
             ],
           ),
@@ -200,7 +210,7 @@ class ProfileScreen extends StatelessWidget {
           const SizedBox(height: 10),
           Center(
             child: Text(
-              'Bizgarh mobile · v1.1.14',
+              'Bizgarh mobile · v$appVersion',
               style: bgText(
                 fontWeight: FontWeight.w600,
                 fontSize: 12,
@@ -286,7 +296,9 @@ class _SettingsGroup extends StatelessWidget {
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: BgColors.line),
       ),
-      child: Column(
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(
         children: [
           for (var i = 0; i < rows.length; i++) ...[
             if (i > 0) const Divider(height: 1, indent: 54),
@@ -310,6 +322,7 @@ class _SettingsGroup extends StatelessWidget {
             ),
           ],
         ],
+        ),
       ),
     );
   }
@@ -356,6 +369,7 @@ class _EditProfileScreenState extends State<_EditProfileScreen> {
   late final TextEditingController _pin;
   String _gender = 'Female';
   String? _dobError;
+  bool _saving = false;
   bool _seeded = false;
   final _picker = ImagePicker();
 
@@ -405,14 +419,15 @@ class _EditProfileScreenState extends State<_EditProfileScreen> {
   Future<void> _pickPhoto() async {
     final file = await _picker.pickImage(
       source: ImageSource.gallery,
-      maxWidth: 1024,
-      maxHeight: 1024,
-      imageQuality: 88,
+      maxWidth: 512,
+      maxHeight: 512,
+      imageQuality: 85,
     );
     if (file == null || !mounted) return;
     final bytes = await file.readAsBytes();
     if (!mounted) return;
-    ProfileScope.read(context).setPhoto(bytes);
+    await ProfileScope.read(context).setPhoto(bytes);
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -484,18 +499,37 @@ class _EditProfileScreenState extends State<_EditProfileScreen> {
     });
   }
 
-  void _save() {
+  Future<void> _save() async {
     final auth = AuthScope.read(context);
-    if (!auth.isSignedIn) return;
+    final profile = ProfileScope.read(context);
+    if (!auth.isSignedIn || _saving) return;
+    final name = _name.text.trim();
+    if (name.isEmpty) {
+      showNote(context, 'Enter your name');
+      return;
+    }
+    final phone = _phone.text.trim();
+    if (phone.isNotEmpty && phone.replaceAll(RegExp(r'\D'), '').length < 10) {
+      showNote(context, 'Enter a 10-digit phone number');
+      return;
+    }
     final dobRaw = _dob.text.trim();
     final dobIso = dobRaw.isEmpty ? '' : DobFormat.toIso(dobRaw);
     if (dobRaw.isNotEmpty && dobIso == null) {
       setState(() => _dobError = 'Use dd-mm-yyyy (e.g. 15-07-1998)');
       return;
     }
-    ProfileScope.read(context).update(
-      name: _name.text.trim().isEmpty ? 'Learner' : _name.text.trim(),
-      phone: _phone.text.trim(),
+    setState(() => _saving = true);
+    final err = await auth.updateProfile(name: name, phone: phone);
+    if (!mounted) return;
+    setState(() => _saving = false);
+    if (err != null) {
+      if (auth.isSignedIn) showNote(context, err);
+      return;
+    }
+    profile.update(
+      name: name,
+      phone: phone,
       gender: _gender,
       dobIso: dobIso ?? '',
       country: _country.text.trim(),
@@ -503,6 +537,8 @@ class _EditProfileScreenState extends State<_EditProfileScreen> {
       city: _city.text.trim(),
       pin: _pin.text.trim(),
     );
+    await profile.save();
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -697,7 +733,7 @@ class _EditProfileScreenState extends State<_EditProfileScreen> {
                 ),
                 const SizedBox(height: 8),
                 FilledButton(
-                  onPressed: _save,
+                  onPressed: _saving ? null : _save,
                   style: FilledButton.styleFrom(
                     backgroundColor: BgColors.indigo,
                     foregroundColor: Colors.white,
@@ -707,7 +743,7 @@ class _EditProfileScreenState extends State<_EditProfileScreen> {
                     ),
                   ),
                   child: Text(
-                    'Save changes',
+                    _saving ? 'Saving…' : 'Save changes',
                     style: bgText(fontWeight: FontWeight.w800),
                   ),
                 ),
@@ -767,8 +803,10 @@ class _CertificatesScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final auth = AuthScope.of(context);
+    final catalog = CatalogScope.of(context);
+    final waiting = _mineStatus(context, catalog, auth);
     final certs = auth.isSignedIn
-        ? CatalogScope.of(context)
+        ? catalog
             .enrolled()
             .where((e) => e.progress >= 1)
             .toList()
@@ -776,11 +814,12 @@ class _CertificatesScreen extends StatelessWidget {
 
     return _SubpageScaffold(
       title: 'My certificates',
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+      child: _MineList(
         children: [
           if (!auth.isSignedIn)
             _SignInPrompt(onSignIn: () => openAuthScreen(context))
+          else if (waiting != null)
+            waiting
           else if (certs.isEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 32),
@@ -894,23 +933,83 @@ class _CertificatesScreen extends StatelessWidget {
   }
 }
 
+/// What to show while the account's courses are not known: loading, or why they did not load.
+/// Null once they are.
+Widget? _mineStatus(BuildContext context, CatalogState catalog, AuthState auth) {
+  if (catalog.mineLoaded) return null;
+  final error = catalog.mineError;
+  if (error == null) {
+    return const Padding(
+      padding: EdgeInsets.only(top: 48),
+      child: Center(child: CircularProgressIndicator()),
+    );
+  }
+  return Padding(
+    padding: const EdgeInsets.only(top: 40),
+    child: Column(
+      children: [
+        Text(
+          error,
+          textAlign: TextAlign.center,
+          style: bgText(fontWeight: FontWeight.w700, color: BgColors.muted),
+        ),
+        const SizedBox(height: 12),
+        FilledButton(
+          onPressed: () => catalog.loadMine(auth.api),
+          style: FilledButton.styleFrom(
+            backgroundColor: BgColors.indigo,
+            foregroundColor: Colors.white,
+          ),
+          child: Text('Try again', style: bgText(fontWeight: FontWeight.w800)),
+        ),
+      ],
+    ),
+  );
+}
+
+/// A page of the account's courses; pull down to load them again.
+class _MineList extends StatelessWidget {
+  const _MineList({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return RefreshIndicator(
+      color: BgColors.indigo,
+      onRefresh: () async {
+        final auth = AuthScope.read(context);
+        if (auth.isSignedIn) await CatalogScope.read(context).loadMine(auth.api);
+      },
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+        children: children,
+      ),
+    );
+  }
+}
+
 class _PurchasesScreen extends StatelessWidget {
   const _PurchasesScreen();
 
   @override
   Widget build(BuildContext context) {
     final auth = AuthScope.of(context);
+    final catalog = CatalogScope.of(context);
+    final waiting = _mineStatus(context, catalog, auth);
     final items = auth.isSignedIn
-        ? CatalogScope.of(context).enrolled()
+        ? catalog.enrolled()
         : <EnrolledCourse>[];
 
     return _SubpageScaffold(
       title: 'My Purchases',
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+      child: _MineList(
         children: [
           if (!auth.isSignedIn)
             _SignInPrompt(onSignIn: () => openAuthScreen(context))
+          else if (waiting != null)
+            waiting
           else if (items.isEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 40),
@@ -1225,16 +1324,7 @@ class HelpFaqsScreen extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           InkWell(
-            onTap: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    'Ticket form coming soon — email ${SampleData.supportEmail} for now.',
-                    style: bgText(fontWeight: FontWeight.w600),
-                  ),
-                ),
-              );
-            },
+            onTap: () => ProfileScreen._open(context, const SupportScreen()),
             borderRadius: BorderRadius.circular(12),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
@@ -1251,7 +1341,16 @@ class HelpFaqsScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8),
-          Text.rich(
+          InkWell(
+            onTap: () => openLink(
+              context,
+              supportMail(),
+              failed: 'No email app found. Write to ${SampleData.supportEmail}',
+            ),
+            borderRadius: BorderRadius.circular(12),
+            child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Text.rich(
             TextSpan(
               style: bgText(
                 fontWeight: FontWeight.w600,
@@ -1269,6 +1368,8 @@ class HelpFaqsScreen extends StatelessWidget {
                   ),
                 ),
               ],
+            ),
+            ),
             ),
           ),
         ],
@@ -1398,48 +1499,10 @@ class _PolicyLink extends StatelessWidget {
         size: 18,
         color: BgColors.muted,
       ),
-      onTap: () {
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => _PolicyDocScreen(title: label, path: path),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _PolicyDocScreen extends StatelessWidget {
-  const _PolicyDocScreen({required this.title, required this.path});
-
-  final String title;
-  final String path;
-
-  @override
-  Widget build(BuildContext context) {
-    return _SubpageScaffold(
-      title: title,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
-        children: [
-          Text(
-            'bizgarh.com$path',
-            style: bgText(
-              fontWeight: FontWeight.w700,
-              fontSize: 13,
-              color: BgColors.muted,
-            ),
-          ),
-          const SizedBox(height: 14),
-          Text(
-            'This mobile sample mirrors the website policy page. Full legal text lives on the site; contact ${SampleData.supportEmail} for questions about $title.',
-            style: bgText(
-              fontWeight: FontWeight.w600,
-              fontSize: 15,
-              height: 1.45,
-            ),
-          ),
-        ],
+      onTap: () => openLink(
+        context,
+        '${CatalogScope.read(context).origin}$path',
+        inApp: true,
       ),
     );
   }

@@ -48,13 +48,14 @@ class BizgarhApp extends StatefulWidget {
   State<BizgarhApp> createState() => _BizgarhAppState();
 }
 
-class _BizgarhAppState extends State<BizgarhApp> {
+class _BizgarhAppState extends State<BizgarhApp> with WidgetsBindingObserver {
   late final AuthState _auth = AuthState(signedIn: false, api: widget.api);
   bool _wasSignedIn = false;
   final ProfileState _profile = ProfileState();
   late final CatalogState _catalog;
   final _navigator = GlobalKey<NavigatorState>();
   bool _booting = true;
+  DateTime _catalogAt = DateTime.now();
 
   @override
   void initState() {
@@ -62,7 +63,9 @@ class _BizgarhAppState extends State<BizgarhApp> {
     // Widget tests install TestWidgetsFlutterBinding — skip live HTTP there.
     final inTest =
         WidgetsBinding.instance.runtimeType.toString().contains('Test');
-    _catalog = CatalogState(autoRefresh: !inTest);
+    _catalog = CatalogState(autoRefresh: !inTest)
+      ..onSignedOut = _auth.sessionExpired;
+    WidgetsBinding.instance.addObserver(this);
     _boot();
   }
 
@@ -76,6 +79,22 @@ class _BizgarhAppState extends State<BizgarhApp> {
     if (mounted) setState(() => _booting = false);
   }
 
+  /// Back in the app, often from buying or watching on the website: show what changed there.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || _booting) return;
+    if (_auth.isSignedIn) {
+      // ignore: unawaited_futures
+      _catalog.loadMine(_auth.api);
+    }
+    final now = DateTime.now();
+    if (_catalog.autoRefresh && now.difference(_catalogAt).inMinutes >= 5) {
+      _catalogAt = now;
+      // ignore: unawaited_futures
+      _catalog.refresh();
+    }
+  }
+
   // Load the learner's own profile and classrooms after sign-in; forget them after sign-out.
   void _authChanged() {
     final now = _auth.isSignedIn;
@@ -84,7 +103,13 @@ class _BizgarhAppState extends State<BizgarhApp> {
     // Nothing opened before stays on top of the login screen, or of the app after login.
     _navigator.currentState?.popUntil((route) => route.isFirst);
     if (now) {
-      _profile.applyAccount(name: _auth.name, email: _auth.email);
+      // ignore: unawaited_futures
+      _profile.applyAccount(
+        name: _auth.name,
+        email: _auth.email,
+        phone: _auth.phone,
+        createdAt: _auth.createdAt,
+      );
       // ignore: unawaited_futures
       _catalog.loadMine(_auth.api);
     } else {
@@ -95,6 +120,7 @@ class _BizgarhAppState extends State<BizgarhApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _auth.removeListener(_authChanged);
     _auth.dispose();
     _profile.dispose();

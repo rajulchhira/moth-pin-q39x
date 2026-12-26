@@ -97,7 +97,6 @@ abstract final class CatalogMerge {
         'id': seed.id,
         'title': seed.title,
         'instructor': seed.instructor,
-        'learners': seed.learners,
         'rating': seed.rating,
         'price': seed.price,
         'old': seed.oldPrice,
@@ -233,7 +232,6 @@ abstract final class CatalogMerge {
     final learn = _asStringList(row['learn'], base?.learn ?? const []);
     final languages =
         _asStringList(row['languages'], base?.languages ?? const ['English', 'Hindi']);
-    final learners = '${row['learners'] ?? base?.learners ?? '—'}';
     final rating = _asDouble(row['rating'], base?.rating ?? 4.8);
     final banner = resolveMediaUrl(
       row['banner']?.toString() ?? row['cover']?.toString(),
@@ -253,7 +251,13 @@ abstract final class CatalogMerge {
       id: id,
       title: title,
       instructor: instructor,
-      learners: learners,
+      learners: '', // CatalogState fills in the live figure
+      offlineLearners: _asInt(
+        row['offlineLearners'] is String
+            ? (row['offlineLearners'] as String).replaceAll(',', '')
+            : row['offlineLearners'],
+        0,
+      ).clamp(0, 10000000).toInt(),
       rating: rating,
       price: price,
       oldPrice: oldPrice,

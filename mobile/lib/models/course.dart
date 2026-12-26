@@ -33,11 +33,13 @@ class Course {
     this.languages = const <String>['English', 'Hindi'],
     this.communityOpen = false,
     this.communityRooms = const <CommunityRoom>[],
+    this.offlineLearners = 0,
   });
 
   final String id;
   final String title;
   final String instructor;
+  /// Ready to show: '1,204', 'New', or '' while the live figure is not known yet.
   final String learners;
   final double rating;
   final int price;
@@ -60,6 +62,8 @@ class Course {
   /// When true, Community links open without purchase (live Slingshot seed).
   final bool communityOpen;
   final List<CommunityRoom> communityRooms;
+  /// Learners who joined before the course was online (set in Control).
+  final int offlineLearners;
 
   /// Original classroom language (first chip), matching web `courseLangs`.
   String get originalLanguage =>
@@ -108,6 +112,7 @@ class Course {
       languages: languages ?? this.languages,
       communityOpen: communityOpen ?? this.communityOpen,
       communityRooms: communityRooms ?? this.communityRooms,
+      offlineLearners: offlineLearners,
     );
   }
 }
@@ -149,9 +154,20 @@ class Mentor {
     this.photoAsset,
   });
 
+  Mentor copyWith({required String learners}) => Mentor(
+        name: name,
+        title: title,
+        tags: tags,
+        learners: learners,
+        initials: initials,
+        accent: accent,
+        photoAsset: photoAsset,
+      );
+
   final String name;
   final String title;
   final List<String> tags;
+  /// Learners taught, ready to show; '' when there is nothing to show yet.
   final String learners;
   final String initials;
   final int accent;
@@ -212,6 +228,7 @@ class LiveClass {
     this.free = true,
     this.tag = 'Webinar',
     this.listPrice = 999,
+    this.id = '',
     this.coverColors = const [0xFF0B1220, 0xFF1E1B4B, 0xFF4F46E5],
   });
 
@@ -221,6 +238,8 @@ class LiveClass {
   final bool free;
   final String tag;
   final int listPrice;
+  /// Webinar id on the website ('' when unknown).
+  final String id;
   final List<int> coverColors;
 }
 

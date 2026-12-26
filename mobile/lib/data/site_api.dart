@@ -64,13 +64,32 @@ class SiteApi {
     await prefs.remove(_cookieKey);
   }
 
-  Future<SiteResponse?> post(String path, Map<String, dynamic> body) =>
-      _send('POST', path, body);
+  Future<SiteResponse?> post(
+    String path,
+    Map<String, dynamic> body, {
+    Duration timeout = const Duration(seconds: 20),
+  }) =>
+      _send('POST', path, body, timeout: timeout);
 
   Future<SiteResponse?> get(String path) => _send('GET', path, null);
 
+  /// Ends the session on the site. The phone forgets its cookies first, so a slow answer
+  /// can never wipe the session of whoever logs in next.
+  Future<void> endSession() async {
+    await load();
+    final old = Map<String, String>.from(_cookies);
+    await clear();
+    await _send('POST', '/api/auth/logout', const {}, cookies: old);
+  }
+
   /// Returns null when the phone is offline or the site did not answer.
-  Future<SiteResponse?> _send(String method, String path, Map<String, dynamic>? body) async {
+  Future<SiteResponse?> _send(
+    String method,
+    String path,
+    Map<String, dynamic>? body, {
+    Map<String, String>? cookies,
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
     final f = fake;
     if (f != null) return f(method, path, body);
     await load();
@@ -82,18 +101,19 @@ class SiteApi {
       // The site only accepts account changes from its own pages; this app is one of them.
       req.headers.set('Origin', origin);
       req.headers.set(HttpHeaders.refererHeader, '$origin/app');
-      if (_cookies.isNotEmpty) {
+      final sent = cookies ?? _cookies;
+      if (sent.isNotEmpty) {
         req.headers.set(
           HttpHeaders.cookieHeader,
-          _cookies.entries.map((e) => '${e.key}=${e.value}').join('; '),
+          sent.entries.map((e) => '${e.key}=${e.value}').join('; '),
         );
       }
       if (body != null) {
         req.headers.contentType = ContentType.json;
         req.write(jsonEncode(body));
       }
-      final res = await req.close().timeout(const Duration(seconds: 20));
-      await _keepCookies(res);
+      final res = await req.close().timeout(timeout);
+      if (cookies == null) await _keepCookies(res);
       final text = await res.transform(utf8.decoder).join();
       final out = <String, dynamic>{};
       try {

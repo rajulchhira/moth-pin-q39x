@@ -225,7 +225,10 @@ class CourseCard extends StatelessWidget {
                     const SizedBox(width: 2),
                     Expanded(
                       child: Text(
-                        '${course.rating.toStringAsFixed(1)} · ${course.learners}',
+                        [
+                          course.rating.toStringAsFixed(1),
+                          if (course.learners.isNotEmpty) course.learners,
+                        ].join(' · '),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: bgText(
@@ -317,7 +320,7 @@ class MentorTile extends StatelessWidget {
             ),
           ),
           Text(
-            '${mentor.learners} learners',
+            mentor.learners.isEmpty ? '' : '${mentor.learners} learners',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: bgText(

@@ -1,8 +1,12 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Editable learner profile mirrored from the website Account → Edit Profile pane.
+/// Name and mobile live on the account (AuthState.updateProfile); the rest is kept on this
+/// phone for each account, the way the website keeps it in the browser.
 class ProfileState extends ChangeNotifier {
   ProfileState({
     this.name = '',
@@ -31,19 +35,78 @@ class ProfileState extends ChangeNotifier {
   String joined;
   Uint8List? photoBytes;
 
-  /// Sync name/email after Login / Create account (www setUser).
-  void applyAccount({required String name, required String email}) {
+  static String _key(String email) => 'bizgarh_profile_v1:$email';
+
+  static String _joinedLabel(String iso) {
+    final at = DateTime.tryParse(iso)?.toLocal();
+    if (at == null) return '';
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    return 'Joined ${months[at.month - 1]} ${at.year}';
+  }
+
+  /// Sync name/email after Login / Create account (www setUser), then what this phone
+  /// remembers for that account. [phone] and [createdAt] come from the site when it sends them.
+  Future<void> applyAccount({
+    required String name,
+    required String email,
+    String phone = '',
+    String createdAt = '',
+  }) async {
+    final mail = email.trim().toLowerCase();
     this.name = name.trim();
-    this.email = email.trim().toLowerCase();
-    if (joined.isEmpty) {
-      final now = DateTime.now();
-      const months = [
-        'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-        'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-      ];
-      joined = 'Joined ${months[now.month - 1]} ${now.year}';
+    this.email = mail;
+    this.phone = phone;
+    joined = _joinedLabel(createdAt);
+    notifyListeners();
+
+    Map<String, dynamic> row = const {};
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final decoded = jsonDecode(prefs.getString(_key(mail)) ?? '{}');
+      if (decoded is Map) row = Map<String, dynamic>.from(decoded);
+    } catch (_) {
+      // a broken copy only means filling these fields again
+    }
+    if (this.email != mail) return; // someone else signed in meanwhile
+    String text(String k) => '${row[k] ?? ''}';
+    if (this.phone.isEmpty) this.phone = text('phone');
+    gender = text('gender');
+    dobIso = text('dob');
+    country = row.containsKey('country') ? text('country') : 'India';
+    state = text('state');
+    city = text('city');
+    pin = text('pin');
+    if (joined.isEmpty) joined = text('joined');
+    try {
+      final photo = text('photo');
+      photoBytes = photo.isEmpty ? null : base64Decode(photo);
+    } catch (_) {
+      photoBytes = null;
     }
     notifyListeners();
+    if (joined.isNotEmpty && joined != text('joined')) await save();
+  }
+
+  /// Remember this account's profile on the phone.
+  Future<void> save() async {
+    if (email.isEmpty) return;
+    final key = _key(email);
+    final row = jsonEncode({
+      'phone': phone,
+      'gender': gender,
+      'dob': dobIso,
+      'country': country,
+      'state': state,
+      'city': city,
+      'pin': pin,
+      'joined': joined,
+      if (photoBytes != null) 'photo': base64Encode(photoBytes!),
+    });
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(key, row);
   }
 
   void clearAccount() {
@@ -52,6 +115,7 @@ class ProfileState extends ChangeNotifier {
     phone = '';
     gender = '';
     dobIso = '';
+    country = 'India';
     state = '';
     city = '';
     pin = '';
@@ -103,9 +167,10 @@ class ProfileState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setPhoto(Uint8List bytes) {
+  Future<void> setPhoto(Uint8List bytes) async {
     photoBytes = bytes;
     notifyListeners();
+    await save();
   }
 }
 

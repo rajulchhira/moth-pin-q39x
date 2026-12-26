@@ -20,6 +20,14 @@ class CatalogState extends ChangeNotifier {
   }) : _api = api ?? CatalogApi();
 
   static const _cacheKey = 'bizgarh.catalog.courses.v1';
+  static const _countsKey = 'bizgarh.catalog.learnerCounts.v1';
+
+  /// Same starting figures as INSTRUCTOR_LEARNERS_TAUGHT in the website's js/app.js:
+  /// `base` is what showed when `from` learners were enrolled; each one after that adds one.
+  static const _learnersTaught = <String, ({int base, int from})>{
+    'rehan khan': (base: 15000, from: 11),
+    'anand basu': (base: 200200, from: 0),
+  };
 
   final CatalogApi _api;
   final bool autoRefresh;
@@ -36,6 +44,14 @@ class CatalogState extends ChangeNotifier {
   bool _mineLoading = false;
   bool _mineLoaded = false;
   String? _mineError;
+  // Goes up when the account changes: an answer for the previous one is then ignored.
+  int _mineTurn = 0;
+
+  /// Called when the site says this login is no longer valid.
+  Future<void> Function()? onSignedOut;
+
+  // Learners per course from the site; null until they were loaded once on this phone.
+  Map<String, int>? _counts;
   String? _error;
   DateTime? _updatedAt;
 
@@ -57,7 +73,8 @@ class CatalogState extends ChangeNotifier {
   List<Course> search({required String query, required String category}) {
     final q = query.trim().toLowerCase();
     return _courses.where((c) {
-      final catOk = category == 'all' || c.category == category;
+      // Popular shows the whole public list, like Most popular courses on Home.
+      final catOk = category == 'all' || category == 'trending' || c.category == category;
       if (!catOk) return false;
       if (q.isEmpty) return true;
       return c.title.toLowerCase().contains(q) ||
@@ -107,17 +124,21 @@ class CatalogState extends ChangeNotifier {
   /// Load what the signed-in learner owns and how far they got (www My Learning).
   Future<void> loadMine(SiteApi site) async {
     if (_mineLoading) return;
+    final turn = _mineTurn;
+    var expired = false;
     _mineLoading = true;
     _mineError = null;
     notifyListeners();
     try {
       final res = await site.post('/api/catalog/commerce', {'action': 'my_enrolls'});
+      if (turn != _mineTurn) return;
       if (res == null) {
         _mineError = 'No internet connection. Pull down to try again.';
         return;
       }
       if (res.status == 401) {
-        _mineError = 'Please log out and log in again to see your classrooms.';
+        _mineError = 'Your login has expired. Please log in again.';
+        expired = true;
         return;
       }
       if (!res.ok) {
@@ -140,15 +161,19 @@ class CatalogState extends ChangeNotifier {
       }
       _mine = mine;
       _mineLoaded = true;
-      await _loadProgress(site);
+      await _loadProgress(site, turn);
     } finally {
-      _mineLoading = false;
-      notifyListeners();
+      if (turn == _mineTurn) {
+        _mineLoading = false;
+        notifyListeners();
+        if (expired) await onSignedOut?.call();
+      }
     }
   }
 
-  Future<void> _loadProgress(SiteApi site) async {
+  Future<void> _loadProgress(SiteApi site, int turn) async {
     final res = await site.get('/api/progress');
+    if (turn != _mineTurn) return;
     if (res == null || !res.ok || res.body['courses'] is! Map) return;
     final out = <String, int>{};
     (res.body['courses'] as Map).forEach((id, row) {
@@ -161,6 +186,8 @@ class CatalogState extends ChangeNotifier {
   }
 
   void clearMine() {
+    _mineTurn += 1;
+    _mineLoading = false;
     _mine = const [];
     _doneByCourse = const {};
     _mineLoaded = false;
@@ -192,7 +219,7 @@ class CatalogState extends ChangeNotifier {
       _updatedAt = DateTime.tryParse('${doc['updatedAt'] ?? ''}') ??
           DateTime.now().toUtc();
       await _persistCache(doc);
-      await _refreshWebinars();
+      await Future.wait([_refreshWebinars(), _refreshCounts()]);
     } catch (err) {
       _error = err.toString();
       debugPrint('Catalog refresh failed: $err');
@@ -200,6 +227,66 @@ class CatalogState extends ChangeNotifier {
       _loading = false;
       notifyListeners();
     }
+  }
+
+  Future<void> _refreshCounts() async {
+    try {
+      final doc = await _api.fetchLearnerCounts();
+      if (doc['ok'] == false || doc['counts'] is! Map) return;
+      _counts = _readCounts(doc['counts'] as Map);
+      _applyCounts();
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_countsKey, jsonEncode(_counts));
+    } catch (err) {
+      debugPrint('Learner counts refresh failed: $err');
+    }
+  }
+
+  static Map<String, int> _readCounts(Map raw) => {
+        for (final e in raw.entries) '${e.key}': int.tryParse('${e.value}') ?? 0,
+      };
+
+  /// 15000 -> 15,000 and 200200 -> 2,00,200, the way the website writes them.
+  static String formatCount(int n) {
+    final s = '$n';
+    if (s.length <= 3) return s;
+    final head = s.substring(0, s.length - 3).replaceAllMapped(
+          RegExp(r'\B(?=(\d{2})+$)'),
+          (_) => ',',
+        );
+    return '$head,${s.substring(s.length - 3)}';
+  }
+
+  int _learnersOf(Course c) => (_counts?[c.id] ?? 0) + c.offlineLearners;
+
+  /// Puts the live learner figures on the courses and instructors, as the website does.
+  void _applyCounts() {
+    _courses = [
+      for (final c in _courses)
+        c.copyWith(
+          learners: _learnersOf(c) > 0
+              ? formatCount(_learnersOf(c))
+              : _counts == null
+                  ? ''
+                  : 'New',
+        ),
+    ];
+    _mentors = [
+      for (final m in CatalogMerge.mentorsFromCourses(_courses))
+        m.copyWith(learners: _taughtBy(m.name)),
+    ];
+  }
+
+  String _taughtBy(String name) {
+    final theirs = _courses.where((c) => c.instructor == name);
+    final start = _learnersTaught[name.trim().toLowerCase()];
+    if (start != null) {
+      final live = theirs.fold<int>(0, (n, c) => n + (_counts?[c.id] ?? 0));
+      final more = live > start.from ? live - start.from : 0;
+      return '${formatCount(start.base + more)}+';
+    }
+    final total = theirs.fold<int>(0, (n, c) => n + _learnersOf(c));
+    return total > 0 ? formatCount(total) : '';
   }
 
   Future<void> _refreshWebinars() async {
@@ -223,13 +310,14 @@ class CatalogState extends ChangeNotifier {
             row['price'] == null;
         live.add(
           LiveClass(
+            id: '${row['id'] ?? ''}'.trim(),
             title: title,
             when: when.isEmpty ? 'Schedule TBA' : when,
             mentor: mentor,
             free: free,
             tag: '${row['tag'] ?? row['kind'] ?? 'Webinar'}',
             listPrice: free
-                ? 0
+                ? (int.tryParse('${row['old'] ?? 0}') ?? 0)
                 : int.tryParse('${row['price'] ?? row['old'] ?? 999}') ?? 999,
           ),
         );
@@ -244,6 +332,11 @@ class CatalogState extends ChangeNotifier {
   Future<void> _restoreCache() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      final counts = jsonDecode(prefs.getString(_countsKey) ?? 'null');
+      if (counts is Map) {
+        _counts = _readCounts(counts);
+        _applyCounts();
+      }
       final raw = prefs.getString(_cacheKey);
       if (raw == null || raw.isEmpty) return;
       final decoded = jsonDecode(raw);
@@ -278,7 +371,7 @@ class CatalogState extends ChangeNotifier {
     } else {
       _courses = merged;
     }
-    _mentors = CatalogMerge.mentorsFromCourses(_courses);
+    _applyCounts();
   }
 }
 

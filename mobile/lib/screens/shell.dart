@@ -35,7 +35,13 @@ class _AppShellState extends State<AppShell> {
       child: AnimatedBuilder(
         animation: _nav,
         builder: (context, _) {
-          return Scaffold(
+          // Back goes to Home first; only Back on Home leaves the app.
+          return PopScope(
+            canPop: _nav.tabIndex == 0,
+            onPopInvokedWithResult: (didPop, _) {
+              if (!didPop) _nav.goTab(0);
+            },
+            child: Scaffold(
             body: IndexedStack(
               index: _nav.tabIndex,
               children: const [
@@ -70,6 +76,7 @@ class _AppShellState extends State<AppShell> {
                   label: 'Profile',
                 ),
               ],
+            ),
             ),
           );
         },

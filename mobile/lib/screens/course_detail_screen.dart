@@ -61,6 +61,7 @@ class CourseDetailScreen extends StatelessWidget {
     final liveRooms =
         course.communityRooms.where((r) => r.live && r.url.isNotEmpty).toList();
     final communityUnlocked = course.communityOpen || owned;
+    final learners = catalog.byId(course.id)?.learners ?? course.learners;
     final about = course.description.trim().isNotEmpty
         ? course.description.trim()
         : 'Process and risk for this classroom — replayable lessons, journals, and a clear invalidation rule. Not a tip feed.';
@@ -108,10 +109,11 @@ class CourseDetailScreen extends StatelessWidget {
                 label: course.rating.toStringAsFixed(1),
                 color: BgColors.gold,
               ),
-              _MetaChip(
-                icon: Icons.people_outline_rounded,
-                label: course.learners,
-              ),
+              if (learners.isNotEmpty)
+                _MetaChip(
+                  icon: Icons.people_outline_rounded,
+                  label: learners,
+                ),
               _MetaChip(
                 icon: Icons.schedule_rounded,
                 label: '${course.hours} hrs · ${course.lessons} lessons',
@@ -403,15 +405,17 @@ class MentorDetailScreen extends StatelessWidget {
                         color: BgColors.muted,
                       ),
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '${mentor.learners} learners',
-                      style: bgText(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 13,
-                        color: BgColors.indigo,
+                    if (mentor.learners.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        '${mentor.learners} learners',
+                        style: bgText(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                          color: BgColors.indigo,
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
