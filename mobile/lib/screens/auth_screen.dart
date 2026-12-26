@@ -53,12 +53,15 @@ class _AuthScreenState extends State<AuthScreen> {
     super.dispose();
   }
 
-  void _applyProfile(AuthState auth) {
+  void _finish(AuthState auth) {
     final profile = ProfileScope.read(context);
     profile.applyAccount(
       name: auth.name,
       email: auth.email,
     );
+    // As the first screen there is nothing to go back to: LoginGate shows the app instead.
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) navigator.pop(true);
   }
 
   Future<void> _run(Future<String?> Function() action) async {
@@ -84,8 +87,7 @@ class _AuthScreenState extends State<AuthScreen> {
     final err = await auth.signInWithGoogle();
     if (!mounted) return;
     if (err == null) {
-      _applyProfile(auth);
-      Navigator.of(context).pop(true);
+      _finish(auth);
       return;
     }
     setState(() {
@@ -228,8 +230,7 @@ class _AuthScreenState extends State<AuthScreen> {
                   );
                   if (err != null) return err;
                   if (!mounted) return null;
-                  _applyProfile(auth);
-                  Navigator.of(context).pop(true);
+                  _finish(auth);
                   return null;
                 }),
       ),
@@ -372,8 +373,7 @@ class _AuthScreenState extends State<AuthScreen> {
                     setState(() => _pane = _AuthPane.reset);
                     return null;
                   }
-                  _applyProfile(auth);
-                  Navigator.of(context).pop(true);
+                  _finish(auth);
                   return null;
                 }),
       ),
@@ -426,8 +426,7 @@ class _AuthScreenState extends State<AuthScreen> {
                   final err = await auth.completePasswordReset(_resetPass.text);
                   if (err != null) return err;
                   if (!mounted) return null;
-                  _applyProfile(auth);
-                  Navigator.of(context).pop(true);
+                  _finish(auth);
                   return null;
                 }),
       ),

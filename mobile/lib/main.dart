@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'data/site_api.dart';
+import 'screens/auth_screen.dart';
 import 'screens/shell.dart';
 import 'state/auth_state.dart';
 import 'state/catalog_state.dart';
@@ -52,6 +53,7 @@ class _BizgarhAppState extends State<BizgarhApp> {
   bool _wasSignedIn = false;
   final ProfileState _profile = ProfileState();
   late final CatalogState _catalog;
+  final _navigator = GlobalKey<NavigatorState>();
   bool _booting = true;
 
   @override
@@ -69,23 +71,24 @@ class _BizgarhAppState extends State<BizgarhApp> {
       _auth.restore(),
       _catalog.boot(),
     ]);
-    if (_auth.isSignedIn) {
-      _profile.applyAccount(name: _auth.name, email: _auth.email);
-    }
     _auth.addListener(_authChanged);
     _authChanged();
     if (mounted) setState(() => _booting = false);
   }
 
-  // Load the learner's own classrooms after sign-in; forget them after sign-out.
+  // Load the learner's own profile and classrooms after sign-in; forget them after sign-out.
   void _authChanged() {
     final now = _auth.isSignedIn;
     if (now == _wasSignedIn) return;
     _wasSignedIn = now;
+    // Nothing opened before stays on top of the login screen, or of the app after login.
+    _navigator.currentState?.popUntil((route) => route.isFirst);
     if (now) {
+      _profile.applyAccount(name: _auth.name, email: _auth.email);
       // ignore: unawaited_futures
       _catalog.loadMine(_auth.api);
     } else {
+      _profile.clearAccount();
       _catalog.clearMine();
     }
   }
@@ -111,6 +114,7 @@ class _BizgarhAppState extends State<BizgarhApp> {
           notifier: _catalog,
           child: MaterialApp(
             title: 'Bizgarh',
+            navigatorKey: _navigator,
             debugShowCheckedModeBanner: false,
             theme: light,
             darkTheme: light,
@@ -120,7 +124,7 @@ class _BizgarhAppState extends State<BizgarhApp> {
                     backgroundColor: BgColors.canvas,
                     body: Center(child: CircularProgressIndicator()),
                   )
-                : const AppShell(),
+                : const LoginGate(),
             builder: (context, child) {
               return ColoredBox(
                 color: BgColors.canvas,
@@ -132,4 +136,13 @@ class _BizgarhAppState extends State<BizgarhApp> {
       ),
     );
   }
+}
+
+/// The app opens only for a signed-in account; everyone else gets the login screen.
+class LoginGate extends StatelessWidget {
+  const LoginGate({super.key});
+
+  @override
+  Widget build(BuildContext context) =>
+      AuthScope.of(context).isSignedIn ? const AppShell() : const AuthScreen();
 }
