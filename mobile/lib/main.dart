@@ -4,13 +4,16 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'data/play_store.dart';
 import 'data/site_api.dart';
 import 'screens/auth_screen.dart';
 import 'screens/shell.dart';
 import 'state/auth_state.dart';
 import 'state/catalog_state.dart';
+import 'state/payment_state.dart';
 import 'state/profile_state.dart';
 import 'theme/app_theme.dart';
+import 'theme/bg_text.dart';
 import 'theme/colors.dart';
 
 void main() {
@@ -39,10 +42,13 @@ void main() {
 }
 
 class BizgarhApp extends StatefulWidget {
-  const BizgarhApp({super.key, this.api});
+  const BizgarhApp({super.key, this.api, this.store});
 
   /// Tests pass a fake site; the app uses the real one.
   final SiteApi? api;
+
+  /// Tests pass a fake Google Play; without one, tests have no store.
+  final PlayStore? store;
 
   @override
   State<BizgarhApp> createState() => _BizgarhAppState();
@@ -53,7 +59,9 @@ class _BizgarhAppState extends State<BizgarhApp> with WidgetsBindingObserver {
   bool _wasSignedIn = false;
   final ProfileState _profile = ProfileState();
   late final CatalogState _catalog;
+  late final PaymentState _payments;
   final _navigator = GlobalKey<NavigatorState>();
+  final _messenger = GlobalKey<ScaffoldMessengerState>();
   bool _booting = true;
   DateTime _catalogAt = DateTime.now();
 
@@ -65,8 +73,29 @@ class _BizgarhAppState extends State<BizgarhApp> with WidgetsBindingObserver {
         WidgetsBinding.instance.runtimeType.toString().contains('Test');
     _catalog = CatalogState(autoRefresh: !inTest)
       ..onSignedOut = _auth.sessionExpired;
+    final onAndroid = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+    _payments = PaymentState(
+      site: _auth.api,
+      store: widget.store ?? (onAndroid && !inTest ? GooglePlayStore() : null),
+      signedIn: () => _auth.isSignedIn,
+      owns: _catalog.owns,
+      onOpened: () => _catalog.loadMine(_auth.api),
+      onSignedOut: _auth.sessionExpired,
+      tell: _tell,
+    );
     WidgetsBinding.instance.addObserver(this);
     _boot();
+  }
+
+  void _tell(String text) {
+    _messenger.currentState
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 6),
+          content: Text(text, style: bgText(fontWeight: FontWeight.w600, color: Colors.white)),
+        ),
+      );
   }
 
   Future<void> _boot() async {
@@ -86,6 +115,8 @@ class _BizgarhAppState extends State<BizgarhApp> with WidgetsBindingObserver {
     if (_auth.isSignedIn) {
       // ignore: unawaited_futures
       _catalog.loadMine(_auth.api);
+      // ignore: unawaited_futures
+      _payments.checkUnfinished();
     }
     final now = DateTime.now();
     if (_catalog.autoRefresh && now.difference(_catalogAt).inMinutes >= 5) {
@@ -111,7 +142,7 @@ class _BizgarhAppState extends State<BizgarhApp> with WidgetsBindingObserver {
         createdAt: _auth.createdAt,
       );
       // ignore: unawaited_futures
-      _catalog.loadMine(_auth.api);
+      _catalog.loadMine(_auth.api).then((_) => _payments.checkUnfinished());
     } else {
       _profile.clearAccount();
       _catalog.clearMine();
@@ -122,6 +153,7 @@ class _BizgarhAppState extends State<BizgarhApp> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _auth.removeListener(_authChanged);
+    _payments.dispose();
     _auth.dispose();
     _profile.dispose();
     _catalog.dispose();
@@ -138,9 +170,12 @@ class _BizgarhAppState extends State<BizgarhApp> with WidgetsBindingObserver {
         notifier: _profile,
         child: CatalogScope(
           notifier: _catalog,
-          child: MaterialApp(
+          child: PaymentScope(
+            notifier: _payments,
+            child: MaterialApp(
             title: 'Bizgarh',
             navigatorKey: _navigator,
+            scaffoldMessengerKey: _messenger,
             debugShowCheckedModeBanner: false,
             theme: light,
             darkTheme: light,
@@ -157,6 +192,7 @@ class _BizgarhAppState extends State<BizgarhApp> with WidgetsBindingObserver {
                 child: child ?? const SizedBox.shrink(),
               );
             },
+          ),
           ),
         ),
       ),

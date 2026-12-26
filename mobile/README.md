@@ -15,7 +15,9 @@ Sample catalog mirrors titles and mentors from the site’s `js/app.js` course l
 
 ## Prerequisites
 
-- [Flutter](https://docs.flutter.dev/get-started/install) **3.24+** (stable)
+- [Flutter](https://docs.flutter.dev/get-started/install) **3.50.4** (stable); older versions cannot build the app since 1.1.25
+- JDK **21** for the Android release build (17 stops at the lint step)
+- Android SDK platform 36, build-tools 36.0.0, NDK 28.2.13676358
 - Xcode (iOS) and/or Android Studio / SDK (Android)
 - `flutter doctor` should report a usable device or simulator
 
