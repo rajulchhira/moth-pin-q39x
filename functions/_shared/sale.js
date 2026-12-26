@@ -27,7 +27,7 @@ function saleError(message, status) {
 
 /**
  * @param env  Pages env (SALES KV)
- * @param p    { orderId, paymentId, email?, name?, courseId?, order? (already-fetched Razorpay order) }
+ * @param p    { orderId, paymentId, email?, name?, courseId?, order? (already-fetched Razorpay order), method? ("google_play") }
  * @returns    { doc, courseId, email, amount }
  */
 export async function recordVerifiedSale(env, p) {
@@ -91,8 +91,8 @@ export async function recordVerifiedSale(env, p) {
     paid,
     discount: 0,
     creatorEmail: "",
-    source: "razorpay",
-    method: "razorpay",
+    source: p.method || "razorpay",
+    method: p.method || "razorpay",
     tx: paymentId,
     paymentId,
     at

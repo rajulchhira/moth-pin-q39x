@@ -2,6 +2,7 @@
 /captures/
 GeneratedPluginRegistrant.java
 /.gradle
+/.kotlin
 /gradlew
 /gradlew.bat
 gradle-wrapper.jar

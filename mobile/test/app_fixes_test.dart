@@ -142,7 +142,7 @@ void main() {
     await _tab(t, 'Search');
     await t.tap(find.text('Slingshot: The 5-Minute Trading Edge').hitTestable().first);
     await _settle(t);
-    expect(find.text('Enroll · ₹449'), findsOneWidget);
+    expect(find.text('Buy'), findsOneWidget);
     site.owned = true;
     for (final s in [
       AppLifecycleState.inactive,

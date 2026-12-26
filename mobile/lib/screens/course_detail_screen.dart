@@ -5,18 +5,36 @@ import '../data/sample_data.dart';
 import '../models/course.dart';
 import '../state/auth_state.dart';
 import '../state/catalog_state.dart';
+import '../state/payment_state.dart';
 import '../theme/bg_text.dart';
 import '../theme/colors.dart';
 import '../widgets/course_card.dart';
 import 'auth_screen.dart';
 
 /// Lightweight classroom page — mirrors site course detail essentials.
-class CourseDetailScreen extends StatelessWidget {
+class CourseDetailScreen extends StatefulWidget {
   const CourseDetailScreen({super.key, required this.course});
 
   final Course course;
 
-  /// Buying and watching happen on www.bizgarh.com (the same account works there).
+  @override
+  State<CourseDetailScreen> createState() => _CourseDetailScreenState();
+}
+
+class _CourseDetailScreenState extends State<CourseDetailScreen> {
+  Course get course => widget.course;
+
+  @override
+  void initState() {
+    super.initState();
+    if (course.price > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) PaymentScope.read(context).loadPrice(course.id);
+      });
+    }
+  }
+
+  /// Lessons play on www.bizgarh.com (the same account works there); so do free enrolments.
   Future<void> _openOnWebsite(BuildContext context) async {
     final origin = CatalogScope.read(context).origin;
     final uri = Uri.parse('$origin/course?id=${Uri.encodeComponent(course.id)}');
@@ -53,11 +71,16 @@ class CourseDetailScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final auth = AuthScope.of(context);
     final catalog = CatalogScope.of(context);
+    final payments = PaymentScope.of(context);
     final enrolled = auth.isSignedIn
         ? catalog.enrolled().where((e) => e.course.id == course.id).toList(growable: false)
         : const <EnrolledCourse>[];
     final owned = enrolled.isNotEmpty;
     final progress = owned ? enrolled.first.progress : 0.0;
+    final free = course.price <= 0;
+    // What Google Play will really charge, GST and fees included.
+    final playPrice = payments.priceOf(course.id);
+    final busy = payments.buying != null;
     final liveRooms =
         course.communityRooms.where((r) => r.live && r.url.isNotEmpty).toList();
     final communityUnlocked = course.communityOpen || owned;
@@ -128,7 +151,7 @@ class CourseDetailScreen extends StatelessWidget {
           Row(
             children: [
               Text(
-                '₹${course.price}',
+                !owned && playPrice != null ? playPrice : '₹${course.price}',
                 style: bgText(
                   fontWeight: FontWeight.w800,
                   fontSize: 22,
@@ -149,16 +172,21 @@ class CourseDetailScreen extends StatelessWidget {
           ),
           const SizedBox(height: 14),
           FilledButton(
-            onPressed: () async {
+            onPressed: busy && !owned ? null : () async {
               if (!auth.isSignedIn) {
                 await openAuthScreen(context);
                 return;
               }
               if (!context.mounted) return;
-              await _openOnWebsite(context);
+              if (owned || free) {
+                await _openOnWebsite(context);
+              } else {
+                await payments.buy(course.id);
+              }
             },
             style: FilledButton.styleFrom(
               backgroundColor: BgColors.indigo,
+              disabledBackgroundColor: BgColors.indigo.withOpacity(0.55),
               foregroundColor: Colors.white,
               minimumSize: const Size.fromHeight(48),
               shape: RoundedRectangleBorder(
@@ -170,7 +198,13 @@ class CourseDetailScreen extends StatelessWidget {
                   ? 'Sign in to enroll'
                   : owned
                       ? (progress >= 1 ? 'Review classroom' : 'Continue')
-                      : 'Enroll · ₹${course.price}',
+                      : free
+                          ? 'Enroll for free'
+                          : busy
+                              ? 'Please wait…'
+                              : playPrice != null
+                                  ? 'Buy · $playPrice'
+                                  : 'Buy',
               style: bgText(fontWeight: FontWeight.w800, color: Colors.white),
             ),
           ),
@@ -180,7 +214,9 @@ class CourseDetailScreen extends StatelessWidget {
               child: Text(
                 owned
                     ? 'Lessons play on www.bizgarh.com — log in there with this same account.'
-                    : 'Opens www.bizgarh.com to enroll — use this same account there.',
+                    : free
+                        ? 'Opens www.bizgarh.com to enroll — use this same account there.'
+                        : 'Pay safely with Google Play. GST and all fees are included in the price shown there.',
                 textAlign: TextAlign.center,
                 style: bgText(fontWeight: FontWeight.w600, fontSize: 12, color: BgColors.muted),
               ),
