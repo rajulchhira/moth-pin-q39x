@@ -81,6 +81,14 @@ Future<void> _tab(WidgetTester t, String name) async {
   await _settle(t);
 }
 
+/// Account deletion is at the end of Edit Profile.
+Future<void> _openDelete(WidgetTester t) async {
+  await _tap(t, 'Edit Profile');
+  await t.dragUntilVisible(find.text('Delete account'), find.byType(ListView).last, const Offset(0, -250));
+  await _settle(t);
+  await _tap(t, 'Delete account');
+}
+
 Future<void> _saveProfile(WidgetTester t) async {
   await t.dragUntilVisible(find.text('Save changes'), find.byType(ListView).last, const Offset(0, -250));
   // The list takes no taps while it is still moving.
@@ -204,7 +212,9 @@ void main() {
     final site = _Site();
     await _open(t, site);
     await _tab(t, 'Profile');
-    await _tap(t, 'Delete account');
+    expect(find.text('Sign out', skipOffstage: false), findsOneWidget);
+    expect(find.text('Delete account', skipOffstage: false), findsNothing);
+    await _openDelete(t);
     await t.enterText(find.byType(TextField).first, '9876543210');
     await _tap(t, 'Request account deletion');
     expect(site.calls, isNot(contains('/api/support')));
@@ -414,8 +424,10 @@ void main() {
       for (final tab in ['Search', 'My Learning', 'Profile']) {
         await _tab(t, tab);
       }
-      await _tap(t, 'Delete account');
+      await _openDelete(t);
       expect(find.text('Request account deletion', skipOffstage: false), findsOneWidget);
+      await t.binding.handlePopRoute();
+      await _settle(t);
       await t.binding.handlePopRoute();
       await _settle(t);
       await _tab(t, 'Search');

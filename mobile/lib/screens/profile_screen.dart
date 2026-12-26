@@ -196,13 +196,6 @@ class ProfileScreen extends StatelessWidget {
                   'Sign in',
                   onTap: () => openAuthScreen(context),
                 ),
-              if (auth.isSignedIn)
-                _SettingsRowData(
-                  Icons.delete_outline_rounded,
-                  'Delete account',
-                  danger: true,
-                  onTap: () => _open(context, const SupportScreen(deleteAccount: true)),
-                ),
             ],
           ),
           const SizedBox(height: 22),
@@ -745,6 +738,20 @@ class _EditProfileScreenState extends State<_EditProfileScreen> {
                   child: Text(
                     _saving ? 'Saving…' : 'Save changes',
                     style: bgText(fontWeight: FontWeight.w800),
+                  ),
+                ),
+                // Kept away from Sign out and from Save, so nobody taps it by accident.
+                const SizedBox(height: 36),
+                const Divider(color: BgColors.line),
+                const SizedBox(height: 8),
+                Center(
+                  child: TextButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(builder: (_) => const SupportScreen(deleteAccount: true)),
+                    ),
+                    style: TextButton.styleFrom(foregroundColor: BgColors.magenta),
+                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                    label: Text('Delete account', style: bgText(fontWeight: FontWeight.w700, fontSize: 13, color: BgColors.magenta)),
                   ),
                 ),
               ],
