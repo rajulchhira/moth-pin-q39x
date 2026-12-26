@@ -66,12 +66,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1700));
   }
 
-  Future<void> signInDemo(WidgetTester tester) async {
-    await tester.tap(find.text('Profile'));
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.text('Sign in').hitTestable().first);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
+  /// Logs in on the first screen; ends on Profile, or on Home with [openProfile] false.
+  Future<void> signInDemo(WidgetTester tester, {bool openProfile = true}) async {
     expect(find.text('Welcome back'), findsOneWidget);
     final fields = find.byType(TextField);
     expect(fields, findsWidgets);
@@ -82,14 +78,50 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Login'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump(const Duration(milliseconds: 1700));
+    expect(find.text('Welcome back, Ritesh'), findsOneWidget);
+    if (!openProfile) return;
+    await tester.tap(find.text('Profile'));
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Ritesh Kulkarni'), findsWidgets);
   }
 
+  testWidgets('Signed out, the app shows only the login screen', (tester) async {
+    await pumpApp(tester);
+    expect(find.text('Welcome back'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Login'), findsOneWidget);
+    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.text('Popular Categories'), findsNothing);
+    expect(find.byType(BackButton), findsNothing);
+  });
+
+  testWidgets('Sign out goes back to the login screen', (tester) async {
+    await pumpApp(tester);
+    await signInDemo(tester);
+    await tester.ensureVisible(find.text('Sign out'));
+    await tester.pump();
+    await tester.tap(find.text('Sign out'));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.text('Welcome back'), findsOneWidget);
+    expect(find.byType(NavigationBar), findsNothing);
+  });
+
+  testWidgets('A saved login opens the app directly', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'bizgarh_session_email': _email,
+      'bizgarh_session_name': 'Ritesh Kulkarni',
+      'bizgarh_session_server': true,
+    });
+    await pumpApp(tester);
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.text('Welcome back, Ritesh'), findsOneWidget);
+  });
+
   testWidgets('Bizgarh shell shows Home brand and bottom tabs', (tester) async {
     await pumpApp(tester);
+    await signInDemo(tester, openProfile: false);
 
     expect(find.text('Bizgarh'), findsWidgets);
-    expect(find.text('Welcome!'), findsOneWidget);
     expect(find.textContaining('Learn from the journey'), findsOneWidget);
     expect(find.text('Popular Categories'), findsOneWidget);
     expect(find.text('Stock Market Investing'), findsOneWidget);
@@ -123,16 +155,15 @@ void main() {
 
     await tester.tap(find.text('My Learning').last);
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.textContaining('signed out'), findsOneWidget);
+    expect(find.textContaining('signed out'), findsNothing);
 
     await tester.tap(find.text('Profile'));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('Welcome to Bizgarh'), findsOneWidget);
     expect(find.text('Settings'), findsOneWidget);
     expect(find.text('Saved item'), findsNothing);
     expect(find.text('Frequently asked questions'), findsNothing);
     expect(find.text('Help & FAQs'), findsOneWidget);
-    expect(find.text('Sign in'), findsWidgets);
+    expect(find.text('Sign in'), findsNothing);
   });
 
   testWidgets('Login with demo credentials opens signed-in profile',
@@ -145,6 +176,7 @@ void main() {
   testWidgets('Hero Explore courses scrolls to Most popular courses',
       (tester) async {
     await pumpApp(tester);
+    await signInDemo(tester, openProfile: false);
 
     await tester.tap(find.text('Explore courses'));
     await tester.pump();
@@ -162,6 +194,7 @@ void main() {
   testWidgets('Hero Live rooms scrolls to Upcoming live classes',
       (tester) async {
     await pumpApp(tester);
+    await signInDemo(tester, openProfile: false);
 
     await tester.tap(find.text('Live rooms'));
     await tester.pump();
@@ -178,6 +211,7 @@ void main() {
 
   testWidgets('Search shows Slingshot as the only classroom', (tester) async {
     await pumpApp(tester);
+    await signInDemo(tester, openProfile: false);
     await tester.tap(find.text('Search'));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Courses, mentors, options…'), findsOneWidget);
@@ -252,8 +286,7 @@ void main() {
 
   testWidgets('Profile Help & FAQs opens FAQ list', (tester) async {
     await pumpApp(tester);
-    await tester.tap(find.text('Profile'));
-    await tester.pump(const Duration(milliseconds: 300));
+    await signInDemo(tester);
     await tester.tap(find.text('Help & FAQs').hitTestable());
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
@@ -262,11 +295,6 @@ void main() {
 
   testWidgets('Wrong password shows the error and stays signed out', (tester) async {
     await pumpApp(tester);
-    await tester.tap(find.text('Profile'));
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.text('Sign in').hitTestable().first);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
     final fields = find.byType(TextField);
     await tester.enterText(fields.at(0), _email);
     await tester.enterText(fields.at(1), 'nope');
@@ -281,11 +309,6 @@ void main() {
       (tester) async {
     final calls = <String>[];
     await pumpApp(tester, site: fakeSite(calls: calls));
-    await tester.tap(find.text('Profile'));
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.text('Sign in').hitTestable().first);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
     await tester.ensureVisible(find.text('Create account'));
     await tester.pump();
     await tester.tap(find.text('Create account'));
@@ -311,6 +334,9 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Verify & continue'));
     await tester.pump(const Duration(milliseconds: 600));
     expect(calls, contains('POST /api/auth/register'));
+    await tester.pump(const Duration(milliseconds: 1700));
+    await tester.tap(find.text('Profile'));
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Asha Rao'), findsWidgets);
     expect(find.text('Sign out'), findsOneWidget);
   });
