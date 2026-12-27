@@ -133,6 +133,13 @@ export function isPaidOrder(o) {
  * Public learner counts from the commerce ledger.
  * Unique emails per courseId from PAID (non-refunded) orders + enrolls.
  */
+/** Same figures as INSTRUCTOR_LEARNERS_TAUGHT in js/app.js; the app reads them from here. */
+export const INSTRUCTOR_LEARNERS_TAUGHT = {
+  "rehan-khan": { base: 480012, from: 12 },
+  "anand-basu": { base: 2003104, from: 0 },
+  "sheliee-soni": { base: 105010, from: 0 }
+};
+
 export function learnerCountsFromDoc(doc) {
   const byCourse = new Map();
   const allEmails = new Set();

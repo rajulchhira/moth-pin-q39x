@@ -298,7 +298,7 @@ void main() {
                 {'id': 'x2', 'title': 'Old batch', 'instructor': 'Anand Basu', 'offlineLearners': '1,250'},
               ],
             },
-          '/api/catalog/commerce' => {'ok': true, 'counts': {'slingshot': 12, 'x2': 4}},
+          '/api/catalog/commerce' => {'ok': true, 'counts': {'slingshot': 13, 'x2': 4}},
           _ => {
               'ok': true,
               'webinars': [
@@ -309,13 +309,13 @@ void main() {
     final catalog = CatalogState(api: CatalogApi(getJson: (p) async => answer(p)), autoRefresh: false);
     expect(catalog.byId('slingshot')!.learners, '');
     await catalog.refresh();
-    expect(catalog.byId('slingshot')!.learners, '12');
+    expect(catalog.byId('slingshot')!.learners, '13');
     expect(catalog.byId('x1')!.learners, 'New');
     expect(catalog.byId('x2')!.learners, '1,254');
     expect({for (final m in catalog.mentors) m.name: m.learners}, {
-      'Rehan Khan': '15,001+',
+      'Rehan Khan': '4,80,013+',
       'Someone': '',
-      'Anand Basu': '2,00,204+',
+      'Anand Basu': '20,03,108+',
     });
     expect(catalog.search(query: '', category: 'trending'), hasLength(3));
     expect(catalog.upcomingLive.single.listPrice, 0);
@@ -323,7 +323,7 @@ void main() {
 
     final next = CatalogState(autoRefresh: false); // the figures are kept for the next start
     await next.boot();
-    expect(next.byId('slingshot')!.learners, '12');
+    expect(next.byId('slingshot')!.learners, '13');
   });
 
   testWidgets('A live class card opens the class, also with large text', (t) async {
@@ -394,10 +394,22 @@ void main() {
     // Changed in Control: shown instead of the picture that came with the app.
     expect((rehan.photo! as NetworkImage).url, 'https://www.bizgarh.com/img/new.jpg');
     expect(rehan.title, 'Full Time Trader');
-    expect(anand.learners, '2,00,200+');
+    expect(anand.learners, '20,03,104+');
     expect(anand.title, 'Full Time Trader');
     expect(anand.photo, isA<MemoryImage>());
     expect((later.photo! as NetworkImage).url, 'https://www.bizgarh.com/img/a.png');
+
+    // The site's own starting figures count, so they can change without a new app.
+    final figures = CatalogState(
+      autoRefresh: false,
+      api: CatalogApi(getJson: (p) async => p == '/api/catalog/commerce'
+          ? {'ok': true, 'counts': {'slingshot': 7}, 'taught': {'rehan-khan': {'base': 900, 'from': 5}}}
+          : {'ok': true}),
+    );
+    await figures.refresh();
+    expect(figures.mentors.first.learners, '902+');
+    SharedPreferences.setMockInitialValues({});
+    await catalog.refresh();
 
     // Nothing changed on the website: only the short question is asked.
     asked.clear();
