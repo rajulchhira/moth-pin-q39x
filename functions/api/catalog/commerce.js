@@ -28,6 +28,7 @@ import {
   catalogCourseIdsForTestAccess,
   emptyCommerceDoc,
   importDigestsIntoCommerce,
+  INSTRUCTOR_LEARNERS_TAUGHT,
   isTestAccessEmail,
   learnerCountsFromDoc,
   mergeWriteCommerceDoc,
@@ -163,6 +164,7 @@ async function handler(event) {
           parseError: error || null,
           updatedAt: doc?.updatedAt || null,
           counts: stats.counts,
+          taught: INSTRUCTOR_LEARNERS_TAUGHT,
           totalLearners: stats.totalLearners,
           courseCount: stats.courseCount
         });

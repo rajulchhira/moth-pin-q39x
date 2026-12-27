@@ -23,11 +23,14 @@ class CatalogState extends ChangeNotifier {
   static const _expertsKey = 'bizgarh.catalog.experts.v1';
   static const _countsKey = 'bizgarh.catalog.learnerCounts.v1';
 
-  /// Same starting figures as INSTRUCTOR_LEARNERS_TAUGHT in the website's js/app.js:
+  static const _taughtKey = 'bizgarh.catalog.learnersTaught.v1';
+
+  /// Starting figures, used until the site's own (`taught`, with the learner counts) are here:
   /// `base` is what showed when `from` learners were enrolled; each one after that adds one.
-  static const _learnersTaught = <String, ({int base, int from})>{
-    'rehan khan': (base: 15000, from: 11),
-    'anand basu': (base: 200200, from: 0),
+  Map<String, ({int base, int from})> _learnersTaught = const {
+    'rehan-khan': (base: 480012, from: 12),
+    'anand-basu': (base: 2003104, from: 0),
+    'sheliee-soni': (base: 105010, from: 0),
   };
 
   final CatalogApi _api;
@@ -262,8 +265,10 @@ class CatalogState extends ChangeNotifier {
       final doc = await _api.fetchLearnerCounts();
       if (doc['ok'] == false || doc['counts'] is! Map) return true;
       _counts = _readCounts(doc['counts'] as Map);
+      _readTaught(doc['taught']);
       _applyCounts();
       final prefs = await SharedPreferences.getInstance();
+      if (doc['taught'] is Map) await prefs.setString(_taughtKey, jsonEncode(doc['taught']));
       await prefs.setString(_countsKey, jsonEncode(_counts));
       return true;
     } catch (err) {
@@ -295,6 +300,15 @@ class CatalogState extends ChangeNotifier {
     _pages = {for (final (m, _) in all) m.name.toLowerCase(): m};
     _experts = [for (final (m, shown) in all) if (shown) m];
     _applyCounts();
+  }
+
+  void _readTaught(Object? raw) {
+    if (raw is! Map) return;
+    int number(Object? v) => v is num ? v.toInt() : 0;
+    _learnersTaught = {
+      for (final e in raw.entries)
+        if (e.value is Map) '${e.key}': (base: number(e.value['base']), from: number(e.value['from'])),
+    };
   }
 
   static Map<String, int> _readCounts(Map raw) => {
@@ -336,7 +350,7 @@ class CatalogState extends ChangeNotifier {
 
   String _taughtBy(String name) {
     final theirs = _courses.where((c) => c.instructor == name);
-    final start = _learnersTaught[name.trim().toLowerCase()];
+    final start = _learnersTaught[name.trim().toLowerCase().replaceAll(RegExp('[^a-z0-9]+'), '-')];
     if (start != null) {
       final live = theirs.fold<int>(0, (n, c) => n + (_counts?[c.id] ?? 0));
       final more = live > start.from ? live - start.from : 0;
@@ -391,6 +405,7 @@ class CatalogState extends ChangeNotifier {
   Future<void> _restoreCache() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      _readTaught(jsonDecode(prefs.getString(_taughtKey) ?? 'null'));
       final counts = jsonDecode(prefs.getString(_countsKey) ?? 'null');
       if (counts is Map) {
         _counts = _readCounts(counts);

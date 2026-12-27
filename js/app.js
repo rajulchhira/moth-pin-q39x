@@ -3952,11 +3952,14 @@ function instructorBySlug(slug) {
   return stock || null;
 }
 /* desk371: "Learners taught" starting figures set at the owner's request. `base` is what showed when
- * `from` learners were enrolled; every enrolment after that adds one (12 enrolled -> 15,001+).
+ * `from` learners were enrolled; every enrolment in their courses after that adds one.
+ * Same figures as INSTRUCTOR_LEARNERS_TAUGHT in functions/_shared/commerce.js, which the app reads.
  * Only these instructors; everyone else, and course learner counts, stay purely live. */
 const INSTRUCTOR_LEARNERS_TAUGHT = {
-  "rehan-khan": { base: 15000, from: 11 },
-  "anand-basu": { base: 200200, from: 0 } // desk372
+  // desk409
+  "rehan-khan": { base: 480012, from: 12 },
+  "anand-basu": { base: 2003104, from: 0 },
+  "sheliee-soni": { base: 105010, from: 0 }
 };
 function instructorLearnersTaught(slug, courses) {
   const start = INSTRUCTOR_LEARNERS_TAUGHT[slug];
@@ -14158,4 +14161,4 @@ else setTimeout(startPublicBootThenReveal, 0);
 /* cache-bust desk381: uploads survive a sleeping phone, resume, and use the Mumbai address */
 /* cache-bust desk382: uploads go on with the screen off */
 /* cache-bust desk389: no GST / platform fee line under the course price; the breakdown shows at payment */
-/* cache-bust desk404: a page opened from the app sends paid purchases back to the app */
+/* cache-bust desk409: learners taught figures */
