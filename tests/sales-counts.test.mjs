@@ -308,3 +308,22 @@ test("AdminCore.scope.students filters demo learners, team hide-count emails, an
   assert.equal(AdminCore.isPurgeableDemoEmail("anandbasu.official@gmail.com"), false, "anandbasu must not be purged from localStorage");
 });
 
+test("CRM Total Revenue cards show the exact 50% share, not a rounded K figure (desk412)", () => {
+  const src = fs.readFileSync(path.join(REPO_ROOT, "js/creator-crm.js"), "utf8").replace(/\r\n/g, "\n");
+  assert.equal(src.match(/<b>\$\{inrFull\(m\.revenue\)\}<\/b>/g).length, 2, "dashboard and analytics cards");
+  assert.doesNotMatch(src, /inrCompact\(m\.revenue\)/);
+  const pick = (re) => { const m = src.match(re); assert.ok(m, String(re)); return m[0]; };
+  const code = [
+    pick(/const CREATOR_REVENUE_SHARE = .*;/), pick(/const money2 = .*;/),
+    ...["orderCourseRevenue", "creatorShareOf", "sumCreatorShare", "inrFull"].map((f) => pick(new RegExp("function " + f + "\\([\\s\\S]*?\\n  \\}")))
+  ].join("\n");
+  const show = vm.runInNewContext("(function () {" + code + "\nreturn (orders) => inrFull(sumCreatorShare(orders)); })()");
+  const sales = (n) => Array.from({ length: n }, () => ({ net: 449 }));
+  assert.equal(show(sales(11)), "\u20b92,469.50");
+  assert.equal(show(sales(6)), "\u20b91,347");
+  assert.equal(show([]), "\u20b90");
+  for (const page of ["control.html", "creator.html"]) {
+    const html = fs.readFileSync(path.join(REPO_ROOT, page), "utf8");
+    assert.match(html, /\/js\/creator-crm\.js\?v=desk412/, page);
+  }
+});

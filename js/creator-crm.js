@@ -4227,7 +4227,7 @@
           </article>
           <article class="crm-metric">
             <div class="crm-metric-head"><span>Total Revenue</span><div class="crm-metric-ico cyan">${icon("wallet")}</div></div>
-            <b>${inrCompact(m.revenue)}</b>
+            <b>${inrFull(m.revenue)}</b>
             <div class="crm-metric-foot">${deltaHTML(m.revenueDelta)}${sparkSVG(m.sparks.revenue, "#67e8f9")}</div>
           </article>
         </div>
@@ -5547,7 +5547,7 @@
           <div class="crm-metrics crm-analytics-metrics crm-analytics-metrics-2">
             <article class="crm-metric crm-analytics-card">
               <div class="crm-metric-head"><span>Total Revenue</span><div class="crm-metric-ico cyan">${icon("wallet")}</div></div>
-              <b>${inrCompact(m.revenue)}</b>
+              <b>${inrFull(m.revenue)}</b>
               <div class="crm-metric-foot">${deltaHTML(m.revenueDelta)}${sparkSVG(m.sparks.revenue, "#67e8f9")}</div>
               <div class="crm-chart-wrap crm-chart-mini">${lineChartSVG(b.totalRevenueSeries, { color: "#38bdf8", label: "Total revenue", h: 120 })}</div>
               <button type="button" class="crm-view-detail" data-crm-sheet="total-revenue">View detail</button>
@@ -6742,3 +6742,4 @@
 /* cache-bust desk397: no "Approved from / by" line under the title; the Approved badge says it */
 /* cache-bust desk398: Approval & Review can complete a video without Client Review */
 /* cache-bust desk399: steady recording uploads on phones */
+/* cache-bust desk412: Total Revenue cards show the exact amount (₹2,469.50), not ₹2.5K */
