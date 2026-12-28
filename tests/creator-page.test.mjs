@@ -161,6 +161,7 @@ test("Sheliee's page /sheliee: her own links, photo and preview, same design as 
   assert.equal(body.name, "Sheliee Soni");
   assert.deepEqual(body.links, {
     telegram: "https://t.me/fxsheliiee",
+    instagram: "https://www.instagram.com/sheliee.fx",
     youtube: "https://www.youtube.com/@fx.sheliiee",
     facebook: "https://www.facebook.com/profile.php?id=61584588065076"
   });

@@ -35,6 +35,7 @@ const BUILT_IN = {
     photo: "/img/instructors/sheliee-soni.jpg?v=desk408",
     links: {
       telegram: "https://t.me/fxsheliiee",
+      instagram: "https://www.instagram.com/sheliee.fx",
       youtube: "https://www.youtube.com/@fx.sheliiee",
       facebook: "https://www.facebook.com/profile.php?id=61584588065076"
     }
