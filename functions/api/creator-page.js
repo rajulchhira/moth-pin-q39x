@@ -25,6 +25,19 @@ const BUILT_IN = {
       youtube: "https://www.youtube.com/@trading.house.official",
       facebook: "https://www.facebook.com/fxtrading.house.official"
     }
+  },
+  // desk411: /sheliee
+  "sheliee-soni": {
+    name: "Sheliee Soni",
+    tidyStats: true,
+    emails: [],
+    tagline: "Stock market content creator. Forex and Indian markets, explained in simple words.",
+    photo: "/img/instructors/sheliee-soni.jpg?v=desk408",
+    links: {
+      telegram: "https://t.me/fxsheliiee",
+      youtube: "https://www.youtube.com/@fx.sheliiee",
+      facebook: "https://www.facebook.com/profile.php?id=61584588065076"
+    }
   }
 };
 const STATIC_BANNERS = { slingshot: "/mobile/assets/courses/slingshot-banner.jpg" };
@@ -75,6 +88,17 @@ function linkFor(key, raw) {
   if (HANDLE_BASE[key] && /^[A-Za-z0-9._-]{2,60}$/.test(handle)) return HANDLE_BASE[key] + handle;
   if (key === "whatsapp" && /^\+?\d{10,15}$/.test(s.replace(/[\s-]/g, ""))) return "https://wa.me/" + s.replace(/\D/g, "");
   return "";
+}
+
+/** desk411: only for tidyStats pages. Control says "2 year +" and "0"; the chips read "2+ years in markets" and skip a zero. */
+function yearsText(raw) {
+  const s = String(raw || "").trim();
+  const m = s.match(/^(\d+(?:\.\d+)?)\s*(?:years?|yrs?)?\s*(\+?)$/i);
+  return m ? (Number(m[1]) ? m[1] + m[2] : "") : s.slice(0, 8);
+}
+function learnersText(raw) {
+  const s = String(raw || "").trim().slice(0, 12);
+  return /^0+\+?$/.test(s) ? "" : s;
 }
 
 function json(body, status, cacheable) {
@@ -198,7 +222,7 @@ async function build(env, slug) {
 
   const emails = new Set((builtIn ? builtIn.emails : []).map(norm));
   if (row.email) emails.add(norm(row.email));
-  const name = String(row.name || (slug === "rehan-khan" ? "Rehan Khan" : "")).trim();
+  const name = String(row.name || (slug === "rehan-khan" ? "Rehan Khan" : (builtIn && builtIn.name) || "")).trim();
   const staffRow = (Array.isArray(staffRes && staffRes.doc && staffRes.doc.staff) ? staffRes.doc.staff : [])
     .find((s) => s && emails.has(norm(s.email))) || {};
 
@@ -234,8 +258,8 @@ async function build(env, slug) {
       bio: String(row.bio || "").replace(/\s+/g, " ").trim().slice(0, 400),
       photo,
       stats: {
-        years: String(row.years || "").slice(0, 8),
-        learners: String(row.learners || "").slice(0, 12),
+        years: builtIn && builtIn.tidyStats ? yearsText(row.years) : String(row.years || "").slice(0, 8),
+        learners: builtIn && builtIn.tidyStats ? learnersText(row.learners) : String(row.learners || "").slice(0, 12),
         languages: Array.isArray(row.languages) ? row.languages.slice(0, 4).map((l) => String(l).slice(0, 20)) : []
       },
       links,
