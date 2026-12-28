@@ -5,8 +5,10 @@ import 'package:bizgarh_mobile/data/catalog_api.dart';
 import 'package:bizgarh_mobile/data/site_api.dart';
 import 'package:bizgarh_mobile/main.dart';
 import 'package:bizgarh_mobile/models/course.dart';
+import 'package:bizgarh_mobile/screens/course_detail_screen.dart';
 import 'package:bizgarh_mobile/state/auth_state.dart';
 import 'package:bizgarh_mobile/state/catalog_state.dart';
+import 'package:bizgarh_mobile/widgets/auto_marquee.dart';
 import 'package:bizgarh_mobile/widgets/popular_course_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -224,6 +226,76 @@ void main() {
     expect(sent['whatsapp'], '+919876543210');
     expect(sent['message'], contains('full account deletion'));
     expect(find.text('Request sent'), findsOneWidget);
+  });
+
+  testWidgets('An instructor page shows what is set in Control', (t) async {
+    final catalog = CatalogState(
+      autoRefresh: false,
+      api: CatalogApi(getJson: (p) async => switch (p) {
+            '/api/catalog/instructors' => {
+                'ok': true,
+                'edits': {
+                  'a': {
+                    'name': 'Anand Basu',
+                    'email': 'a@x.in',
+                    'hidden': false,
+                    'title': 'Full Time Trader',
+                    'years': '17+',
+                    'languages': ['Hindi', 'English'],
+                    'bio': 'Trading since 2009.',
+                    'quote': 'Size the risk.',
+                    'topRated': true,
+                    'pillars': [
+                      {'t': 'Risk on paper', 'd': 'Before the first click.'},
+                    ],
+                  },
+                },
+              },
+            '/api/catalog/staff' => {
+                'ok': true,
+                'roster': [
+                  {'email': 'a@x.in', 'role': 'subadmin', 'status': 'active'},
+                ],
+              },
+            _ => {'ok': true},
+          }),
+    );
+    SharedPreferences.setMockInitialValues({});
+    await catalog.refresh();
+    t.view.physicalSize = const Size(360, 1600);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(CatalogScope(
+      notifier: catalog,
+      child: MaterialApp(home: MentorDetailScreen(mentor: catalog.mentors.firstWhere((m) => m.name == 'Anand Basu'))),
+    ));
+    for (final text in ['Experience: 17+ years · Hindi, English', 'Trading since 2009.', 'Size the risk.', 'Risk on paper', 'Before the first click.', '★ Top rated mentor']) {
+      expect(find.text(text), findsOneWidget, reason: text);
+    }
+  });
+
+  testWidgets('Experts that arrive later join the moving row', (t) async {
+    Widget row(int n) => MaterialApp(
+          home: AutoMarquee(height: 100, itemCount: n, itemExtent: 168, itemBuilder: (_, i) => Text('Expert $i')),
+        );
+    double at() => t.state<ScrollableState>(find.byType(Scrollable).first).position.pixels;
+    Future<void> run() async {
+      for (var i = 0; i < 30; i++) {
+        await t.pump(const Duration(milliseconds: 20));
+      }
+    }
+
+    await t.pumpWidget(row(1));
+    await run();
+    expect(at(), 0);
+    await t.pumpWidget(row(4));
+    await t.pump();
+    final before = at();
+    await run();
+    expect(at(), greaterThan(before));
+    await t.pumpWidget(row(1));
+    await run();
+    expect(at(), 0);
   });
 
   testWidgets('Raise a ticket sends it to the desk', (t) async {

@@ -368,8 +368,16 @@ class MentorDetailScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final catalog = CatalogScope.of(context);
+    // The newest copy, so a change in Control shows while this page is open.
+    final mentor = catalog.mentors.firstWhere((m) => m.name == this.mentor.name, orElse: () => this.mentor);
     final accent = Color(mentor.accent);
-    final taught = CatalogScope.of(context)
+    final years = mentor.years.replaceAll(RegExp(r'^0$'), '');
+    final about = [
+      if (years.isNotEmpty) RegExp('[a-zA-Z]').hasMatch(years) ? 'Experience: $years' : 'Experience: $years years',
+      if (mentor.languages.isNotEmpty) mentor.languages.join(', '),
+    ].join(' · ');
+    final taught = catalog
         .courses
         .where((c) => c.instructor == mentor.name)
         .toList(growable: false);
@@ -425,6 +433,10 @@ class MentorDetailScreen extends StatelessWidget {
                         color: BgColors.muted,
                       ),
                     ),
+                    if (mentor.topRated) ...[
+                      const SizedBox(height: 6),
+                      Text('★ Top rated mentor', style: bgText(fontWeight: FontWeight.w800, fontSize: 12, color: BgColors.gold)),
+                    ],
                     if (mentor.learners.isNotEmpty) ...[
                       const SizedBox(height: 6),
                       Text(
@@ -462,6 +474,14 @@ class MentorDetailScreen extends StatelessWidget {
                 ),
             ],
           ),
+          if (about.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Text(about, style: bgText(fontWeight: FontWeight.w700, fontSize: 13, color: BgColors.muted)),
+          ],
+          if (mentor.bio.length > 1) ...[
+            const SizedBox(height: 10),
+            Text(mentor.bio, style: bgText(fontWeight: FontWeight.w600, fontSize: 14, height: 1.5)),
+          ],
           const SizedBox(height: 22),
           Text(
             'Classrooms',
@@ -492,6 +512,27 @@ class MentorDetailScreen extends StatelessWidget {
                 ),
               ),
             ),
+          if (mentor.quote.length > 1 || mentor.pillars.isNotEmpty) ...[
+            const SizedBox(height: 22),
+            Text('Teaching style', style: bgText(fontWeight: FontWeight.w800, fontSize: 18)),
+          ],
+          if (mentor.quote.length > 1) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(color: BgColors.indigoSoft, borderRadius: BorderRadius.circular(16)),
+              child: Text(
+                mentor.quote,
+                style: bgText(fontWeight: FontWeight.w700, fontSize: 14, height: 1.5, color: BgColors.indigoDark),
+              ),
+            ),
+          ],
+          for (final (head, line) in mentor.pillars) ...[
+            const SizedBox(height: 14),
+            if (head.isNotEmpty) Text(head, style: bgText(fontWeight: FontWeight.w800, fontSize: 14)),
+            if (line.isNotEmpty)
+              Text(line, style: bgText(fontWeight: FontWeight.w600, fontSize: 13, height: 1.45, color: BgColors.muted)),
+          ],
         ],
       ),
     );

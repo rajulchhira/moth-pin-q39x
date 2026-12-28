@@ -44,9 +44,7 @@ export const HIDDEN_COUNT_EMAILS = new Set([
 ]);
 
 /** Internal QA unlock-all accounts: every course unlocked; never persisted via commerce sanitize/KV sale writes. Subset of HIDDEN_COUNT_EMAILS. */
-export const TEST_ACCESS_EMAILS = new Set([
-  "saurabh.rajak.9@gmail.com"
-]);
+export const TEST_ACCESS_EMAILS = new Set([]);
 
 const RETIRED_PUBLIC_COURSE_IDS = new Set([
   "breakout", "income", "price-action", "opening-range", "long-term", "mf-guide", "sip",

@@ -155,6 +155,12 @@ class Mentor {
     required this.accent,
     this.photoAsset,
     this.photo,
+    this.bio = '',
+    this.years = '',
+    this.languages = const [],
+    this.quote = '',
+    this.pillars = const [],
+    this.topRated = false,
   });
 
   Mentor copyWith({required String learners, Mentor? page}) => Mentor(
@@ -166,6 +172,12 @@ class Mentor {
         accent: accent,
         photoAsset: photoAsset,
         photo: page?.photo ?? photo,
+        bio: page?.bio ?? bio,
+        years: page?.years ?? years,
+        languages: page?.languages ?? languages,
+        quote: page?.quote ?? quote,
+        pillars: page?.pillars ?? pillars,
+        topRated: page?.topRated ?? topRated,
       );
 
   /// The picture that came with the app, for when [photo] is missing or cannot load.
@@ -181,6 +193,13 @@ class Mentor {
   final String? photoAsset;
   /// As set in Control.
   final ImageProvider? photo;
+  final String bio;
+  final String years;
+  final List<String> languages;
+  final String quote;
+  /// How they teach: a heading and a line each.
+  final List<(String, String)> pillars;
+  final bool topRated;
 }
 
 class PopularCategory {

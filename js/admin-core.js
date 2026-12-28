@@ -281,9 +281,7 @@ const ADMIN_HIDDEN_COUNT_EMAILS = new Set([
 ]);
 
 /** Internal QA unlock-all accounts (subset of ADMIN_HIDDEN_COUNT_EMAILS). Stripped from local dedupe like server sanitize. */
-const ADMIN_TEST_ACCESS_EMAILS = new Set([
-  "saurabh.rajak.9@gmail.com"
-]);
+const ADMIN_TEST_ACCESS_EMAILS = new Set([]);
 
 AdminCore.TZ = "Asia/Kolkata";
 
@@ -2273,4 +2271,4 @@ window.commerceOnEnroll = commerceOnEnroll;
 /* cache-bust desk316: Lucky Studio dark-theme contrast (shared desk bump) */
 
 /* cache-bust desk316: Lucky Creators tiles (shared desk bump) */
-/* cache-bust desk366: staff saves never reset passwords or drop admins */
+/* cache-bust desk410: no unlock-all accounts */

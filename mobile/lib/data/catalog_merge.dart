@@ -355,16 +355,27 @@ abstract final class CatalogMerge {
       final name = '${e['name'] ?? ''}'.trim();
       final ticked = team[mail(e['email'])];
       if (name.isEmpty || ticked == null) continue;
-      final tags = [
-        if (e['tags'] is List)
-          for (final t in e['tags'] as List)
-            if ('$t'.trim().isNotEmpty) '$t'.trim(),
-      ];
+      String text(String key) => '${e[key] ?? ''}'.trim();
+      List<String> list(String key) => [
+            if (e[key] is List)
+              for (final t in e[key] as List)
+                if ('$t'.trim().isNotEmpty) '$t'.trim(),
+          ];
       out.add({
         'name': name,
-        'title': '${e['title'] ?? ''}'.trim(),
-        'tags': tags,
-        'photo': '${e['photo'] ?? ''}'.trim(),
+        'title': text('title'),
+        'tags': list('tags'),
+        'photo': text('photo'),
+        'bio': text('bio'),
+        'years': text('years'),
+        'languages': list('languages'),
+        'quote': text('quote'),
+        'pillars': [
+          if (e['pillars'] is List)
+            for (final p in e['pillars'] as List)
+              if (p is Map) ['${p['t'] ?? ''}'.trim(), '${p['d'] ?? ''}'.trim()],
+        ],
+        'topRated': e['topRated'] == true,
         'expert': ticked || e['hidden'] == false,
       });
     }
@@ -383,6 +394,12 @@ abstract final class CatalogMerge {
           accent: 0xFF4F46E5,
           photoAsset: SampleData.photoAssetForInstructor(name),
           photo: _photo('${row['photo']}', origin),
+          bio: '${row['bio'] ?? ''}',
+          years: '${row['years'] ?? ''}',
+          languages: [for (final l in row['languages'] as List? ?? const []) '$l'],
+          quote: '${row['quote'] ?? ''}',
+          pillars: [for (final p in row['pillars'] as List? ?? const []) ('${p[0]}', '${p[1]}')],
+          topRated: row['topRated'] == true,
     );
   }
 

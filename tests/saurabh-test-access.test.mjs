@@ -8,6 +8,7 @@ import "./cloudflare-sockets-loader.mjs";
 
 import {
   COMMERCE_KV_KEY,
+  TEST_ACCESS_EMAILS,
   appendCommerceSale,
   catalogCourseIdsForTestAccess,
   dedupeCommissions,
@@ -33,6 +34,36 @@ const REPO_ROOT = path.resolve(__dirname, "..");
 
 const TEST_EMAIL = "saurabh.rajak.9@gmail.com";
 const TEST_EMAIL_MIXED = "Saurabh.Rajak.9@Gmail.com";
+
+const listed = TEST_ACCESS_EMAILS.size;
+test("desk410: saurabh.rajak.9@gmail.com is an ordinary learner now", () => {
+  assert.equal(listed, 0);
+  const src = fs.readFileSync(path.join(REPO_ROOT, "js/app.js"), "utf8");
+  assert.match(src, /const TEST_ACCESS_EMAILS = \[\];/);
+  const fn = src.match(/^function rebuildEnrolledForCurrentUser\(\) \{[\s\S]*?^\}/m)[0];
+  const run = (mail, unlocked, ledger) => {
+    const ctx = {
+      ENROLL_KEY: "e", ALL_ENROLL_KEY: "all", COURSE_ACCESS_REVOKED: [TEST_EMAIL], out: unlocked,
+      normEmail: (e) => String(e || "").trim().toLowerCase(),
+      getUser: () => ({ email: mail }),
+      isTestAccessEmail: () => false,
+      isCourseAccessGrantAllEmail: () => false,
+      readList: () => ledger,
+      localStorage: { getItem: () => JSON.stringify(unlocked) }
+    };
+    ctx.setEnrolled = (ids) => { ctx.out = ids; };
+    vm.createContext(ctx);
+    vm.runInContext(fn + "\nrebuildEnrolledForCurrentUser();", ctx);
+    return Array.from(ctx.out);
+  };
+  const bought = [{ email: TEST_EMAIL, courseId: "bought" }];
+  assert.deepEqual(run(TEST_EMAIL_MIXED, ["slingshot"], []), [], "old unlocks are dropped");
+  assert.deepEqual(run(TEST_EMAIL_MIXED, ["slingshot"], bought), ["bought"], "a course they buy stays");
+  assert.deepEqual(run("other@gmail.com", ["slingshot"], []), ["slingshot"], "nobody else loses anything");
+});
+
+// The tests below check the unlock-all mechanism itself, for whoever is put on the list.
+TEST_ACCESS_EMAILS.add(TEST_EMAIL);
 
 function createMemoryKv(initial = {}) {
   const store = new Map(Object.entries(initial));
@@ -397,7 +428,6 @@ test("frontend app.js + drm.js unlock every current & future course for saurabh.
   ];
 
   // Verify exact wiring in js/app.js source
-  assert.match(appSrc, /const TEST_ACCESS_EMAILS = \[\s*"saurabh\.rajak\.9@gmail\.com"\s*\];/);
   assert.match(appSrc, /localStorage\.removeItem\(ENROLL_KEY\);/);
 
   // Build isolated harness loading the real grant/unlock/ledger helpers from js/app.js
@@ -423,6 +453,7 @@ test("frontend app.js + drm.js unlock every current & future course for saurabh.
     'const SUPER_ADMINS = [{ email: "rajulchhira1@gmail.com", name: "Rajul" }, { email: "bizgarh@gmail.com", name: "Bizgarh" }];',
     'const COURSE_ACCESS_GRANT_ALL = [{ email: "bizgarh@gmail.com", name: "Bizgarh" }];',
     'const TEST_ACCESS_EMAILS = ["saurabh.rajak.9@gmail.com"];',
+    'const COURSE_ACCESS_REVOKED = [];',
     grabFn(appSrc, "normEmail"),
     grabFn(appSrc, "isTestAccessEmail"),
     grabFn(appSrc, "isCourseAccessGrantAllEmail"),
