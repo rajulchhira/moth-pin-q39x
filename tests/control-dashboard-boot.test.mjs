@@ -188,7 +188,7 @@ test("control.html script bundle parses cleanly in shared global scope with zero
   }
 
   assert.ok(ctx.AdminCore, "AdminCore must be defined after loading js/admin-core.js");
-  assert.equal(ctx.AdminCore.isTestAccessEmail("saurabh.rajak.9@gmail.com"), true);
+  assert.equal(ctx.AdminCore.isTestAccessEmail("saurabh.rajak.9@gmail.com"), false);
   assert.equal(ctx.AdminCore.isDemoLearnerEmail("saurabh.rajak.9@gmail.com"), true);
   assert.equal(ctx.AdminCore.isHiddenCountEmail("rajulchhira1@gmail.com"), true);
   assert.equal(ctx.AdminCore.isHiddenCountEmail("bizgarh@gmail.com"), true);

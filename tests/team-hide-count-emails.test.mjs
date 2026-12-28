@@ -30,12 +30,12 @@ const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
 const TEAM = ["rajulchhira1@gmail.com", "bizgarh@gmail.com"];
 const ANAND = "anandbasu.official@gmail.com";
 
-test("shared HIDDEN_COUNT_EMAILS covers team + saurabh + anandbasu; TEST_ACCESS stays unlock-all subset only", () => {
+test("shared HIDDEN_COUNT_EMAILS covers team + saurabh + anandbasu; nobody has unlock-all access", () => {
   assert.equal(HIDDEN_COUNT_EMAILS.has("rajulchhira1@gmail.com"), true);
   assert.equal(HIDDEN_COUNT_EMAILS.has("bizgarh@gmail.com"), true);
   assert.equal(HIDDEN_COUNT_EMAILS.has("saurabh.rajak.9@gmail.com"), true);
   assert.equal(HIDDEN_COUNT_EMAILS.has(ANAND), true);
-  assert.equal(TEST_ACCESS_EMAILS.has("saurabh.rajak.9@gmail.com"), true);
+  assert.equal(TEST_ACCESS_EMAILS.has("saurabh.rajak.9@gmail.com"), false);
   assert.equal(TEST_ACCESS_EMAILS.has("rajulchhira1@gmail.com"), false);
   assert.equal(TEST_ACCESS_EMAILS.has("bizgarh@gmail.com"), false);
   assert.equal(TEST_ACCESS_EMAILS.has(ANAND), false);

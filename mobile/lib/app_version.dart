@@ -1,6 +1,6 @@
 /// Shown on Profile. Keep equal to `version:` in pubspec.yaml (a test checks it).
-const appVersion = '1.1.29';
+const appVersion = '1.1.30';
 
 /// Which change this app was built from, also on Profile: a build of old code shows an old one
 /// even when its number was raised.
-const appBuild = 'desk409';
+const appBuild = 'desk410';

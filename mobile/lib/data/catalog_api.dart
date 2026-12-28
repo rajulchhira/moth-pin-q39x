@@ -48,6 +48,8 @@ class CatalogApi {
     final owned = _client == null;
     try {
       final req = await client.openUrl(body == null ? 'GET' : 'POST', uri);
+      // Before the body: nothing about the request may change once writing starts.
+      req.followRedirects = true;
       req.headers.set(HttpHeaders.acceptHeader, 'application/json');
       if (body != null) {
         // The site answers this only to its own pages; this app is one of them.
@@ -55,7 +57,6 @@ class CatalogApi {
         req.headers.contentType = ContentType.json;
         req.write(jsonEncode(body));
       }
-      req.followRedirects = true;
       final res = await req.close().timeout(const Duration(seconds: 12));
       final text = await res.transform(utf8.decoder).join();
       if (res.statusCode < 200 || res.statusCode >= 300) {

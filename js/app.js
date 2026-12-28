@@ -435,7 +435,11 @@ const HIDDEN_COUNT_EMAILS = [
 ];
 
 /** Internal QA unlock-all accounts (subset of HIDDEN_COUNT_EMAILS): local+cross-device unlock; never written to ALL_ENROLL_KEY / KV sale ledgers. */
-const TEST_ACCESS_EMAILS = [
+const TEST_ACCESS_EMAILS = [];
+
+/** Had every course unlocked before (desk410 took it back at the owner's request): login works as for
+ *  anyone, but unlocks left on their phones and browsers are dropped, except courses they bought. */
+const COURSE_ACCESS_REVOKED = [
   "saurabh.rajak.9@gmail.com"
 ];
 
@@ -521,6 +525,8 @@ function rebuildEnrolledForCurrentUser() {
   let next;
   if (isCourseAccessGrantAllEmail(mail)) {
     next = Array.from(new Set(fromLedger.concat(allCatalogCourseIdsForGrant())));
+  } else if (COURSE_ACCESS_REVOKED.includes(mail)) {
+    next = Array.from(new Set(fromLedger));
   } else {
     if (!fromLedger.length) return false;
     next = Array.from(new Set(prevIds.concat(fromLedger)));
@@ -14161,4 +14167,4 @@ else setTimeout(startPublicBootThenReveal, 0);
 /* cache-bust desk381: uploads survive a sleeping phone, resume, and use the Mumbai address */
 /* cache-bust desk382: uploads go on with the screen off */
 /* cache-bust desk389: no GST / platform fee line under the course price; the breakdown shows at payment */
-/* cache-bust desk409: learners taught figures */
+/* cache-bust desk410: test access of one account taken back */

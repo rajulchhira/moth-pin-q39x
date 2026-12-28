@@ -64,15 +64,28 @@ class _AutoMarqueeState extends State<AutoMarquee>
     super.initState();
     _controller = ScrollController();
     _ticker = createTicker(_onTick);
+    _begin();
+  }
+
+  @override
+  void didUpdateWidget(AutoMarquee old) {
+    super.didUpdateWidget(old);
+    // More (or fewer) items arrived from the website after the first ones were shown.
+    if (old.itemCount != widget.itemCount) _begin();
+  }
+
+  void _begin() {
+    _ready = false;
+    _ticker?.stop();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_controller.hasClients) return;
       if (_shouldLoop) {
         _controller.jumpTo(_loopWidth * (_loops ~/ 2).toDouble());
         _ready = true;
         _lastElapsed = Duration.zero;
-        _ticker?.start();
-      } else {
-        _ready = false;
+        if (_ticker?.isActive != true) _ticker?.start();
+      } else if (_controller.offset > _controller.position.maxScrollExtent) {
+        _controller.jumpTo(0);
       }
     });
   }
