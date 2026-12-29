@@ -1115,6 +1115,8 @@
     canvas.height = Math.ceil(px * 1.4);
     ctx = canvas.getContext("2d");
     ctx.font = font;
+    ctx.fillStyle = "#fff"; // a white label, so the name also reads on dark pages
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = "#4b5563";
     ctx.textBaseline = "middle";
     ctx.fillText(name, 4, canvas.height / 2);
@@ -1146,7 +1148,7 @@
   async function pdfWithName(blob, name) {
     if (!name) return blob;
     try {
-      const late = new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 10000));
+      const late = new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 25000));
       return await Promise.race([addNameToPdf(blob, name), late]);
     } catch (err) {
       console.warn("Script PDF opened without the creator's name:", err);
@@ -1188,7 +1190,10 @@
     overlay.innerHTML = `
       <div class="crm-course-popup crm-script-viewer" role="dialog" aria-modal="true" aria-label="${esc(name || "Script")}">
         <header class="crm-course-popup-head">
-          <h2 title="${esc(name)}">${esc(name || "Script")}</h2>
+          <div class="crm-script-viewer-title">
+            <h2 title="${esc(name)}">${esc(name || "Script")}</h2>
+            ${who ? `<span data-script-creator>${esc(who)}</span>` : ""}
+          </div>
           <div class="crm-file-actions">
             <button type="button" class="crm-btn crm-btn-ghost crm-btn-sm" data-script-print style="display:none">Print</button>
             ${dlBtn}
@@ -1225,7 +1230,8 @@
           body{font:15px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif;color:#1f2937;background:#fff;margin:0;padding:28px 32px;max-width:820px}
           img{max-width:100%;height:auto} table{border-collapse:collapse} td,th{border:1px solid #d1d5db;padding:4px 8px}
           .sheet,.sheet>*>tr>td{display:block;border:0;padding:0}
-          .sheet>thead,.sheet>tfoot{display:none}
+          .sheet>tfoot{display:none}
+          .sheet>thead>tr>td{font-size:12px;line-height:1.2;font-weight:600;color:#4b5563;padding-bottom:14px}
           /* desk391: with no page margin the browser has no room for its date, title and link lines;
              the empty head and foot rows repeat on every page and give the paper its margin. */
           @page{margin:0}
@@ -1235,7 +1241,7 @@
             .sheet>*>tr>td{display:table-cell;padding:0 16mm}
             .sheet>thead{display:table-header-group} .sheet>tfoot{display:table-footer-group}
             .sheet>thead>tr>td,.sheet>tfoot>tr>td{height:15mm}
-            .sheet>thead>tr>td{vertical-align:top;padding-top:6mm;box-sizing:border-box;font-size:9pt;line-height:1.2;font-weight:600;color:#4b5563}
+            .sheet>thead>tr>td{vertical-align:top;padding-top:6mm;padding-bottom:0;box-sizing:border-box;font-size:9pt}
           }
         </style></head><body><table class="sheet"><thead><tr><td>${esc(who)}</td></tr></thead><tfoot><tr><td></td></tr></tfoot><tbody><tr><td>${out.value || "<p>This document is empty.</p>"}</td></tr></tbody></table></body></html>`;
         const frame = document.createElement("iframe");
@@ -6882,3 +6888,5 @@
 /* cache-bust desk417: dashboard cards open their page from the side menu */
 /* cache-bust desk418: Revenue Reports without Avg order */
 /* cache-bust desk419: tickets go to the desk; the phone may be locked during an upload */
+/* cache-bust desk420: the creator's name shows on every script when it is opened, Word files too, not only on paper */
+/* cache-bust desk421: desk419 and desk420 together */
