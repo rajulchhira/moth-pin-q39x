@@ -3535,7 +3535,7 @@
     const orders = summary.ordersAll.slice().sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0));
     const paid = summary.paidOrdersAll.slice().sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0));
     const todayPaid = summary.todayOrders.slice().sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0));
-    const todayRevenue = summary.todayRevenue;
+    const todayRevenue = sumCreatorShare(todayPaid); // desk416: every revenue figure is the creator's 50%
     const rate = creatorCommissionRate(staff);
 
     // Commission lines: canonical deduped AdminCore commissions (1 per order) + any newer PAID orders lacking one.
@@ -3616,7 +3616,7 @@
       const label = t.toLocaleDateString("en-IN", { month: "short", year: "numeric" });
       const row = byMonth.get(key) || { monthKey: key, month: label, orders: 0, revenue: 0, students: new Set() };
       row.orders += 1;
-      row.revenue += Number(o.net || o.amount || 0);
+      row.revenue += creatorShareOf(o); // desk416
       if (o.email) row.students.add(String(o.email).toLowerCase());
       byMonth.set(key, row);
     });
@@ -3627,7 +3627,7 @@
         orders: r.orders,
         students: r.students.size,
         revenue: r.revenue,
-        avgOrder: r.orders ? Math.round(r.revenue / r.orders) : 0
+        avgOrder: r.orders ? money2(r.revenue / r.orders) : 0
       }));
     // Keep month report empty when there are no paid sales.
 
@@ -3639,7 +3639,7 @@
         name: o.name || "—",
         email: o.email || "—",
         course: courseTitle(o.courseId),
-        amount: Number(o.net || o.amount || 0),
+        amount: creatorShareOf(o),
         method: o.method || "upi",
         at: o.at,
         status: o.status || "PAID"
@@ -3653,7 +3653,7 @@
       paidOutRows,
       payoutRows: mappedPayouts,
       monthReport,
-      periodRevenue: paid.filter((o) => inLastDays(o.at, DEFAULT_PERIOD)).reduce((s, o) => s + Number(o.net || o.amount || 0), 0)
+      periodRevenue: sumCreatorShare(paid.filter((o) => inLastDays(o.at, DEFAULT_PERIOD)))
     };
   }
 
@@ -4505,7 +4505,7 @@
         let revenue = 0;
         orders.forEach((o) => {
           const t = new Date(o.at || 0).getTime();
-          if (t >= start && t < end) revenue += Number(o.net || o.amount || 0);
+          if (t >= start && t < end) revenue += creatorShareOf(o);
         });
         return {
           label: d.toLocaleDateString("en-IN", { day: "numeric", month: "short" }),
@@ -4522,7 +4522,7 @@
         let revenue = 0;
         orders.forEach((o) => {
           const t = new Date(o.at || 0).getTime();
-          if (t >= start && t < endT) revenue += Number(o.net || o.amount || 0);
+          if (t >= start && t < endT) revenue += creatorShareOf(o);
         });
         return {
           label: "W" + (i + 1),
@@ -4537,7 +4537,7 @@
         let revenue = 0;
         orders.forEach((o) => {
           const t = new Date(o.at || 0).getTime();
-          if (t >= start && t < end) revenue += Number(o.net || o.amount || 0);
+          if (t >= start && t < end) revenue += creatorShareOf(o);
         });
         return {
           label: d.toLocaleDateString("en-IN", { month: "short", year: "2-digit" }),
@@ -4667,7 +4667,7 @@
       const id = o.courseId || "unknown";
       const row = courseRevMap.get(id) || { courseId: id, course: courseTitle(id), orders: 0, revenue: 0, students: new Set() };
       row.orders += 1;
-      row.revenue += Number(o.net || o.amount || 0);
+      row.revenue += creatorShareOf(o); // desk416
       row.students.add(String(o.email || "").toLowerCase());
       courseRevMap.set(id, row);
     });
@@ -4677,7 +4677,7 @@
         students: r.students.size,
         orders: r.orders,
         revenue: r.revenue,
-        avg: r.orders ? Math.round(r.revenue / r.orders) : 0
+        avg: r.orders ? money2(r.revenue / r.orders) : 0
       }))
       .sort((a, b) => b.revenue - a.revenue);
 
@@ -4859,7 +4859,7 @@
       revenue: r.revenue,
       avg: r.avg,
       share: Math.round((r.revenue / courseRevTotal) * 1000) / 10,
-      perStudent: r.students ? Math.round(r.revenue / r.students) : 0
+      perStudent: r.students ? money2(r.revenue / r.students) : 0
     }));
     result.deepPaymentRows = paymentRows.map((r) => ({
       ...r,
@@ -6822,3 +6822,4 @@
 /* cache-bust desk413: the creator's name, small, at the top of every printed script page */
 /* cache-bust desk414: Payment Collection Report without the collected total and the email column */
 /* cache-bust desk415: Creator net in the payment report is the creator's 50% share */
+/* cache-bust desk416: Revenue Reports, Today, period and course-wise revenue show the creator's 50% */
