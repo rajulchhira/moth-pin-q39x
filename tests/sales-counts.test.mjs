@@ -324,6 +324,6 @@ test("CRM Total Revenue cards show the exact 50% share, not a rounded K figure (
   assert.equal(show([]), "\u20b90");
   for (const page of ["control.html", "creator.html"]) {
     const html = fs.readFileSync(path.join(REPO_ROOT, page), "utf8");
-    assert.match(html, /\/js\/creator-crm\.js\?v=desk418/, page);
+    assert.match(html, /\/js\/creator-crm\.js\?v=desk419/, page);
   }
 });

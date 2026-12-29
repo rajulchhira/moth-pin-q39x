@@ -93,6 +93,7 @@ function fullAttachmentUrl(origin, rawUrl, id) {
 
 function sourceLabel(source) {
   if (source === "become-a-creator") return "Become a Creator form";
+  if (source === "creator-crm") return "Creator CRM ticket";
   return "Help / Contact form";
 }
 
@@ -114,7 +115,14 @@ export function buildSupportEmailPayload({ ticket, origin, env, attachedIds }) {
   const snippet = body.replace(/\s+/g, " ").slice(0, 60);
   const subject = source === "become-a-creator"
     ? `[Bizgarh Creator Application · ${id}] ${name}`
+    : source === "creator-crm"
+      ? `[Bizgarh Creator Ticket · ${id}] ${name} — ${String(ticket?.title || "").replace(/\s+/g, " ").slice(0, 60)}`
     : `[Bizgarh Support · ${id}] ${name}${snippet ? " — " + snippet : ""}`;
+
+  // desk419: a ticket raised in a creator's CRM.
+  const fromCrm = source === "creator-crm";
+  const ticketSubject = fromCrm ? String(ticket?.title || "").trim() : "";
+  const category = fromCrm ? String(ticket?.category || "Other").trim() : "";
 
   const attachments = Array.isArray(ticket?.attachments) ? ticket.attachments : [];
   // desk365: queries with a photo/file reached the desk's mail server ("Sent") but never the inbox,
@@ -184,7 +192,7 @@ export function buildSupportEmailPayload({ ticket, origin, env, attachedIds }) {
           </tr>
           <tr>
             <td style="padding:4px 32px 0 32px;font-family:Georgia,'Times New Roman',serif;font-size:24px;line-height:1.25;color:#1e1b4b;font-weight:700;">
-              New query from ${esc(name)}
+              ${fromCrm ? "New ticket from creator" : "New query from"} ${esc(name)}
             </td>
           </tr>
           <tr>
@@ -202,14 +210,21 @@ export function buildSupportEmailPayload({ ticket, origin, env, attachedIds }) {
                   <td style="padding:10px 16px;font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#64748b;border-bottom:1px solid #f1f5f9;">Email</td>
                   <td style="padding:10px 16px;font-family:Arial,Helvetica,sans-serif;font-size:14px;border-bottom:1px solid #f1f5f9;"><a href="mailto:${esc(email)}" style="color:#4F46E5;font-weight:700;text-decoration:none;">${esc(email)}</a></td>
                 </tr>
+                ${fromCrm ? `<tr>
+                  <td style="padding:10px 16px;font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#64748b;border-bottom:1px solid #f1f5f9;">Subject</td>
+                  <td style="padding:10px 16px;font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#0f172a;border-bottom:1px solid #f1f5f9;">${esc(ticketSubject)}</td>
+                </tr>
                 <tr>
+                  <td style="padding:10px 16px;font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#64748b;border-bottom:1px solid #f1f5f9;">Category</td>
+                  <td style="padding:10px 16px;font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#0f172a;border-bottom:1px solid #f1f5f9;">${esc(category)}</td>
+                </tr>` : `<tr>
                   <td style="padding:10px 16px;font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#64748b;border-bottom:1px solid #f1f5f9;">WhatsApp</td>
                   <td style="padding:10px 16px;font-family:Arial,Helvetica,sans-serif;font-size:14px;border-bottom:1px solid #f1f5f9;">
                     ${waLink
                       ? `<a href="${esc(waLink)}" style="color:#047857;font-weight:700;text-decoration:none;">${esc(wa)} (Open in WhatsApp)</a>`
                       : esc(wa || "—")}
                   </td>
-                </tr>
+                </tr>`}
                 ${courseId ? `<tr>
                   <td style="padding:10px 16px;font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#64748b;border-bottom:1px solid #f1f5f9;">Course</td>
                   <td style="padding:10px 16px;font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#0f172a;border-bottom:1px solid #f1f5f9;">${esc(courseId)}</td>
@@ -242,12 +257,14 @@ export function buildSupportEmailPayload({ ticket, origin, env, attachedIds }) {
 </html>`;
 
   const textLines = [
-    `New ${sourceLabel(source)} query`,
+    fromCrm ? "New creator CRM ticket" : `New ${sourceLabel(source)} query`,
     "================================",
     `Ticket ID: ${id}`,
     `Name:      ${name}`,
     `Email:     ${email}`,
-    `WhatsApp:  ${wa || "—"}${waLink ? ` (${waLink})` : ""}`,
+    ...(fromCrm
+      ? [`Subject:   ${ticketSubject}`, `Category:  ${category}`]
+      : [`WhatsApp:  ${wa || "—"}${waLink ? ` (${waLink})` : ""}`]),
     courseId ? `Course:    ${courseId}` : null,
     `Received:  ${receivedIst}`,
     "",

@@ -3,6 +3,7 @@
  * GET   /api/support               — Staff: all tickets; Learner (?email=): own tickets.
  * POST  /api/support               — Public Help/Contact form submission (multipart/form-data or JSON)
  *                                    with required WhatsApp number + optional multi-file attachments.
+ * desk419: GET ?creator=<email> and POST source=creator-crm are a creator's own CRM tickets.
  * PATCH /api/support               — Staff reply / status / assignee update.
  * PUT   /api/support               — Same as PATCH (compat).
  */
@@ -10,6 +11,7 @@
 import crypto from "node:crypto";
 import { injectEnv } from "../_shared/adapt.js";
 import { readLearnerSession } from "../_shared/session.js";
+import { OWNER_EMAILS } from "../_shared/staff-auth.js";
 import { mailConfigStatus, resolveSupportToEmail } from "../_shared/mail.js";
 import {
   dispatchSupportEmail,
@@ -66,6 +68,8 @@ async function parseIncomingTicket(request) {
       message: String(fd.get("message") || fd.get("body") || "").trim(),
       courseId: String(fd.get("courseId") || "").trim(),
       source: String(fd.get("source") || "contact").trim().toLowerCase(),
+      subject: String(fd.get("subject") || "").trim(),
+      category: String(fd.get("category") || "").trim(),
       files: rawFiles,
       jsonAttachments: []
     };
@@ -83,6 +87,8 @@ async function parseIncomingTicket(request) {
     message: String(body?.message || body?.body || "").trim(),
     courseId: String(body?.courseId || "").trim(),
     source: String(body?.source || "contact").trim().toLowerCase(),
+    subject: String(body?.subject || "").trim(),
+    category: String(body?.category || "").trim(),
     files: [],
     jsonAttachments: Array.isArray(body?.attachments) ? body.attachments : []
   };
@@ -100,6 +106,20 @@ function stripInternalTicketFields(ticket) {
   if (!ticket || typeof ticket !== "object") return ticket;
   const { emailDelivery, ...rest } = ticket;
   return rest;
+}
+
+const isOwnerRole = (staff) => ["owner", "superadmin"].includes(staff.role) || OWNER_EMAILS.has(normEmail(staff.email));
+
+/** A creator's CRM ticket is for the desk and that creator, not for other creators. */
+function visibleToStaff(staff, tickets) {
+  const list = tickets || [];
+  return isOwnerRole(staff) ? list : list.filter((t) => t.source !== "creator-crm" || normEmail(t.email) === normEmail(staff.email));
+}
+
+/** Whose CRM tickets: a creator only ever gets their own; the owner may open any creator's CRM. */
+function crmTicketEmail(staff, asked) {
+  const want = normEmail(asked);
+  return want && isOwnerRole(staff) && validEmail(want) ? want : normEmail(staff.email);
 }
 
 async function handleGet(context) {
@@ -126,8 +146,18 @@ async function handleGet(context) {
     }, 503);
   }
 
+  if (staff && url.searchParams.has("creator")) {
+    const mine = crmTicketEmail(staff, url.searchParams.get("creator"));
+    return supportJson(request, {
+      ok: true,
+      tickets: (doc.tickets || [])
+        .filter((t) => t.source === "creator-crm" && normEmail(t.email) === mine)
+        .map(stripInternalTicketFields)
+    });
+  }
+
   const tickets = staff
-    ? (doc.tickets || [])
+    ? visibleToStaff(staff, doc.tickets)
     : (doc.tickets || [])
       .filter((t) => normEmail(t.email) === queryEmail)
       .map(stripInternalTicketFields);
@@ -156,13 +186,26 @@ async function handlePost(context) {
     return supportJson(request, { ok: false, error: "Could not read form data.", code: "bad_body" }, 400);
   }
 
+  const fromCrm = input.source === "creator-crm";
+  if (fromCrm) {
+    const staff = resolveSupportStaff(request);
+    if (!staff) {
+      return supportJson(request, { ok: false, error: "Please sign in to the CRM again, then submit the ticket.", code: "unauthorized" }, 401);
+    }
+    input.email = crmTicketEmail(staff, input.email);
+    input.name = input.name || input.email;
+    if (!input.subject) {
+      return supportJson(request, { ok: false, error: "Please enter a subject.", code: "bad_subject" }, 400);
+    }
+  }
+
   if (!input.name) {
     return supportJson(request, { ok: false, error: "Please enter your name.", code: "bad_name" }, 400);
   }
   if (!validEmail(input.email)) {
     return supportJson(request, { ok: false, error: "Please enter a valid email address.", code: "bad_email" }, 400);
   }
-  const wa = validateWhatsapp(input.whatsapp);
+  const wa = fromCrm ? { ok: true, normalized: "" } : validateWhatsapp(input.whatsapp);
   if (!wa.ok) {
     return supportJson(request, { ok: false, error: wa.error, code: "bad_whatsapp" }, 400);
   }
@@ -272,13 +315,14 @@ async function handlePost(context) {
     id: ticketId,
     title: input.source === "become-a-creator"
       ? `Creator application: ${input.name}`
-      : (input.message.slice(0, 80) || "Support"),
+      : fromCrm ? input.subject : (input.message.slice(0, 80) || "Support"),
     body: input.message,
     name: input.name,
     email: input.email,
     whatsapp: wa.normalized,
     courseId: input.courseId,
     source: input.source,
+    category: input.category,
     status: "OPEN",
     assignee: "",
     attachments: savedAttachments,
@@ -382,7 +426,7 @@ async function handlePatch(context) {
 
   const list = Array.isArray(doc.tickets) ? doc.tickets.slice() : [];
   const idx = list.findIndex((t) => t.id === id);
-  if (idx === -1) {
+  if (idx === -1 || !visibleToStaff(staff, [list[idx]]).length) {
     return supportJson(request, { ok: false, error: "Ticket not found", code: "not_found" }, 404);
   }
 
@@ -419,7 +463,7 @@ async function handlePatch(context) {
       ticket: updated,
       emailDelivery: updated.emailDelivery,
       updatedAt: saved.updatedAt,
-      tickets: saved.tickets
+      tickets: visibleToStaff(staff, saved.tickets)
     });
   }
 
@@ -442,7 +486,7 @@ async function handlePatch(context) {
     ok: true,
     ticket: updated,
     updatedAt: saved.updatedAt,
-    tickets: saved.tickets
+    tickets: visibleToStaff(staff, saved.tickets)
   });
 }
 

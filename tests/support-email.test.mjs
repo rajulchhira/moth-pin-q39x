@@ -554,3 +554,39 @@ test("POST /api/support handles become-a-creator queries with creator subject", 
   assert.equal(sent[0].to, "desk@bizgarh.com");
   assert.ok(sent[0].replyTo.includes("neha@example.com"));
 });
+
+test("desk419: a creator's CRM ticket reaches the desk, and only that creator and the owner can read it", async () => {
+  clearMailProcessEnv();
+  const kv = createMockKv();
+  const sent = [];
+  const call = (email, role, path, method, body) => supportOnRequest({
+    request: new Request("https://www.bizgarh.com/api/support" + path, {
+      method,
+      headers: {
+        Origin: "https://www.bizgarh.com",
+        "Content-Type": "application/json",
+        ...(email ? { Cookie: staffCookie(email, role, true).split(";")[0] } : {})
+      },
+      ...(body ? { body: JSON.stringify(body) } : {})
+    }),
+    env: { SALES: kv, SMTP_PASS: "ok" },
+    sendEmailImpl: async (opts) => { sent.push(opts); return { provider: "smtp", to: opts.to, messageId: "<t@bizgarh.com>" }; }
+  });
+  const ticket = { source: "creator-crm", name: "Creator One", subject: "Payout late", category: "Payout", message: "Not received" };
+
+  assert.equal((await call("", "", "", "POST", ticket)).status, 401, "needs a CRM login");
+  // The email in the form is ignored for a creator: the ticket is always their own.
+  const res = await call("one@example.com", "subadmin", "", "POST", { ...ticket, email: "two@example.com" });
+  assert.equal(res.status, 201);
+  const { ticket: saved } = await res.json();
+  assert.equal(saved.email, "one@example.com");
+  assert.equal(sent[0].to, "desk@bizgarh.com");
+  assert.ok(sent[0].subject.includes("Payout late"));
+
+  const titles = async (email, role, path) => (await (await call(email, role, path, "GET")).json()).tickets.map((t) => t.title);
+  assert.deepEqual(await titles("one@example.com", "subadmin", "?creator=one@example.com"), ["Payout late"]);
+  assert.deepEqual(await titles("two@example.com", "subadmin", "?creator=one@example.com"), []);
+  assert.deepEqual(await titles("two@example.com", "subadmin", ""), []);
+  assert.deepEqual(await titles("boss@example.com", "superadmin", ""), ["Payout late"]);
+  assert.equal((await call("two@example.com", "subadmin", "", "PATCH", { id: saved.id, reply: "x" })).status, 404);
+});
