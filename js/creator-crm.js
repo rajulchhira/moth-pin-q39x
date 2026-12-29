@@ -4268,6 +4268,11 @@
     renderDashboard(root, s);
   }
 
+  /** desk417: a dashboard card that opens its page from the side menu. */
+  function goCard(cls, view) {
+    return `class="${cls} crm-go" data-crm-nav="${view}" role="link" tabindex="0"`;
+  }
+
   function renderDashboard(root, s) {
     const periodSel = Number(localStorage.getItem("crmPeriodDays") || DEFAULT_PERIOD);
     const m = computeMetrics(s, periodSel);
@@ -4291,22 +4296,22 @@
         </div>
 
         <div class="crm-metrics">
-          <article class="crm-metric">
+          <article ${goCard("crm-metric", "students")}>
             <div class="crm-metric-head"><span>Total Students</span><div class="crm-metric-ico purple">${icon("cap")}</div></div>
             <b>${fmtNum(m.totalStudents)}</b>
             <div class="crm-metric-foot">${deltaHTML(m.totalDelta)}${sparkSVG(m.sparks.total, "#a78bfa")}</div>
           </article>
-          <article class="crm-metric">
+          <article ${goCard("crm-metric", "students")}>
             <div class="crm-metric-head"><span>New Students</span><div class="crm-metric-ico blue">${icon("user")}</div></div>
             <b>${fmtNum(m.newStudents)}</b>
             <div class="crm-metric-foot">${deltaHTML(m.newDelta)}${sparkSVG(m.sparks.neu, "#38bdf8")}</div>
           </article>
-          <article class="crm-metric">
+          <article ${goCard("crm-metric", "students")}>
             <div class="crm-metric-head"><span>Active Students</span><div class="crm-metric-ico green">${icon("pulse")}</div></div>
             <b>${fmtNum(m.activeStudents)}</b>
             <div class="crm-metric-foot">${deltaHTML(m.activeDelta)}${sparkSVG(m.sparks.active, "#34d399")}</div>
           </article>
-          <article class="crm-metric">
+          <article ${goCard("crm-metric", "today-revenue")}>
             <div class="crm-metric-head"><span>Total Revenue</span><div class="crm-metric-ico cyan">${icon("wallet")}</div></div>
             <b>${inrFull(m.revenue)}</b>
             <div class="crm-metric-foot">${deltaHTML(m.revenueDelta)}${sparkSVG(m.sparks.revenue, "#67e8f9")}</div>
@@ -4322,25 +4327,25 @@
             <span class="crm-prod-ro-hint" id="crmProdSaveHint">Admin-controlled</span>
           </div>
           <div class="crm-prod crm-prod-readonly">
-            <div class="crm-prod-card pending">
+            <div ${goCard("crm-prod-card pending", "editing-queue")}>
               <div class="crm-prod-ico">${icon("file")}</div>
               <label>Scripts Pending</label>
               <b class="crm-prod-value">${Number(prod.scriptsPending) || 0}</b>
               <small>Waiting for shooting</small>
             </div>
-            <div class="crm-prod-card editing">
+            <div ${goCard("crm-prod-card editing", "editing-queue")}>
               <div class="crm-prod-ico">${icon("scissors")}</div>
               <label>In Editing</label>
               <b class="crm-prod-value">${Number(prod.inEditing) || 0}</b>
               <small>Being edited by team</small>
             </div>
-            <div class="crm-prod-card approval">
+            <div ${goCard("crm-prod-card approval", "editing-queue")}>
               <div class="crm-prod-ico">${icon("eye")}</div>
               <label>Awaiting Approval</label>
               <b class="crm-prod-value">${Number(prod.awaitingApproval) || 0}</b>
               <small>Action required</small>
             </div>
-            <div class="crm-prod-card delivered">
+            <div ${goCard("crm-prod-card delivered", "editing-queue")}>
               <div class="crm-prod-ico">${icon("check")}</div>
               <label>Videos Delivered</label>
               <b class="crm-prod-value">${Number(prod.videosDelivered) || 0}</b>
@@ -4349,7 +4354,7 @@
           </div>
         </section>
 
-        <section class="crm-section">
+        <section ${goCard("crm-section", "revenue-reports")}>
           <div class="crm-section-head">
             <div>
               <h3>Revenue Overview</h3>
@@ -6301,6 +6306,8 @@
         e.preventDefault();
         $("#crmApp")?.classList.remove("nav-open");
         goView(nav.getAttribute("data-crm-nav"));
+        // From a card low on the dashboard, the new page still starts at its top.
+        if (nav.classList.contains("crm-go")) $("#crmApp")?.scrollIntoView({ block: "start" });
         return;
       }
       if (t.closest("#crmMenuBtn")) {
@@ -6593,6 +6600,7 @@
     });
 
     document.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && e.target instanceof Element && e.target.matches(".crm-go")) { e.target.click(); return; }
       if ((e.key === "Enter" || e.key === " ") && e.target && e.target.closest && e.target.closest("#crmWho")) {
         e.preventDefault();
         goView("profile");
@@ -6823,3 +6831,4 @@
 /* cache-bust desk414: Payment Collection Report without the collected total and the email column */
 /* cache-bust desk415: Creator net in the payment report is the creator's 50% share */
 /* cache-bust desk416: Revenue Reports, Today, period and course-wise revenue show the creator's 50% */
+/* cache-bust desk417: dashboard cards open their page from the side menu */
