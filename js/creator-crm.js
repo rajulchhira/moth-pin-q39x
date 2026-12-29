@@ -1077,6 +1077,83 @@
     if (body) body.innerHTML = html;
   }
 
+  /** desk413: the name printed small at the top of every page; Lucky's page passes the creator's own. */
+  function scriptCreatorName(given) {
+    if (given) return String(given).trim();
+    const s = session();
+    if (!s) return "";
+    const linked = linkedControlStaff(s) || s;
+    return String(profileExtras(s.email).name || linked.name || s.name || "").trim();
+  }
+
+  const PDF_LIB_SRC = "https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js";
+  let pdfLibLoading = null;
+
+  function loadPdfLib() {
+    if (window.PDFLib) return Promise.resolve(window.PDFLib);
+    if (pdfLibLoading) return pdfLibLoading;
+    pdfLibLoading = new Promise((resolve, reject) => {
+      const fail = () => { pdfLibLoading = null; reject(new Error("PDF library failed to load")); };
+      const el = document.createElement("script");
+      el.src = PDF_LIB_SRC;
+      el.async = true;
+      el.onload = () => (window.PDFLib ? resolve(window.PDFLib) : fail());
+      el.onerror = fail;
+      document.head.appendChild(el);
+    });
+    return pdfLibLoading;
+  }
+
+  /** The name as a small picture, so a name in any script (Hindi too) comes out right. */
+  function nameImage(name) {
+    const px = 48;
+    const font = `600 ${px}px system-ui,-apple-system,"Segoe UI",sans-serif`;
+    const canvas = document.createElement("canvas");
+    let ctx = canvas.getContext("2d");
+    ctx.font = font;
+    canvas.width = Math.ceil(ctx.measureText(name).width) + 8;
+    canvas.height = Math.ceil(px * 1.4);
+    ctx = canvas.getContext("2d");
+    ctx.font = font;
+    ctx.fillStyle = "#4b5563";
+    ctx.textBaseline = "middle";
+    ctx.fillText(name, 4, canvas.height / 2);
+    return { url: canvas.toDataURL("image/png"), ratio: canvas.width / canvas.height };
+  }
+
+  async function addNameToPdf(blob, name) {
+    const { PDFDocument, degrees } = await loadPdfLib();
+    const pdf = await PDFDocument.load(await blob.arrayBuffer(), { updateMetadata: false });
+    const pic = nameImage(name);
+    const img = await pdf.embedPng(pic.url);
+    const height = 12.6; // 9pt letters
+    const width = height * pic.ratio;
+    const left = 45;
+    const down = 18 + height;
+    pdf.getPages().forEach((page) => {
+      const box = page.getCropBox();
+      const turn = ((page.getRotation().angle % 360) + 360) % 360;
+      const [x, y] = turn === 90 ? [box.x + down, box.y + left]
+        : turn === 180 ? [box.x + box.width - left, box.y + down]
+          : turn === 270 ? [box.x + box.width - down, box.y + box.height - left]
+            : [box.x + left, box.y + box.height - down];
+      page.drawImage(img, { x, y, width, height, rotate: degrees(turn) });
+    });
+    return pdf.save();
+  }
+
+  /** A PDF that can't be changed (locked, or no network for the library) opens as it is. */
+  async function pdfWithName(blob, name) {
+    if (!name) return blob;
+    try {
+      const late = new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 10000));
+      return await Promise.race([addNameToPdf(blob, name), late]);
+    } catch (err) {
+      console.warn("Script PDF opened without the creator's name:", err);
+      return blob;
+    }
+  }
+
   /** desk390: print the script on screen (Word or PDF) without downloading it. */
   function printOpenScript() {
     const frame = document.querySelector("#crmScriptViewerBody .crm-script-frame");
@@ -1098,8 +1175,9 @@
     }, { once: true });
   }
 
-  async function openScriptViewer(id, name, downloadPath) {
+  async function openScriptViewer(id, name, downloadPath, creatorName) {
     closeScriptViewer();
+    const who = scriptCreatorName(creatorName);
     const overlay = document.createElement("div");
     overlay.id = "crmScriptViewer";
     overlay.className = "crm-course-overlay crm-script-viewer-overlay";
@@ -1130,7 +1208,9 @@
       if (!$("#crmScriptViewer")) return;
       const kind = scriptKind(name, blob.type);
       if (kind === "pdf") {
-        scriptViewerUrl = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
+        const file = await pdfWithName(blob, who);
+        if (!overlay.isConnected) return;
+        scriptViewerUrl = URL.createObjectURL(new Blob([file], { type: "application/pdf" }));
         setScriptViewerBody(`<iframe class="crm-script-frame" title="${esc(name)}"></iframe>`);
         const pdf = $("#crmScriptViewerBody .crm-script-frame");
         showScriptPrint(pdf);
@@ -1155,8 +1235,9 @@
             .sheet>*>tr>td{display:table-cell;padding:0 16mm}
             .sheet>thead{display:table-header-group} .sheet>tfoot{display:table-footer-group}
             .sheet>thead>tr>td,.sheet>tfoot>tr>td{height:15mm}
+            .sheet>thead>tr>td{vertical-align:top;padding-top:6mm;box-sizing:border-box;font-size:9pt;line-height:1.2;font-weight:600;color:#4b5563}
           }
-        </style></head><body><table class="sheet"><thead><tr><td></td></tr></thead><tfoot><tr><td></td></tr></tfoot><tbody><tr><td>${out.value || "<p>This document is empty.</p>"}</td></tr></tbody></table></body></html>`;
+        </style></head><body><table class="sheet"><thead><tr><td>${esc(who)}</td></tr></thead><tfoot><tr><td></td></tr></tfoot><tbody><tr><td>${out.value || "<p>This document is empty.</p>"}</td></tr></tbody></table></body></html>`;
         const frame = document.createElement("iframe");
         frame.className = "crm-script-frame";
         frame.title = name || "Script";
@@ -6743,3 +6824,4 @@
 /* cache-bust desk398: Approval & Review can complete a video without Client Review */
 /* cache-bust desk399: steady recording uploads on phones */
 /* cache-bust desk412: Total Revenue cards show the exact amount (₹2,469.50), not ₹2.5K */
+/* cache-bust desk413: the creator's name, small, at the top of every printed script page */
