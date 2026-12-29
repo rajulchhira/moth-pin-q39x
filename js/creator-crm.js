@@ -3626,8 +3626,7 @@
         month: r.month,
         orders: r.orders,
         students: r.students.size,
-        revenue: r.revenue,
-        avgOrder: r.orders ? money2(r.revenue / r.orders) : 0
+        revenue: r.revenue
       }));
     // Keep month report empty when there are no paid sales.
 
@@ -3708,8 +3707,7 @@
         { key: "month", label: "Month" },
         { key: "orders", label: "Orders" },
         { key: "students", label: "Students" },
-        { key: "revenue", label: "Revenue", fmt: "inr" },
-        { key: "avgOrder", label: "Avg order", fmt: "inr" }
+        { key: "revenue", label: "Revenue", fmt: "inr" }
       ],
       rows: (b) => b.monthReport
     }
@@ -6832,3 +6830,4 @@
 /* cache-bust desk415: Creator net in the payment report is the creator's 50% share */
 /* cache-bust desk416: Revenue Reports, Today, period and course-wise revenue show the creator's 50% */
 /* cache-bust desk417: dashboard cards open their page from the side menu */
+/* cache-bust desk418: Revenue Reports without Avg order */
