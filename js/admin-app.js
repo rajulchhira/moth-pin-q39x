@@ -3292,16 +3292,36 @@ function bootAdminUi() {
       let __liveBusy = false;
       let __lastFp = controlFingerprint();
       let __pendingPaint = false;
+      // desk425: courses, staff and webinars (about 300 KB) came down again every 12 s even when nothing
+      // had changed. The timer now asks for the short version first; every fifth turn still loads them all.
+      let __listsVersion = "";
+      let __timerTurn = 0;
+      const listsUnchanged = async () => {
+        __timerTurn += 1;
+        if (__timerTurn % 5 === 0) return false;
+        try {
+          const res = await fetch("/api/catalog/version", {
+            credentials: "same-origin",
+            signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined
+          });
+          const data = res.ok ? await res.json() : null;
+          if (!data || !data.ok || !data.version) return false;
+          const same = data.version === __listsVersion;
+          __listsVersion = data.version;
+          return same;
+        } catch { return false; }
+      };
       const refreshLive = async (opts) => {
         if (!AdminCore.session() || __liveBusy) return;
         const force = !!(opts && opts.force);
         __liveBusy = true;
         try {
+          const skipLists = !!(opts && opts.timer) && await listsUnchanged();
           await Promise.all([
             typeof hydrateCommerceFromRemote === "function" ? hydrateCommerceFromRemote().catch(() => {}) : Promise.resolve(),
-            typeof hydrateStaffFromRemote === "function" ? hydrateStaffFromRemote().catch(() => {}) : Promise.resolve(),
-            typeof hydrateCatalogFromRemote === "function" ? hydrateCatalogFromRemote().catch(() => {}) : Promise.resolve(),
-            typeof hydrateWebinarsFromRemote === "function" ? hydrateWebinarsFromRemote().catch(() => {}) : Promise.resolve(),
+            !skipLists && typeof hydrateStaffFromRemote === "function" ? hydrateStaffFromRemote().catch(() => {}) : Promise.resolve(),
+            !skipLists && typeof hydrateCatalogFromRemote === "function" ? hydrateCatalogFromRemote().catch(() => {}) : Promise.resolve(),
+            !skipLists && typeof hydrateWebinarsFromRemote === "function" ? hydrateWebinarsFromRemote().catch(() => {}) : Promise.resolve(),
             typeof hydrateSupportFromRemote === "function" ? hydrateSupportFromRemote().catch(() => {}) : Promise.resolve()
           ]);
           const nextFp = controlFingerprint();
@@ -3335,7 +3355,7 @@ function bootAdminUi() {
       if (!window.__bizgarhControlLiveTimer) {
         window.__bizgarhControlLiveTimer = setInterval(() => {
           if (document.visibilityState === "visible" && AdminCore.session()) {
-            refreshLive();
+            refreshLive({ timer: true });
           }
         }, 12000);
       }
@@ -3511,3 +3531,4 @@ window.showAdmin = showAdmin;
 /* cache-bust desk378: creators who land on the Control dashboard go to their CRM */
 /* cache-bust desk423: the admin edit page says under Save what happened, with the login ID */
 /* cache-bust desk424: Atif and Tabrej sign in with @bizgarh.in */
+/* cache-bust desk425: the 12 s refresh loads the lists only when they changed */
