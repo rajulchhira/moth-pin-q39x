@@ -391,11 +391,18 @@
     return href + (href.includes("?") ? "&" : "?") + extra;
   }
 
+  /** Whose scripts are open: printed at the top of each page. */
+  function luckyCreatorName() {
+    const email = currentCreatorEmail();
+    const creator = (cache.creators || []).find((c) => String(c.email || "").toLowerCase() === email);
+    return (creator && creator.name) || email || "";
+  }
+
   function luckyFileRowHTML(kind, r) {
     const href = r.downloadPath || "#";
     const badge = r.source === "control" || r.readOnly ? `<span class="lucky-file-badge">Control</span>` : "";
     const view = kind !== "recordings"
-      ? `<button type="button" class="lucky-file-btn" data-lucky-script-view data-id="${esc(r.id)}" data-name="${esc(r.name)}" data-download-path="${esc(r.downloadPath || "")}">View</button>`
+      ? `<button type="button" class="lucky-file-btn" data-lucky-script-view data-id="${esc(r.id)}" data-name="${esc(r.name)}" data-download-path="${esc(r.downloadPath || "")}" data-creator-name="${esc(luckyCreatorName())}">View</button>`
       : `<button type="button" class="lucky-file-btn" data-lucky-video-view data-name="${esc(r.name)}" data-src="${esc(r.downloadPath ? withQuery(r.downloadPath, "download=0") : "")}">Preview</button>`;
     return `<li class="lucky-file-row">
         <div class="lucky-file-meta">
@@ -1359,7 +1366,7 @@
         e.preventDefault();
         const viewer = window.CreatorCrm && window.CreatorCrm.openScriptViewer;
         const path = scriptView.getAttribute("data-download-path") || "";
-        if (viewer) viewer(scriptView.getAttribute("data-id"), scriptView.getAttribute("data-name"), path);
+        if (viewer) viewer(scriptView.getAttribute("data-id"), scriptView.getAttribute("data-name"), path, scriptView.getAttribute("data-creator-name"));
         else if (path) window.open(path + (path.includes("?") ? "&" : "?") + "download=0", "_blank", "noopener");
         return;
       }
@@ -1640,3 +1647,4 @@
 /* cache-bust desk373: the same studio opens inside Control → CRM → Lucky */
 /* cache-bust desk377: Auto Edit page */
 /* cache-bust desk374: creator list never stuck empty — roster first, loading text, retries */
+/* cache-bust desk413: passes the creator's name to the script viewer */
