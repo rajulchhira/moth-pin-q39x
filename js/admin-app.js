@@ -1774,7 +1774,7 @@ function staffDrawer(email) {
       <h4>Account</h4>
       <label>Status</label><select name="status"><option ${s.status==="active"?"selected":""}>active</option><option ${s.status==="inactive"?"selected":""}>inactive</option><option ${s.status==="suspended"?"selected":""}>suspended</option></select>
       <label>Phone</label><input name="phone" value="${adEsc(s.phone)}">
-      <label>Password reset</label><input name="password" placeholder="Leave blank to keep">
+      <label>Password reset</label><input name="password" autocomplete="new-password" placeholder="Leave blank to keep">
       <label>Creator functionality</label><select name="creatorEnabled"><option value="1" ${s.creatorEnabled?"selected":""}>Enabled</option><option value="0" ${!s.creatorEnabled?"selected":""}>Disabled</option></select>
       <!-- desk367: Content Production counts and Post script removed from the admin edit page -->
       <label>Student scope</label><select name="studentScope"><option value="own" ${s.studentScope==="own"?"selected":""}>Own referrals/courses</option><option value="all" ${s.studentScope==="all"?"selected":""}>All students</option></select>
@@ -1785,6 +1785,7 @@ function staffDrawer(email) {
       <h4>Permissions</h4>
       <div class="ad-perm-grid">${mods.map((m) => `<div class="ad-perm-row"><b>${m}</b><div class="ad-checks">${ADMIN_MODULES[m].map((a)=>`<label><input type="checkbox" name="p_${m}_${a}" ${(s.permissions[m]||[]).includes(a)?"checked":""}> ${a}</label>`).join("")}</div></div>`).join("")}</div>
       <button class="btn btn-primary">Save</button>
+      <p id="staffSaveMsg" role="status" style="margin:10px 0 0;font-weight:700"></p>
     </form>
     ${s.role !== "owner" && s.role !== "superadmin" && AdminCore.can("staff", "delete")
       ? `<button class="btn btn-ghost ad-del" type="button" data-del-staff="${adEsc(s.email)}">Delete this admin</button>`
@@ -2503,13 +2504,13 @@ function bindApp() {
         }
         AdminCore.audit("staff_create", email, "", "subadmin");
         const [staffPush] = await Promise.all([
-          typeof pushStaffRemote === "function" ? pushStaffRemote({ silent: true }).catch(() => ({ ok: false })) : Promise.resolve({ ok: true }),
+          typeof pushStaffRemote === "function" ? pushStaffRemote({ silent: true, row }).catch(() => ({ ok: false })) : Promise.resolve({ ok: true }),
           typeof pushInstructorsRemote === "function" ? pushInstructorsRemote({ silent: true }).catch(() => ({ ok: false })) : Promise.resolve({ ok: true })
         ]);
         if (staffPush && !staffPush.ok && !staffPush.skipped) {
           toast("Saved locally — CRM sync failed, click Save again");
         } else {
-          toast("Sub-admin created · live in CRM & public page");
+          toast("Sub-admin created · Login ID: " + email);
         }
         try { window.dispatchEvent(new CustomEvent("bizgarh:staff", { detail: { email } })); } catch { /* ignore */ }
         paint();
@@ -2530,10 +2531,21 @@ function bindApp() {
     }
     if (f.id === "editStaffForm") {
       e.preventDefault();
-      AdminCore.assert("staff","edit");
+      // desk423: what happened stays written under the Save button; a short toast was easy to miss.
+      const saveBtn = f.querySelector("button.btn-primary");
+      const say = (text, ok) => {
+        const p = f.querySelector("#staffSaveMsg");
+        if (p) { p.textContent = text; p.style.color = ok ? "#15803d" : "#b91c1c"; }
+        if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = "Save"; }
+      };
+      if (!AdminCore.can("staff", "edit")) {
+        say("Not saved: your Control login has ended. Log out, log in again as the owner, then save.");
+        return;
+      }
+      if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = "Saving…"; }
       const email = f.email.value;
       if (typeof isSuperAdminEmail === "function" && isSuperAdminEmail(email)) {
-        toast("Super admin accounts cannot be edited here");
+        say("Super admin accounts cannot be edited here");
         return;
       }
       const row = AdminCore.staffRow(email);
@@ -2542,7 +2554,12 @@ function bindApp() {
         perms[m] = ADMIN_MODULES[m].filter((a) => f["p_"+m+"_"+a]?.checked);
       });
       const creatorEnabled = f.creatorEnabled.value === "1";
-      const saveRow = async (photo) => {
+      const saveRow = (photo) => saveRowNow(photo).catch((err) => {
+        console.error(err);
+        say("Not saved: something went wrong. Refresh the page and try again.");
+      });
+      const saveRowNow = async (photo) => {
+        const typed = f.password.value;
         const name = String((f.name && f.name.value) || row.name || "").trim() || row.name;
         const bio = (f.bio?.value || "").trim();
         const face = staffFaceFromForm(f);
@@ -2584,15 +2601,24 @@ function bindApp() {
         AdminCore.audit("staff_update", email, JSON.stringify({ status: row.status, creator: row.creatorEnabled, newSale: row.commission?.newSale }), JSON.stringify({ status: next.status, creator: next.creatorEnabled, newSale: next.commission.newSale }));
         // Flush staff + instructors immediately to KV so Creator CRM sees the update live.
         const [staffPush] = await Promise.all([
-          typeof pushStaffRemote === "function" ? pushStaffRemote({ silent: true }).catch(() => ({ ok: false })) : Promise.resolve({ ok: true }),
+          typeof pushStaffRemote === "function" ? pushStaffRemote({ silent: true, row: next }).catch(() => ({ ok: false })) : Promise.resolve({ ok: true }),
           typeof pushInstructorsRemote === "function" ? pushInstructorsRemote({ silent: true }).catch(() => ({ ok: false })) : Promise.resolve({ ok: true })
         ]);
-        if (staffPush && !staffPush.ok && !staffPush.skipped) {
-          toast("Saved locally — CRM sync failed, click Save again");
-        } else {
-          toast("Saved · live in CRM & public page");
+        if (!staffPush || !staffPush.ok) {
+          const why = staffPush && staffPush.error ? " (" + staffPush.error + ")" : "";
+          say("Not saved on the website" + why + ". Click Save again. If it repeats, log out and log in again as the owner.");
+          return;
         }
         try { window.dispatchEvent(new CustomEvent("bizgarh:staff", { detail: { email } })); } catch { /* ignore */ }
+        if (typed) {
+          const saved = ((staffPush.data && staffPush.data.passwordsSaved) || []).includes(email.toLowerCase());
+          if (saved) f.password.value = "";
+          say(saved
+            ? "Password saved. Login ID: " + email
+            : "This password was not accepted. Type a different one and save again.", saved);
+          return; // the window stays open so the login ID can be read
+        }
+        toast("Saved · live in CRM & public page");
         paint();
       };
       const file = f.photoFile?.files?.[0];
@@ -3483,3 +3509,4 @@ window.showAdmin = showAdmin;
 /* cache-bust desk366: staff saves never reset passwords or drop admins */
 /* cache-bust desk367: no Content Production / Post script on admin edit */
 /* cache-bust desk378: creators who land on the Control dashboard go to their CRM */
+/* cache-bust desk423: the admin edit page says under Save what happened, with the login ID */
