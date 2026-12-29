@@ -1485,7 +1485,7 @@
     if (typeof mediaUploadAwake === "function" && !mediaUploadAwake()) {
       return `<button type="button" class="crm-btn crm-btn-primary crm-upload-awake">Tap here to keep the upload running</button>`;
     }
-    return `<p class="crm-upload-progress-note">Keep this page open and the screen on. If the phone stops the upload, it continues from the same place when you open this page again.</p>`;
+    return `<p class="crm-upload-progress-note">You can lock the phone — the upload goes on. Just don't close this page or the browser. If the phone still stops it, it continues from the same place when you open this page again.</p>`;
   }
 
   function paintUploadAwake() {
@@ -3520,13 +3520,6 @@
     } catch { return []; }
   }
 
-  function writeTickets(email, rows) {
-    let all = {};
-    try { all = JSON.parse(localStorage.getItem(TICKETS_KEY) || "{}"); } catch { all = {}; }
-    all[String(email || "").toLowerCase()] = rows;
-    localStorage.setItem(TICKETS_KEY, JSON.stringify(all));
-  }
-
   function creatorCommissionRate(staff) {
     if (typeof AdminCore !== "undefined" && AdminCore.normalizeStaff) {
       const n = AdminCore.normalizeStaff(staff);
@@ -4126,26 +4119,107 @@
     { q: "Why is Mentorship empty?", a: "Mentorship and Webinar only list programs attributed to your creator name. If you have none, the section stays blank by design." },
     { q: "How do Platform Performance counts work?", a: "Connect YouTube / Instagram / Facebook under Settings → Profile (API install). Until connected, dashboard counts stay offline." },
     { q: "Can I edit my Creator ID or referral code?", a: "No. Those are admin-side only. You can edit display name and profile fields; ID and referral stay locked." },
-    { q: "How do I raise a support ticket?", a: "Support → Tickets. Submit subject, category, description, and an optional attachment. Your ticket list persists on this desk." },
+    { q: "How do I raise a support ticket?", a: "Support → Tickets. Submit subject, category, description, and an optional attachment. It goes straight to the Bizgarh desk, and replies show in your ticket list." },
     { q: "Where did Assignments and Classroom go?", a: "Those CRM stubs were removed. Classroom delivery stays on the public Bizgarh site; Creator Studio handles scripts and recordings." },
     { q: "Who do I contact for editing queue status?", a: "Editing Queue is updated by the Bizgarh team. Use Support → Tickets if a status looks stuck." }
   ];
 
+  /* desk419: tickets go to the desk (email + Control → Support Inbox) and come back from the server,
+     so the creator sees them on every device. Before, they stayed in one browser. */
+  const crmTickets = new Map(); // email → { rows, error }
+  const mailKey = (email) => String(email || "").toLowerCase();
+
+  async function loadCrmTickets(email) {
+    const mail = mailKey(email);
+    let next;
+    try {
+      const res = await fetch("/api/support?creator=" + encodeURIComponent(mail), { credentials: "same-origin", cache: "no-store" });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "Could not load tickets.");
+      next = { rows: data.tickets || [], error: "" };
+    } catch (err) {
+      next = { rows: (crmTickets.get(mail) || {}).rows || [], error: err && err.message ? err.message : "Could not load tickets." };
+    }
+    crmTickets.set(mail, next);
+  }
+
+  function ticketListHTML(email) {
+    const st = crmTickets.get(mailKey(email));
+    if (!st) return `<div class="crm-file-empty">Loading tickets…</div>`;
+    const rows = st.rows.map((t) => `
+      <article class="crm-ticket-row">
+        <b>${esc(t.title)}</b>
+        <span>${esc(t.category || "Other")} · ${esc(String(t.status || "OPEN").replace(/_/g, " "))} · ${esc(fmtDate(t.at))}${(t.attachments || []).length ? " · " + esc(t.attachments.map((a) => a.name).join(", ")) : ""}</span>
+        <span style="white-space:pre-wrap">${esc(t.body)}</span>
+        ${(t.replies || []).map((r) => `<span style="white-space:pre-wrap"><strong>Bizgarh desk · ${esc(fmtDate(r.at))}:</strong> ${esc(r.body)}</span>`).join("")}
+      </article>`).join("");
+    // Raised before desk419: never left this browser.
+    const old = readTickets(email).map((t) => `
+      <article class="crm-ticket-row">
+        <b>${esc(t.subject)}</b>
+        <span>${esc(t.category)} · ${esc(fmtDate(t.at))} · Not sent to the desk — please submit it again if you still need help.</span>
+        <span style="white-space:pre-wrap">${esc(t.body)}</span>
+      </article>`).join("");
+    const error = st.error ? `<div class="crm-file-empty">${esc(st.error)}</div>` : "";
+    return error + rows + old || `<div class="crm-file-empty">No tickets yet — submit the form above.</div>`;
+  }
+
+  function paintTickets(email) {
+    const list = $("#crmTicketList");
+    if (!list || list.dataset.email !== mailKey(email)) return;
+    list.innerHTML = ticketListHTML(email);
+    const st = crmTickets.get(mailKey(email));
+    const n = st ? st.rows.length : 0;
+    const count = $("#crmTicketCount");
+    if (count) count.textContent = st ? `${n} ticket${n === 1 ? "" : "s"}` : "…";
+  }
+
+  async function sendCrmTicket(form, s) {
+    const btn = form.querySelector('[type="submit"]');
+    const msg = $("#crmTicketMsg");
+    const say = (text, ok) => { if (msg) { msg.textContent = text; msg.style.color = ok ? "var(--crm-green)" : ""; } };
+    const file = $("#crmTicketFile")?.files?.[0];
+    const body = new FormData();
+    body.set("source", "creator-crm");
+    body.set("email", mailKey(s.email));
+    body.set("name", String(profileExtras(s.email).name || (linkedControlStaff(s) || s).name || s.name || ""));
+    body.set("subject", ($("#crmTicketSubject")?.value || "").trim());
+    body.set("category", $("#crmTicketCat")?.value || "Other");
+    body.set("message", ($("#crmTicketBody")?.value || "").trim());
+    if (file) body.append("attachments", file);
+    btn.disabled = true;
+    say("Sending…", true);
+    try {
+      const res = await fetch("/api/support", { method: "POST", credentials: "same-origin", body });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || "Could not send the ticket. Please try again.");
+      const mail = mailKey(s.email);
+      const had = (crmTickets.get(mail) || {}).rows || [];
+      crmTickets.set(mail, { rows: [data.ticket, ...had.filter((t) => t.id !== data.ticket.id)], error: "" });
+      form.reset();
+      say("Ticket sent to the Bizgarh desk.", true);
+      paintTickets(mail);
+    } catch (err) {
+      say(err && err.message ? err.message : "Could not send the ticket. Please try again.", false);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   function renderTickets(root, s) {
-    const rows = readTickets(s.email);
     root.innerHTML = `
       <div class="crm-panel-view">
         <section class="crm-section">
           <div class="crm-section-head">
             <div>
               <h3>Tickets</h3>
-              <p>Raise a complaint or problem for the Bizgarh desk — submissions stay in your ticket list.</p>
+              <p>Raise a complaint or problem — it goes straight to the Bizgarh desk, and only you see it here.</p>
             </div>
-            <span class="crm-studio-count">${rows.length} ticket${rows.length === 1 ? "" : "s"}</span>
+            <span class="crm-studio-count" id="crmTicketCount">…</span>
           </div>
           <form class="crm-ticket-form" id="crmTicketForm">
             <div class="crm-form-grid">
-              <div class="crm-field"><label for="crmTicketSubject">Subject</label><input id="crmTicketSubject" required placeholder="Short title"></div>
+              <div class="crm-field"><label for="crmTicketSubject">Subject</label><input id="crmTicketSubject" required maxlength="120" placeholder="Short title"></div>
               <div class="crm-field"><label for="crmTicketCat">Category</label>
                 <select id="crmTicketCat">
                   <option value="Payout">Payout</option>
@@ -4155,47 +4229,23 @@
                   <option value="Other">Other</option>
                 </select>
               </div>
-              <div class="crm-field full crm-ticket-desc"><label for="crmTicketBody">Description</label><textarea id="crmTicketBody" rows="6" required placeholder="What went wrong, and what should happen next?"></textarea></div>
+              <div class="crm-field full crm-ticket-desc"><label for="crmTicketBody">Description</label><textarea id="crmTicketBody" rows="6" required maxlength="5000" placeholder="What went wrong, and what should happen next?"></textarea></div>
               <div class="crm-field full"><label for="crmTicketFile">Attachment (optional)</label><input id="crmTicketFile" type="file"></div>
             </div>
             <div style="display:flex;gap:10px;flex-wrap:wrap">
               <button type="submit" class="crm-btn crm-btn-primary" style="width:auto;padding-inline:22px">Submit ticket</button>
-              <span id="crmTicketMsg" class="crm-err" style="color:var(--crm-green)"></span>
+              <span id="crmTicketMsg" class="crm-err" role="status"></span>
             </div>
           </form>
-          <div class="crm-ticket-list">
-            ${rows.length ? rows.map((t) => `
-              <article class="crm-ticket-row">
-                <b>${esc(t.subject)}</b>
-                <span>${esc(t.category)} · ${esc(t.status)} · ${esc(fmtDate(t.at))}${t.fileName ? " · " + esc(t.fileName) : ""}</span>
-                <span>${esc(t.body)}</span>
-              </article>`).join("") : `<div class="crm-file-empty">No tickets yet — submit the form above.</div>`}
-          </div>
+          <div class="crm-ticket-list" id="crmTicketList" data-email="${esc(mailKey(s.email))}"></div>
         </section>
       </div>`;
-    const form = $("#crmTicketForm");
-    if (form) {
-      form.onsubmit = (e) => {
-        e.preventDefault();
-        const subject = ($("#crmTicketSubject")?.value || "").trim();
-        const category = ($("#crmTicketCat")?.value || "Other").trim();
-        const body = ($("#crmTicketBody")?.value || "").trim();
-        const file = $("#crmTicketFile")?.files?.[0];
-        if (!subject || !body) return;
-        const next = readTickets(s.email).slice();
-        next.unshift({
-          id: studioUid("tkt"),
-          subject,
-          category,
-          body,
-          status: "OPEN",
-          at: new Date().toISOString(),
-          fileName: file ? file.name : ""
-        });
-        writeTickets(s.email, next);
-        renderTickets(root, s);
-      };
-    }
+    paintTickets(s.email);
+    loadCrmTickets(s.email).then(() => paintTickets(s.email));
+    $("#crmTicketForm").onsubmit = (e) => {
+      e.preventDefault();
+      sendCrmTicket(e.currentTarget, s);
+    };
   }
 
   function renderQueries(root) {
@@ -6837,4 +6887,6 @@
 /* cache-bust desk416: Revenue Reports, Today, period and course-wise revenue show the creator's 50% */
 /* cache-bust desk417: dashboard cards open their page from the side menu */
 /* cache-bust desk418: Revenue Reports without Avg order */
+/* cache-bust desk419: tickets go to the desk; the phone may be locked during an upload */
 /* cache-bust desk420: the creator's name shows on every script when it is opened, Word files too, not only on paper */
+/* cache-bust desk421: desk419 and desk420 together */

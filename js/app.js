@@ -1350,11 +1350,37 @@ function mediaAudioEl() {
     const on = !mediaAudio.paused;
     if (on === mediaAudioOn) return;
     mediaAudioOn = on;
+    mediaLockCard(on);
+    if (!on) resumeMediaAudio();
     window.dispatchEvent(new Event("bizgarh:upload-awake"));
   };
   mediaAudio.addEventListener("playing", changed);
   mediaAudio.addEventListener("pause", changed);
   return mediaAudio;
+}
+
+/* desk419: the lock screen shows this sound with a pause button. Pressing it used to stop the
+   upload; now the sound goes on until the upload is done. */
+function mediaLockCard(on) {
+  const ms = navigator.mediaSession;
+  if (!ms) return;
+  ["pause", "stop"].forEach((action) => {
+    try { ms.setActionHandler(action, on ? () => { mediaAudio.play().catch(() => {}); } : null); } catch { /* not known here */ }
+  });
+  if (!on) { try { ms.metadata = null; } catch { /* fine */ } }
+}
+
+/* desk419: a call or another app can stop the sound while the phone is locked. Take it up again a
+   few times, but don't fight an app the creator chose to listen to. */
+let mediaAudioTries = 0;
+let mediaAudioPlayedAt = 0;
+function resumeMediaAudio() {
+  if (!mediaUploadsRunning) return;
+  if (Date.now() - mediaAudioPlayedAt > 60000) mediaAudioTries = 0;
+  const wait = [2000, 10000, 30000][mediaAudioTries];
+  if (!wait) return;
+  mediaAudioTries += 1;
+  setTimeout(() => { if (!mediaAudioOn) { keepMediaPageAwake(); setTimeout(() => { if (!mediaAudioOn) resumeMediaAudio(); }, 1000); } }, wait);
 }
 
 function keepMediaPageAwake() {
@@ -1363,6 +1389,7 @@ function keepMediaPageAwake() {
   if (!el.paused) return;
   Promise.resolve(el.play()).then(() => {
     if (!mediaUploadsRunning) { el.pause(); return; }
+    mediaAudioPlayedAt = Date.now();
     try {
       navigator.mediaSession.metadata = new MediaMetadata({ title: "Uploading videos — keep this on", artist: "Bizgarh" });
     } catch { /* no lock-screen card */ }
@@ -14168,3 +14195,4 @@ else setTimeout(startPublicBootThenReveal, 0);
 /* cache-bust desk382: uploads go on with the screen off */
 /* cache-bust desk389: no GST / platform fee line under the course price; the breakdown shows at payment */
 /* cache-bust desk410: test access of one account taken back */
+/* cache-bust desk419: an upload survives the lock-screen pause button, calls and other sounds */

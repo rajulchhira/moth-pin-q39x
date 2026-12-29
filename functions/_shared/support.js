@@ -306,7 +306,7 @@ export function sanitizeTicket(row) {
     ? statusRaw
     : "OPEN";
   const sourceRaw = String(row.source || "contact").trim().toLowerCase();
-  const source = ["contact", "become-a-creator"].includes(sourceRaw) ? sourceRaw : "contact";
+  const source = ["contact", "become-a-creator", "creator-crm"].includes(sourceRaw) ? sourceRaw : "contact";
   const atts = Array.isArray(row.attachments)
     ? row.attachments.map(sanitizeAttachmentMeta).filter(Boolean).slice(0, MAX_ATTACHMENTS)
     : [];
@@ -323,6 +323,7 @@ export function sanitizeTicket(row) {
     whatsapp: String(row.whatsapp || "").trim().slice(0, 32),
     courseId: String(row.courseId || "").trim().slice(0, 80),
     source,
+    ...(source === "creator-crm" ? { category: String(row.category || "Other").trim().slice(0, 40) } : {}),
     status,
     assignee: String(row.assignee || "").trim().slice(0, 120),
     attachments: atts,
