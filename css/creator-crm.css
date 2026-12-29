@@ -2793,3 +2793,7 @@ body.crm-body {
 /* desk399: while a phone uploads, nothing on the page moves or blurs, so the phone stays cooler */
 html.crm-uploading .crm-mesh > * { animation: none !important; will-change: auto; }
 html.crm-uploading .crm-app * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+/* desk417: dashboard cards that open a page */
+.crm-go { cursor: pointer; transition: border-color 0.15s ease; }
+.crm-go:hover { border-color: var(--crm-purple); }
+.crm-go:focus-visible { outline: 2px solid var(--crm-purple); outline-offset: 2px; }
