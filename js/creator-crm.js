@@ -4691,7 +4691,8 @@
         method: o.method || "upi",
         tx: o.tx || "—",
         at: o.at || "",
-        status: "Collected"
+        status: "Collected",
+        netToCreator: creatorShareOf(o) // desk415: the same 50% as Total Revenue
       }));
 
     const outstandingRows = outstanding
@@ -4865,8 +4866,7 @@
       gateway: "Razorpay",
       settlement: "T+2",
       currency: "INR",
-      feeEst: Math.round(Number(r.amount || 0) * 0.02),
-      netToCreator: Math.round(Number(r.amount || 0) * 0.8)
+      feeEst: Math.round(Number(r.amount || 0) * 0.02)
     }));
     result.deepOutstandingRows = outstandingRows.map((r) => ({
       ...r,
@@ -6821,3 +6821,4 @@
 /* cache-bust desk412: Total Revenue cards show the exact amount (₹2,469.50), not ₹2.5K */
 /* cache-bust desk413: the creator's name, small, at the top of every printed script page */
 /* cache-bust desk414: Payment Collection Report without the collected total and the email column */
+/* cache-bust desk415: Creator net in the payment report is the creator's 50% share */
