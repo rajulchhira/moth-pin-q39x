@@ -6058,7 +6058,7 @@
         <div class="crm-form-grid">
           <div class="crm-field"><label for="crmProfileName">Display name</label><input id="crmProfileName" value="${esc(displayName)}"></div>
           <div class="crm-field"><label>CRM login ID</label><input value="${esc(loginId)}" disabled></div>
-          <div class="crm-field"><label>Staff email (Control)</label><input value="${esc(linked.email || s.email || "")}" disabled></div>
+          <div class="crm-field"><label>Staff email (Control)</label><input value="${esc(AdminCore.isRehanStaffEmail(linked.email || s.email || "") ? (linked.email || s.email || "") : AdminCore.staffLoginId(linked.email || s.email || ""))}" disabled></div>
           <div class="crm-field crm-locked-field"><label>Creator ID</label><input value="${esc(creatorId)}" disabled><p class="crm-locked-hint">Admin-side only</p></div>
           <div class="crm-field crm-locked-field"><label>Referral code</label><input value="${esc(referral)}" disabled><p class="crm-locked-hint">Admin-side only</p></div>
         </div>
