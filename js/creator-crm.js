@@ -4686,7 +4686,6 @@
       .map((o) => ({
         id: o.id || "—",
         name: o.name || "—",
-        email: o.email || "—",
         course: courseTitle(o.courseId),
         amount: Number(o.net || o.amount || 0),
         method: o.method || "upi",
@@ -5088,7 +5087,6 @@
       columns: [
         { key: "id", label: "Order ID" },
         { key: "name", label: "Student" },
-        { key: "email", label: "Email" },
         { key: "course", label: "Course" },
         { key: "amount", label: "Amount", fmt: "inr" },
         { key: "method", label: "Method" },
@@ -5102,7 +5100,6 @@
         columns: [
           { key: "id", label: "Order ID" },
           { key: "name", label: "Student" },
-          { key: "email", label: "Email" },
           { key: "course", label: "Course" },
           { key: "amount", label: "Amount", fmt: "inr" },
           { key: "method", label: "Method" },
@@ -5564,7 +5561,6 @@
     const b = buildAnalyticsBundle(s, periodSel);
     const m = b.metrics;
     const outSum = b.outstandingRows.reduce((a, r) => a + Number(r.amount || 0), 0);
-    const collectedSum = b.paymentRows.reduce((a, r) => a + Number(r.amount || 0), 0);
 
     root.innerHTML = `
       <div class="crm-panel-view crm-analytics">
@@ -5660,7 +5656,6 @@
             <div class="crm-analytics-table-card">
               <div class="crm-analytics-table-head">
                 <h4>Payment Collection Report</h4>
-                <span class="crm-table-sum">${inrCompact(collectedSum)} collected</span>
                 <button type="button" class="crm-link-btn" data-crm-sheet="payment-collection">View all</button>
               </div>
               ${sheetTableHTML(SHEET_DEFS["payment-collection"], b.paymentRows, 5)}
@@ -6825,3 +6820,4 @@
 /* cache-bust desk399: steady recording uploads on phones */
 /* cache-bust desk412: Total Revenue cards show the exact amount (₹2,469.50), not ₹2.5K */
 /* cache-bust desk413: the creator's name, small, at the top of every printed script page */
+/* cache-bust desk414: Payment Collection Report without the collected total and the email column */
