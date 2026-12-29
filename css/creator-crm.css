@@ -2799,3 +2799,20 @@ html.crm-uploading .crm-app * { -webkit-backdrop-filter: none !important; backdr
 .crm-go { cursor: pointer; transition: border-color 0.15s ease; }
 .crm-go:hover { border-color: var(--crm-purple); }
 .crm-go:focus-visible { outline: 2px solid var(--crm-purple); outline-offset: 2px; }
+/* desk422: CRM Tutorial */
+.crm-nav-head.on { background: var(--crm-nav-on-bg); color: var(--crm-red); }
+.crm-tutorial-langs { display: flex; gap: 8px; margin-bottom: 12px; }
+.crm-tutorial-langs .crm-btn { padding: 9px 16px; }
+.crm-tutorial-langs .crm-btn[aria-pressed="true"] { background: linear-gradient(135deg, #7c3aed, #e11d74); border-color: transparent; color: #fff; }
+.crm-tutorial video { display: block; width: 100%; max-width: calc((100vh - 230px) * 16 / 9); min-width: min(100%, 480px); aspect-ratio: 16 / 9; margin: 0 auto; border-radius: 12px; background: #0f172a; }
+.crm-tutorial-card { position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: 12px 16px; padding: 16px 52px 16px 18px; margin-bottom: 16px; border: 1px solid var(--crm-purple); border-radius: 18px; background: var(--crm-nav-on-bg); }
+.crm-tutorial-ico { flex: 0 0 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; background: linear-gradient(135deg, #7c3aed, #e11d74); color: #fff; }
+.crm-tutorial-ico svg { width: 24px; height: 24px; }
+.crm-tutorial-copy { flex: 1 1 200px; min-width: 0; }
+.crm-tutorial-copy h3 { margin: 0; font-size: 1.05rem; font-weight: 800; color: var(--crm-ink); }
+.crm-tutorial-copy p { margin: 2px 0 0; font-size: 0.88rem; color: var(--crm-muted); }
+.crm-tutorial-go { display: flex; flex-wrap: wrap; gap: 8px; }
+.crm-tutorial-go .crm-btn { width: auto; padding: 10px 16px; }
+.crm-tutorial-x { position: absolute; top: 8px; right: 8px; width: 36px; height: 36px; border: 0; border-radius: 10px; background: transparent; color: var(--crm-muted); font: inherit; font-size: 1.4rem; line-height: 1; cursor: pointer; }
+.crm-tutorial-x:hover { color: var(--crm-ink); background: rgba(148, 163, 184, 0.16); }
+.crm-tutorial-go .crm-btn-ghost { color: var(--crm-ink); }

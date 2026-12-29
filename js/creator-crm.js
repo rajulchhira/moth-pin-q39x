@@ -3165,6 +3165,13 @@
         ];
     return [
       {
+        id: "crm-tutorial",
+        label: "CRM Tutorial",
+        icon: "channels",
+        direct: true, // desk422: one click opens the page, there is no list under it
+        items: [{ id: "crm-tutorial", label: "CRM Tutorial" }]
+      },
+      {
         id: "overview",
         label: "Overview",
         icon: "dash",
@@ -3343,6 +3350,15 @@
     if (!side) return;
     const openId = getOpenSection(view);
     side.innerHTML = navSections().map((sec) => {
+      if (sec.direct) {
+        const on = view === sec.items[0].id;
+        return `<div class="crm-nav-group">
+        <button type="button" class="crm-nav-head${on ? " on" : ""}" data-crm-nav="${sec.items[0].id}"${on ? ' aria-current="page"' : ""}>
+          <span class="crm-nav-ico">${icon(sec.icon)}</span>
+          <span class="crm-nav-label">${esc(sec.label)}</span>
+        </button>
+      </div>`;
+      }
       const open = sec.id === openId;
       const subs = sec.items.map((it) => {
         if (it.id === "theme" || it.action === "theme-sidebar") {
@@ -3428,6 +3444,7 @@
       else if (view === "webinars") sub.textContent = "Your live webinars";
       else if (view === "tickets") sub.textContent = "Raise and track support tickets";
       else if (view === "queries") sub.textContent = "Creator FAQs";
+      else if (view === "crm-tutorial") sub.textContent = "";
       else sub.textContent = "Creator CRM module";
     }
     const who = $("#crmWho", scopeRoot);
@@ -4270,6 +4287,70 @@
   }
 
 
+  /* ——— desk422: how to use the CRM, a video in Hindi and in English ——— */
+  const TUTORIAL = {
+    hi: { label: "हिन्दी", src: "/img/tutorial/crm-hindi-v1.mp4", poster: "/img/tutorial/crm-hindi-v1.jpg" },
+    en: { label: "English", src: "/img/tutorial/crm-english-v1.mp4", poster: "/img/tutorial/crm-english-v1.jpg" }
+  };
+  const TUTORIAL_LANG_KEY = "crmTutorialLang";
+  const TUTORIAL_HIDE_KEY = "crmTutorialCardHidden";
+
+  function tutorialLang() {
+    try { return localStorage.getItem(TUTORIAL_LANG_KEY) === "en" ? "en" : "hi"; } catch { return "hi"; }
+  }
+
+  function renderTutorial(root) {
+    // The CRM repaints itself on live data; a video that is open must play on.
+    if (root.querySelector("[data-crm-tutorial]")) return;
+    const lang = tutorialLang();
+    root.innerHTML = `
+      <div class="crm-panel-view" data-crm-tutorial>
+        <section class="crm-section crm-tutorial">
+          <div class="crm-tutorial-langs" role="group" aria-label="Video language">
+            ${Object.keys(TUTORIAL).map((k) => `<button type="button" class="crm-btn crm-btn-ghost" lang="${k}" data-crm-tutorial-lang="${k}" aria-pressed="${k === lang}">${TUTORIAL[k].label}</button>`).join("")}
+          </div>
+          <video controls playsinline preload="metadata" src="${TUTORIAL[lang].src}" poster="${TUTORIAL[lang].poster}" aria-label="CRM Tutorial"></video>
+        </section>
+      </div>`;
+  }
+
+  /** A language button, on the dashboard card or above the video: opens that video and plays it. */
+  function playTutorial(lang) {
+    const pick = TUTORIAL[lang] ? lang : "hi";
+    try { localStorage.setItem(TUTORIAL_LANG_KEY, pick); } catch { /* ignore */ }
+    if (currentView() !== "crm-tutorial") goView("crm-tutorial");
+    const box = (isOwnerDesk() ? ownerMode.host : document).querySelector("[data-crm-tutorial]");
+    const video = box && box.querySelector("video");
+    if (!video) return;
+    box.querySelectorAll("[data-crm-tutorial-lang]").forEach((b) => {
+      b.setAttribute("aria-pressed", String(b.getAttribute("data-crm-tutorial-lang") === pick));
+    });
+    if (video.getAttribute("src") !== TUTORIAL[pick].src) {
+      video.poster = TUTORIAL[pick].poster;
+      video.src = TUTORIAL[pick].src;
+    }
+    const p = video.play();
+    if (p && p.catch) p.catch(() => {}); // the play button is still there
+  }
+
+  /** The card on top of the creator's dashboard, until they close it. Not on Control. */
+  function tutorialCard() {
+    if (isOwnerDesk()) return "";
+    try { if (localStorage.getItem(TUTORIAL_HIDE_KEY) === "1") return ""; } catch { /* ignore */ }
+    return `<section class="crm-tutorial-card" aria-label="CRM Tutorial">
+          <span class="crm-tutorial-ico">${icon("channels")}</span>
+          <div class="crm-tutorial-copy">
+            <h3>CRM कैसे चलाएँ?</h3>
+            <p>पूरा CRM लगभग 6 मिनट में समझिए</p>
+          </div>
+          <div class="crm-tutorial-go">
+            <button type="button" class="crm-btn crm-btn-primary" data-crm-tutorial-lang="hi">हिन्दी में देखें</button>
+            <button type="button" class="crm-btn crm-btn-ghost" data-crm-tutorial-lang="en">Watch in English</button>
+          </div>
+          <button type="button" class="crm-tutorial-x" data-crm-tutorial-hide aria-label="Close" title="Close">×</button>
+        </section>`;
+  }
+
   function renderView(view) {
     const root = isOwnerDesk()
       ? (ownerMode.host && ownerMode.host.querySelector("#crmView"))
@@ -4310,6 +4391,7 @@
     }
     if (view === "tickets") return renderTickets(root, s);
     if (view === "queries") return renderQueries(root);
+    if (view === "crm-tutorial") return renderTutorial(root);
     if (view !== "dashboard") {
       const label = findNavItem(view)?.label || "Section";
       root.innerHTML = `<div class="crm-panel-view crm-section"><div class="crm-stub">
@@ -4335,6 +4417,7 @@
 
     root.innerHTML = `
       <div class="crm-panel-view">
+        ${tutorialCard()}
         <div class="crm-welcome">
           <div>
             <h2>Welcome back, ${esc(first)}!</h2>
@@ -6355,6 +6438,20 @@
         }
         return;
       }
+      const tut = t.closest("[data-crm-tutorial-lang]");
+      if (tut) {
+        e.preventDefault();
+        const fromCard = !!tut.closest(".crm-tutorial-card");
+        playTutorial(tut.getAttribute("data-crm-tutorial-lang"));
+        if (fromCard) $("#crmApp")?.scrollIntoView({ block: "start" });
+        return;
+      }
+      const tutHide = t.closest("[data-crm-tutorial-hide]");
+      if (tutHide) {
+        try { localStorage.setItem(TUTORIAL_HIDE_KEY, "1"); } catch { /* ignore */ }
+        tutHide.closest(".crm-tutorial-card")?.remove();
+        return;
+      }
       const nav = t.closest("[data-crm-nav]");
       if (nav) {
         e.preventDefault();
@@ -6890,3 +6987,4 @@
 /* cache-bust desk419: tickets go to the desk; the phone may be locked during an upload */
 /* cache-bust desk420: the creator's name shows on every script when it is opened, Word files too, not only on paper */
 /* cache-bust desk421: desk419 and desk420 together */
+/* cache-bust desk422: CRM Tutorial page and dashboard card, Hindi and English video */
