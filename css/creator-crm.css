@@ -2162,6 +2162,8 @@ body.crm-body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.crm-script-viewer-title { min-width: 0; }
+.crm-script-viewer-title span { display: block; margin-top: 2px; font-size: 0.8rem; font-weight: 600; color: #475569; }
 .crm-script-viewer .crm-btn-ghost { color: #0f172a; border-color: rgba(15, 23, 42, 0.18); background: #fff; }
 .crm-script-viewer-body {
   flex: 1;
