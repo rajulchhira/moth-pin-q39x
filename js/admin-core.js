@@ -174,6 +174,11 @@ AdminCore.brandEmail = (email) => String(email || "").replace(/@tradeshala\.in$/
 const REHAN_CANONICAL_EMAIL = "rrehann3377@gmail.com";
 /** Only CRM login ID allowed for Rehan (aliases blocked for security). */
 const REHAN_CRM_LOGIN_ID = "rehan@bizgarh.in";
+/** desk424: login ID → the email the account was made with (same list as functions/_shared/staff-auth.js). */
+const STAFF_LOGIN_IDS = {
+  "atif@bizgarh.in": "atif@bizgarh.com",
+  "tabrej@bizgarh.in": "tabrej@bizgarh.com"
+};
 const REHAN_FACE_KEY = "rehan-khan";
 const REHAN_STOCK_PHOTO = "/img/instructors/rehan-khan.jpg?v=desk218";
 const REHAN_BIO_FALLBACK = "Rehan Khan is a Stock Market Instructor with 8+ years of experience in Forex and Indian Financial Markets. He focuses on educating aspiring traders and investors through practical market knowledge, trading concepts, and structured learning.";
@@ -184,7 +189,14 @@ AdminCore.resolveStaffLoginId = (raw) => {
   if (!v) return "";
   // Map the single allowed CRM ID → live admin staff email. No short/gmail aliases.
   if (v === REHAN_CRM_LOGIN_ID) return REHAN_CANONICAL_EMAIL;
-  return AdminCore.brandEmail(v);
+  return STAFF_LOGIN_IDS[v] || AdminCore.brandEmail(v);
+};
+
+/** What this person types to sign in; shown in place of the account's own email. */
+AdminCore.staffLoginId = (email) => {
+  const e = String(email || "").trim().toLowerCase();
+  if (e === REHAN_CANONICAL_EMAIL) return REHAN_CRM_LOGIN_ID;
+  return Object.keys(STAFF_LOGIN_IDS).find((id) => STAFF_LOGIN_IDS[id] === e) || String(email || "");
 };
 
 AdminCore.canonicalEmail = (raw) => AdminCore.resolveStaffLoginId(raw);
@@ -2282,3 +2294,4 @@ window.commerceOnEnroll = commerceOnEnroll;
 /* cache-bust desk316: Lucky Creators tiles (shared desk bump) */
 /* cache-bust desk410: no unlock-all accounts */
 /* cache-bust desk423: an open Control no longer pushes the admin list every 12 seconds */
+/* cache-bust desk424: Atif and Tabrej sign in with @bizgarh.in */

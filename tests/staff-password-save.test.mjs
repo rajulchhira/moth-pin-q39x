@@ -79,6 +79,20 @@ test("a deleted admin's password goes too, and no secret leaves the server", asy
   assert.equal(await works(env, "First#1234"), false);
 });
 
+test("desk424: Atif and Tabrej sign in with @bizgarh.in; the account behind it stays the same", async () => {
+  for (const who of ["atif", "tabrej"]) {
+    const env = makeEnv();
+    await save(env, { email: who + "@bizgarh.com", password: "First#1234", passwordReset: true });
+    const r = await loginStaff(env, who + "@bizgarh.in", "First#1234");
+    assert.equal(r.ok, true);
+    assert.equal(r.staff.email, who + "@bizgarh.com");
+    assert.equal((await loginStaff(env, who + "@bizgarh.in", "Wrong#1234")).ok, false);
+  }
+  const env = makeEnv();
+  await save(env, { email: "someone@bizgarh.com", password: "First#1234", passwordReset: true });
+  assert.equal((await loginStaff(env, "someone@bizgarh.in", "First#1234")).ok, false);
+});
+
 test("suspended accounts still cannot sign in", async () => {
   const env = makeEnv();
   await save(env, { password: "First#1234", passwordReset: true, status: "suspended" });
