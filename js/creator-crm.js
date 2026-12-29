@@ -244,7 +244,7 @@
     const name = linked?.name || s?.name || "Creator";
     const loginId = (typeof AdminCore !== "undefined" && AdminCore.isRehanStaffEmail && AdminCore.isRehanStaffEmail(s?.email))
       ? "rehan@bizgarh.in"
-      : (s?.email || linked?.email || "");
+      : ((typeof AdminCore !== "undefined" && AdminCore.staffLoginId) ? AdminCore.staffLoginId(s?.email || linked?.email || "") : (s?.email || linked?.email || ""));
     return { linked, name, loginId };
   }
 
@@ -6988,3 +6988,4 @@
 /* cache-bust desk420: the creator's name shows on every script when it is opened, Word files too, not only on paper */
 /* cache-bust desk421: desk419 and desk420 together */
 /* cache-bust desk422: CRM Tutorial page and dashboard card, Hindi and English video */
+/* cache-bust desk424: Atif and Tabrej sign in with @bizgarh.in */

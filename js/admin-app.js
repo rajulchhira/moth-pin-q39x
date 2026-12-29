@@ -1217,7 +1217,7 @@ const VIEWS = {
         ${typeof deskFaceHTML === "function" ? deskFaceHTML(host.name, host.photo) : ""}
         <div>
           <strong>${adEsc(n.name)}</strong>
-          <span>${adEsc(n.email)}</span>
+          <span>${adEsc(AdminCore.isRehanStaffEmail(n.email) ? n.email : AdminCore.staffLoginId(n.email))}</span>
           <ul class="desk-meta">
             <li>${adEsc(roleLabel)}</li>
             <li>${isEditor ? "Editor CRM" : (n.creatorEnabled ? "Creator" : "Host only")}</li>
@@ -1746,7 +1746,7 @@ function staffDrawer(email) {
   return `<div class="ad-drawer" id="adDrawer"><div class="ad-drawer-card staff-drawer">
     <button class="btn btn-ghost" data-close-drawer>Close</button>
     <h3>${adEsc(s.name)}</h3>
-    <p class="muted">${adEsc(s.email)} · ${adEsc(s.phone || "no phone")}</p>
+    <p class="muted">${adEsc(AdminCore.isRehanStaffEmail(s.email) ? s.email : AdminCore.staffLoginId(s.email))} · ${adEsc(s.phone || "no phone")}</p>
     <p class="muted">Created ${new Date(s.created).toLocaleDateString("en-IN")} · Last login ${s.lastLogin ? new Date(s.lastLogin).toLocaleString("en-IN") : "—"}</p>
     <p>${isEditor ? "Role Editor · signs in at /editor" : `Creator ${s.creatorEnabled ? "on" : "off"} · ID ${adEsc(s.creatorId || "—")} · Code <strong>${adEsc(s.referralCode || "—")}</strong>`}</p>
     ${isEditor ? "" : `<p>Sales ${summary.salesCount} · ${AdminCore.inr(summary.revenue)}</p>`}
@@ -2477,7 +2477,7 @@ function bindApp() {
       e.preventDefault();
       AdminCore.assert("staff","create");
       const email = f.email.value.trim().toLowerCase();
-      if (staffList().some((s)=>s.email===email)) { toast("Email in use"); return; }
+      if (staffList().some((s)=>s.email===email || s.email===AdminCore.resolveStaffLoginId(email))) { toast("Email in use"); return; }
       const creatorEnabled = f.creatorEnabled?.type === "checkbox" ? f.creatorEnabled.checked : f.creatorEnabled?.value === "1";
       const code = makeCode(f.name.value.trim().slice(0,5).toUpperCase());
       const finish = async (photo) => {
@@ -2614,7 +2614,7 @@ function bindApp() {
           const saved = ((staffPush.data && staffPush.data.passwordsSaved) || []).includes(email.toLowerCase());
           if (saved) f.password.value = "";
           say(saved
-            ? "Password saved. Login ID: " + email
+            ? "Password saved. Login ID: " + AdminCore.staffLoginId(email)
             : "This password was not accepted. Type a different one and save again.", saved);
           return; // the window stays open so the login ID can be read
         }
@@ -3510,3 +3510,4 @@ window.showAdmin = showAdmin;
 /* cache-bust desk367: no Content Production / Post script on admin edit */
 /* cache-bust desk378: creators who land on the Control dashboard go to their CRM */
 /* cache-bust desk423: the admin edit page says under Save what happened, with the login ID */
+/* cache-bust desk424: Atif and Tabrej sign in with @bizgarh.in */

@@ -11,6 +11,12 @@ import { readStaffDoc, salesKv } from "./catalog.js";
 import { generatePasswordSalt, hashPassword, verifyPassword, PBKDF2_ITERATIONS } from "./auth-users.js";
 
 export const REHAN_CRM_LOGIN_ID = "rehan@bizgarh.in";
+/** desk424: login ID → the email the account was made with. Their scripts, videos and sales are filed
+ * under that email, so it stays; js/admin-core.js has the same list. */
+const STAFF_LOGIN_IDS = {
+  "atif@bizgarh.in": "atif@bizgarh.com",
+  "tabrej@bizgarh.in": "tabrej@bizgarh.com"
+};
 export const REHAN_CANONICAL_EMAIL = "rrehann3377@gmail.com";
 /** Owner-level accounts (mirrors HARD_ADMIN_EMAILS in social-auth.js). */
 export const OWNER_EMAILS = new Set(["admin@bizgarh.in", "rajulchhira1@gmail.com", "bizgarh@gmail.com"]);
@@ -33,7 +39,7 @@ export function normEmail(raw) {
 
 export function resolveStaffLoginId(raw) {
   const v = normEmail(raw);
-  return v === REHAN_CRM_LOGIN_ID ? REHAN_CANONICAL_EMAIL : v;
+  return v === REHAN_CRM_LOGIN_ID ? REHAN_CANONICAL_EMAIL : (STAFF_LOGIN_IDS[v] || v);
 }
 
 function safeEqual(a, b) {
