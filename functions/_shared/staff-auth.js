@@ -51,10 +51,29 @@ function roleOf(row, email) {
   return r || "subadmin";
 }
 
+/* desk423: a password that was set also lives under its own key. The roster is one big document that
+ * open Control tabs write back every few seconds; two saves at once could put the old hash back, and
+ * the new password never worked. Login takes whichever of the two was set last. */
+const STAFF_PW_PREFIX = "staff_pw:";
+async function readStaffSecret(env, email) {
+  const kv = salesKv(env);
+  if (!kv) return null;
+  try {
+    const rec = JSON.parse((await kv.get(STAFF_PW_PREFIX + email)) || "null");
+    return rec && rec.passwordHash && rec.passwordSalt ? rec : null;
+  } catch { return null; }
+}
+async function rowWithLatestSecret(env, row, email) {
+  const rec = await readStaffSecret(env, email);
+  if (!rec || String(row.passwordAt || "") > String(rec.passwordAt || "")) return row;
+  const { password, ...rest } = row;
+  return { ...rest, ...rec };
+}
+
 /** Strip every password field before a staff row leaves the server. */
 export function stripStaffSecrets(row) {
   if (!row || typeof row !== "object") return row;
-  const { password, passwordHash, passwordSalt, passwordIterations, ...rest } = row;
+  const { password, passwordHash, passwordSalt, passwordIterations, passwordAt, ...rest } = row;
   return { ...rest, hasPassword: Boolean(password || passwordHash) };
 }
 
@@ -78,6 +97,8 @@ export async function prepareStaffRosterForWrite(env, body) {
     .map(normEmail).filter((e) => e.includes("@")));
   const staff = [];
   const seen = new Set();
+  const passwordsSaved = []; // whose new password was really stored; Control shows it
+  const kv = salesKv(env);
   for (const raw of incoming) {
     if (!raw || typeof raw !== "object") continue;
     const row = { ...raw };
@@ -86,23 +107,33 @@ export async function prepareStaffRosterForWrite(env, body) {
     seen.add(mail);
     const old = byEmail.get(mail) || {};
     const explicitReset = row.passwordReset === true;
-    const oldHasSecret = !!((old.passwordHash && old.passwordSalt && !(await storedSecretIsLeaked(old)))
+    const oldLeaked = await storedSecretIsLeaked(old);
+    const oldHasSecret = !!((old.passwordHash && old.passwordSalt && !oldLeaked)
       || (old.password && !isLeakedPassword(old.password)));
     let plain = typeof row.password === "string" ? row.password : "";
     if (isLeakedPassword(plain) || OWNER_EMAILS.has(mail)) plain = "";
-    if (oldHasSecret && !explicitReset) plain = ""; // a stale browser copy never replaces the real password
+    if (plain && !explicitReset && (oldHasSecret || (await readStaffSecret(env, mail)))) plain = ""; // a stale browser copy never replaces the real password
     delete row.password;
     delete row.hasPassword;
     delete row.passwordReset;
+    delete row.passwordAt;
     if (plain) {
       const salt = generatePasswordSalt();
       row.passwordSalt = salt;
       row.passwordHash = await hashPassword(plain, salt, PBKDF2_ITERATIONS);
       row.passwordIterations = PBKDF2_ITERATIONS;
-    } else if (old.passwordHash && old.passwordSalt && !(await storedSecretIsLeaked(old))) {
+      row.passwordAt = new Date().toISOString();
+      if (kv) {
+        await kv.put(STAFF_PW_PREFIX + mail, JSON.stringify({
+          passwordHash: row.passwordHash, passwordSalt: salt, passwordIterations: PBKDF2_ITERATIONS, passwordAt: row.passwordAt
+        }));
+      }
+      passwordsSaved.push(mail);
+    } else if (old.passwordHash && old.passwordSalt && !oldLeaked) {
       row.passwordSalt = old.passwordSalt;
       row.passwordHash = old.passwordHash;
       row.passwordIterations = old.passwordIterations;
+      if (old.passwordAt) row.passwordAt = old.passwordAt;
     } else if (old.password && !isLeakedPassword(old.password)) {
       // Legacy plaintext (non-leaked) → hash it now.
       const salt = generatePasswordSalt();
@@ -118,6 +149,13 @@ export async function prepareStaffRosterForWrite(env, body) {
     }
     staff.push(row);
   }
+  // A deleted admin's password goes with the row.
+  if (kv) {
+    for (const old of prevRows) {
+      const mail = normEmail(old && old.email);
+      if (mail && removed.has(mail)) await kv.delete(STAFF_PW_PREFIX + mail);
+    }
+  }
   // Rows the sender didn't know about stay exactly as stored (only an explicit Delete removes one).
   for (const old of prevRows) {
     const mail = normEmail(old && old.email);
@@ -128,7 +166,7 @@ export async function prepareStaffRosterForWrite(env, body) {
   const incomingGranted = Array.isArray(body && body.grantedEmails) ? body.grantedEmails : [];
   const grantedEmails = Array.from(new Set([...prevGranted, ...incomingGranted].map(normEmail)))
     .filter((e) => e.includes("@") && !removed.has(e) && !grantedRemoved.has(e));
-  const out = { ...(body || {}), staff, grantedEmails };
+  const out = { ...(body || {}), staff, grantedEmails, passwordsSaved };
   delete out.removed;
   delete out.grantedRemoved;
   return out;
@@ -222,7 +260,8 @@ export async function loginStaff(env, rawEmail, password) {
   const res = await readStaffDoc(env).catch(() => null);
   const rows = Array.isArray(res && res.doc && res.doc.staff) ? res.doc.staff : [];
   // The owner signs in with OWNER_PASSWORD only — never a roster row.
-  const row = email === ownerEmail ? null : (rows.find((r) => r && normEmail(r.email) === email) || null);
+  const found = email === ownerEmail ? null : (rows.find((r) => r && normEmail(r.email) === email) || null);
+  const row = found ? await rowWithLatestSecret(env, found, email) : null;
   if (!row) {
     await noteFail(env, email);
     if (email === ownerEmail && !ownerPass) {

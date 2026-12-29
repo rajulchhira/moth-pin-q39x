@@ -2216,8 +2216,15 @@ function queueStaffRemoved(email) {
   const next = Array.from(new Set(staffRemovedQueue().concat([mail])));
   try { localStorage.setItem(STAFF_REMOVED_KEY, JSON.stringify(next)); } catch { /* ignore */ }
 }
-function buildStaffPushPayload() {
+function buildStaffPushPayload(savedRow) {
   let staff = typeof staffList === "function" ? staffList() : [];
+  // desk423: the row just saved travels as typed, even when this browser's storage is full.
+  if (savedRow && savedRow.email) {
+    const mail = normEmail(savedRow.email);
+    staff = staff.some((s) => normEmail(s?.email) === mail)
+      ? staff.map((s) => (normEmail(s?.email) === mail ? savedRow : s))
+      : staff.concat([savedRow]);
+  }
   // Never write seeded MENTORS[] demo Sub-admins back to KV.
   const demo = [];
   if (typeof AdminCore !== "undefined" && AdminCore.isDemoMentorStaffEmail) {
@@ -2341,7 +2348,7 @@ async function pushStaffRemote(opts) {
     return { ok: false, skipped: "no_staff" };
   }
   try {
-    const payload = buildStaffPushPayload();
+    const payload = buildStaffPushPayload(opts && opts.row);
     if (typeof ensureStaffPhotosFitBudget === "function") {
       const fitted = await ensureStaffPhotosFitBudget(payload.staff);
       if (fitted.changed) {
@@ -14196,3 +14203,4 @@ else setTimeout(startPublicBootThenReveal, 0);
 /* cache-bust desk389: no GST / platform fee line under the course price; the breakdown shows at payment */
 /* cache-bust desk410: test access of one account taken back */
 /* cache-bust desk419: an upload survives the lock-screen pause button, calls and other sounds */
+/* cache-bust desk423: the admin just saved is sent as typed */

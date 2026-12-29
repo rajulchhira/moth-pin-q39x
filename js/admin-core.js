@@ -735,8 +735,17 @@ AdminCore.ensureRehanCreator = () => {
     created: (prev && prev.created) || (fromStaff && fromStaff.created) || "2026-08-01T10:00:00.000Z",
     permissions: (fromStaff && fromStaff.permissions) || (prev && prev.permissions) || { ...CREATOR_DEFAULT_PERMS }
   };
-  const prevJson = prev ? JSON.stringify(prev) : "";
-  const nextJson = JSON.stringify(next);
+  // desk423: compared with what the server has, without the password fields it never sends. Comparing
+  // with the local copy always found a difference, so an open Control pushed the whole list every 12 s.
+  const comparable = (r) => {
+    if (!r) return "";
+    const { password, passwordReset, hasPassword, ...rest } = r;
+    return JSON.stringify(rest, (k, v) => (v && typeof v === "object" && !Array.isArray(v)
+      ? Object.keys(v).sort().reduce((o, key) => { o[key] = v[key]; return o; }, {})
+      : v));
+  };
+  const prevJson = comparable(fromStaff || prev);
+  const nextJson = comparable(next);
   if (i >= 0) list[i] = next;
   else list.push(next);
   writeList(STAFF_KEY, list);
@@ -2272,3 +2281,4 @@ window.commerceOnEnroll = commerceOnEnroll;
 
 /* cache-bust desk316: Lucky Creators tiles (shared desk bump) */
 /* cache-bust desk410: no unlock-all accounts */
+/* cache-bust desk423: an open Control no longer pushes the admin list every 12 seconds */

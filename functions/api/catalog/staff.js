@@ -88,6 +88,7 @@ async function handler(event) {
         updatedAt: doc.updatedAt,
         updatedBy: doc.updatedBy,
         staff: (doc.staff || []).map(stripStaffSecrets),
+        passwordsSaved: prepared.passwordsSaved || [],
         grantedEmails: doc.grantedEmails,
         roster: staffPublicRoster(doc.staff)
       });
