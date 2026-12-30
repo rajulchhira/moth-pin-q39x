@@ -98,3 +98,33 @@ test("suspended accounts still cannot sign in", async () => {
   await save(env, { password: "First#1234", passwordReset: true, status: "suspended" });
   assert.equal((await loginStaff(env, EMAIL, "First#1234")).code, "inactive");
 });
+
+test("desk428: spaces around a password do not matter, neither when it is set nor at login", async () => {
+  const env = makeEnv();
+  const saved = await save(env, { password: " Space#1234 ", passwordReset: true });
+  assert.deepEqual(saved.passwordsSaved, [EMAIL]);
+  for (const typed of ["Space#1234", "Space#1234 ", "  Space#1234", "\u00a0Space#1234\n"]) assert.equal(await works(env, typed), true, JSON.stringify(typed));
+  for (const typed of ["Space #1234", "space#1234", "   "]) assert.equal(await works(env, typed), false, JSON.stringify(typed));
+});
+
+test("desk428: a password stored earlier with a space in it still works as typed", async () => {
+  const env = makeEnv();
+  await save(env, { password: "First#1234", passwordReset: true });
+  const { hashPassword } = await import("../functions/_shared/auth-users.js");
+  const key = "staff_pw:" + EMAIL;
+  const rec = JSON.parse(env.SALES.store.get(key));
+  rec.passwordHash = await hashPassword("Old#1234 ", rec.passwordSalt, rec.passwordIterations);
+  rec.passwordAt = new Date(Date.now() + 1000).toISOString();
+  env.SALES.store.set(key, JSON.stringify(rec));
+  assert.equal(await works(env, "Old#1234 "), true);
+});
+
+test("desk428: only spaces never change a password, and a retired one stays out with a space added", async () => {
+  const env = makeEnv();
+  await save(env, { password: "First#1234", passwordReset: true });
+  for (const bad of ["     ", "admin123 "]) {
+    assert.deepEqual((await save(env, { password: bad, passwordReset: true })).passwordsSaved, []);
+    assert.equal(await works(env, bad), false);
+  }
+  assert.equal(await works(env, "First#1234"), true);
+});

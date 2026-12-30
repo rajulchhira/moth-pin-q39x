@@ -26,7 +26,7 @@ export async function onRequest(context) {
     return otpJson(request, { ok: false, code: "bad_body", error: "Invalid request payload." }, 400);
   }
   const current = String((body && body.currentPassword) || "");
-  const next = String((body && body.newPassword) || "");
+  const next = String((body && body.newPassword) || "").trim(); // desk428: stored without spaces around it
   if (next.length < 8) return otpJson(request, { ok: false, code: "weak", error: "New password must be at least 8 characters" }, 400);
   if (isLeakedPassword(next)) return otpJson(request, { ok: false, code: "weak", error: "Choose a different password" }, 400);
   if (next === current) return otpJson(request, { ok: false, code: "same", error: "New password must be different" }, 400);
