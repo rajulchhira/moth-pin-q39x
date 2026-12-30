@@ -116,7 +116,8 @@ export async function prepareStaffRosterForWrite(env, body) {
     const oldLeaked = await storedSecretIsLeaked(old);
     const oldHasSecret = !!((old.passwordHash && old.passwordSalt && !oldLeaked)
       || (old.password && !isLeakedPassword(old.password)));
-    let plain = typeof row.password === "string" ? row.password : "";
+    // desk428: a copied password often brings a space along, which nobody can see.
+    let plain = typeof row.password === "string" ? row.password.trim() : "";
     if (isLeakedPassword(plain) || OWNER_EMAILS.has(mail)) plain = "";
     if (plain && !explicitReset && (oldHasSecret || (await readStaffSecret(env, mail)))) plain = ""; // a stale browser copy never replaces the real password
     delete row.password;
@@ -205,7 +206,14 @@ function hasAnyPasswordMaterial(row) {
   return !!(row && (row.passwordHash || row.password));
 }
 
+/** desk428: as typed first (an older password may really hold a space), then without the spaces around it. */
 async function rowPasswordOk(row, password) {
+  if (await rowPasswordMatches(row, password)) return true;
+  const trimmed = String(password || "").trim();
+  return trimmed !== password && rowPasswordMatches(row, trimmed);
+}
+
+async function rowPasswordMatches(row, password) {
   if (!row || !password || isLeakedPassword(password)) return false;
   if (row.passwordHash && row.passwordSalt) {
     return verifyPassword(password, {
@@ -258,7 +266,7 @@ export async function loginStaff(env, rawEmail, password) {
 
   const ownerEmail = normEmail(envGet("OWNER_EMAIL") || "admin@bizgarh.in");
   const ownerPass = envGet("OWNER_PASSWORD");
-  if (email === ownerEmail && ownerPass && safeEqual(ownerPass, pass)) {
+  if (email === ownerEmail && ownerPass && (safeEqual(ownerPass, pass) || safeEqual(ownerPass, pass.trim()))) {
     await clearFails(env, email);
     return { ok: true, staff: { email, name: "Platform Owner", role: "owner", status: "active", creatorEnabled: true } };
   }
