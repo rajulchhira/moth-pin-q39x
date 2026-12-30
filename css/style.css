@@ -1840,6 +1840,16 @@ body.nav-dim::before {
 .tr-track.is-static .tr-card {
   scroll-snap-align: start;
 }
+/* Moving strip: js/app.js places each card; one card per expert, no copies. */
+.tr-track.is-moving {
+  overflow: hidden;
+  scroll-snap-type: none;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.tr-track.is-moving .tr-rail { will-change: auto; }
+.tr-track.is-moving .tr-card { will-change: translate; }
 .tr-card {
   position: relative;
   flex: 0 0 220px;
@@ -11267,3 +11277,4 @@ html.bg-loading body > :not(#bgWait) { opacity: 0 !important; }
 .price-breakdown .price-breakdown-total { margin-top: 6px; padding-top: 10px; border-top: 1px dashed rgba(100, 116, 139, .35); font-weight: 800; }
 .price-breakdown .price-breakdown-total dt { color: inherit; }
 /* cache-bust desk379: course price breakdown */
+/* cache-bust desk427: moving experts strip */

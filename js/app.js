@@ -10195,6 +10195,19 @@ function traderCardHTML(m, i, opts = {}) {
       </a>`;
 }
 
+let _traderMotion = null;
+
+/** Where card i sits on the moving strip. It re-enters on the right only once it has fully left on the left. */
+function traderStripX(i, offset, spacing, count, cardWidth) {
+  const loop = spacing * count;
+  return ((((i * spacing - offset + cardWidth) % loop) + loop) % loop) - cardWidth;
+}
+
+/** Cards keep their normal gap; with few experts they spread out so nobody has to show twice. */
+function traderStripSpacing(trackWidth, cardWidth, gap, count) {
+  return Math.max(cardWidth + gap, (trackWidth + cardWidth) / count);
+}
+
 function bindTraderCarousel(sec, opts = {}) {
   const track = sec.querySelector("#mentorTrack");
   if (!track || track.dataset.bound === "1") return;
@@ -10203,8 +10216,13 @@ function bindTraderCarousel(sec, opts = {}) {
   const count = Number(opts.count || 0);
   const rail = track.querySelector(".tr-rail");
   if (!rail) return;
+  // The strip is painted again when the roster loads: stop the old one, go on from the same place.
+  const startAt = _traderMotion ? _traderMotion.position() : 0;
+  if (_traderMotion) _traderMotion.stop();
+  _traderMotion = null;
   // Never use DOM-cloned marquee rails — clones read as duplicate people.
   track.classList.add("is-static");
+  track.classList.remove("is-moving");
   if (stage) {
     stage.classList.remove("is-marquee");
     stage.classList.toggle("is-single", count < 2);
@@ -10214,22 +10232,135 @@ function bindTraderCarousel(sec, opts = {}) {
   if (pager) pager.hidden = count < 2;
   if (count < 2) return;
 
-  const syncEdges = () => {
-    if (!stage) return;
-    const max = Math.max(0, track.scrollWidth - track.clientWidth);
-    stage.classList.toggle("is-start", track.scrollLeft <= 4);
-    stage.classList.toggle("is-end", track.scrollLeft >= max - 4);
+  const ctl = new AbortController();
+  const on = (el, type, fn, o = {}) => { if (el) el.addEventListener(type, fn, { ...o, signal: ctl.signal }); };
+  const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (reduce || !("translate" in rail.style)) {
+    const scrollByCard = (dir) => {
+      const card = rail.querySelector(".tr-card");
+      const step = card ? card.getBoundingClientRect().width + 18 : 240;
+      track.scrollBy({ left: dir * step, behavior: "smooth" });
+    };
+    on(sec.querySelector("[data-tr-prev]"), "click", () => scrollByCard(-1));
+    on(sec.querySelector("[data-tr-next]"), "click", () => scrollByCard(1));
+    _traderMotion = { stop: () => ctl.abort(), position: () => 0 };
+    return;
+  }
+
+  const PX_PER_SEC = 42;
+  const cards = [...rail.querySelectorAll(".tr-card")];
+  let cardWidth = 0, step = 0, spacing = 0;
+  let turns = startAt; // measured in cards, so it survives a resize or a repaint
+  let glide = 0;       // cards still to move after an arrow press
+  let frame = 0, last = 0, seen = true, hover = false, focus = false, drag = null, dragged = false;
+
+  const place = () => {
+    if (!spacing) return;
+    cards.forEach((card, i) => {
+      const x = traderStripX(i, turns * spacing, spacing, cards.length, cardWidth);
+      card.style.translate = `${(x - i * step).toFixed(2)}px 0`;
+    });
   };
-  const scrollByCard = (dir) => {
-    const card = rail.querySelector(".tr-card");
-    const step = card ? card.getBoundingClientRect().width + 18 : 240;
-    track.scrollBy({ left: dir * step, behavior: "smooth" });
+  const measure = () => {
+    if (!cards[0] || !cards[0].offsetWidth) return;
+    const gap = parseFloat(getComputedStyle(rail).columnGap) || 0;
+    cardWidth = cards[0].offsetWidth;
+    step = cardWidth + gap;
+    spacing = traderStripSpacing(track.clientWidth, cardWidth, gap, cards.length);
+    place();
   };
-  sec.querySelector("[data-tr-prev]")?.addEventListener("click", () => scrollByCard(-1));
-  sec.querySelector("[data-tr-next]")?.addEventListener("click", () => scrollByCard(1));
-  track.addEventListener("scroll", syncEdges, { passive: true });
-  window.addEventListener("resize", syncEdges);
-  syncEdges();
+  const tick = (now) => {
+    frame = requestAnimationFrame(tick);
+    const dt = Math.min(64, now - (last || now)) / 1000;
+    last = now;
+    if (!spacing || drag) return;
+    if (glide) {
+      const move = Math.abs(glide) < 0.004 ? glide : glide * Math.min(1, dt * 7);
+      turns += move;
+      glide -= move;
+    } else if (!hover && !focus) {
+      turns += (PX_PER_SEC * dt) / spacing;
+    } else return;
+    place();
+  };
+  const run = () => {
+    const go = seen && !document.hidden;
+    if (go && !frame) { last = 0; frame = requestAnimationFrame(tick); }
+    if (!go && frame) { cancelAnimationFrame(frame); frame = 0; }
+  };
+
+  track.classList.add("is-moving");
+  track.scrollLeft = 0;
+  // Cards wait outside the strip, so their photos must be there before they come in.
+  cards.forEach((card) => {
+    card.draggable = false;
+    const img = card.querySelector("img");
+    if (img) { img.loading = "eager"; img.draggable = false; }
+  });
+
+  on(sec.querySelector("[data-tr-prev]"), "click", () => { glide = Math.round(glide) - 1; });
+  on(sec.querySelector("[data-tr-next]"), "click", () => { glide = Math.round(glide) + 1; });
+  on(track, "pointerenter", (e) => { if (e.pointerType === "mouse") hover = true; });
+  on(track, "pointerleave", () => { hover = false; });
+  on(track, "focusin", (e) => {
+    const card = e.target.closest(".tr-card");
+    if (!card || !card.matches(":focus-visible")) return;
+    focus = true;
+    glide = 0;
+    turns = cards.indexOf(card);
+    track.scrollLeft = 0;
+    place();
+  });
+  on(track, "focusout", () => { focus = false; });
+  on(track, "scroll", () => { if (track.scrollLeft) track.scrollLeft = 0; });
+
+  // Swipe or drag by hand; up and down still scrolls the page.
+  on(track, "pointerdown", (e) => {
+    if (e.button) return;
+    dragged = false;
+    drag = { id: e.pointerId, x: e.clientX, from: turns };
+    glide = 0;
+  });
+  on(window, "pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x;
+    if (Math.abs(dx) > 6) dragged = true;
+    if (!dragged || !spacing) return;
+    turns = drag.from - dx / spacing;
+    place();
+  });
+  const drop = (e) => { if (drag && e.pointerId === drag.id) drag = null; };
+  on(window, "pointerup", drop);
+  on(window, "pointercancel", drop);
+  on(track, "click", (e) => {
+    if (!dragged) return;
+    dragged = false;
+    e.preventDefault();
+    e.stopPropagation();
+  }, { capture: true });
+
+  on(window, "resize", measure);
+  on(document, "visibilitychange", run);
+  let ro = null, io = null;
+  if ("ResizeObserver" in window) { ro = new ResizeObserver(measure); ro.observe(track); }
+  if ("IntersectionObserver" in window) {
+    io = new IntersectionObserver((entries) => {
+      seen = entries[entries.length - 1].isIntersecting;
+      run();
+    });
+    io.observe(track);
+  }
+  measure();
+  run();
+  _traderMotion = {
+    position: () => turns,
+    stop: () => {
+      ctl.abort();
+      if (frame) cancelAnimationFrame(frame);
+      if (ro) ro.disconnect();
+      if (io) io.disconnect();
+    }
+  };
 }
 
 function bindTradersReveal(sec) {
@@ -14204,3 +14335,4 @@ else setTimeout(startPublicBootThenReveal, 0);
 /* cache-bust desk410: test access of one account taken back */
 /* cache-bust desk419: an upload survives the lock-screen pause button, calls and other sounds */
 /* cache-bust desk423: the admin just saved is sent as typed */
+/* cache-bust desk427: the experts strip moves right to left again, each expert only once */
