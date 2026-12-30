@@ -39,6 +39,20 @@ const BUILT_IN = {
       youtube: "https://www.youtube.com/@fx.sheliiee",
       facebook: "https://www.facebook.com/profile.php?id=61584588065076"
     }
+  },
+  // desk426: /tabrej
+  "tabrej-khan": {
+    name: "Tabrej Khan",
+    tidyStats: true,
+    emails: [],
+    tagline: "Full time trader and market strategist. Equity, options, futures, commodity and crypto.",
+    photo: "/img/instructors/tabrej-khan.jpg?v=desk408",
+    links: {
+      telegram: "https://t.me/officialoperatorkingkhan",
+      instagram: "https://www.instagram.com/marketwithking",
+      youtube: "https://www.youtube.com/@operatorkingkhan",
+      facebook: "https://www.facebook.com/share/1ETKNxYVfN/"
+    }
   }
 };
 const STATIC_BANNERS = { slingshot: "/mobile/assets/courses/slingshot-banner.jpg" };

@@ -143,7 +143,7 @@ test("the Google Play link is on every link-in-bio page and in the site footer (
   const link = "https://play.google.com/store/apps/details?id=com.bizgarh.bizgarh_mobile";
   const gradle = fs.readFileSync(path.join(ROOT, "mobile/android/app/build.gradle"), "utf8");
   assert.match(gradle, /applicationId\s*=?\s*"com\.bizgarh\.bizgarh_mobile"/);
-  for (const page of ["links.html", "rehan.html", "sheliee.html"]) { // rehan.html also serves /c/<slug>
+  for (const page of ["links.html", "rehan.html", "sheliee.html", "tabrej.html"]) { // rehan.html also serves /c/<slug>
     assert.ok(fs.readFileSync(path.join(ROOT, page), "utf8").includes(`class="cl-app" href="${link}"`), page);
   }
   assert.ok(fs.readFileSync(path.join(ROOT, "js/app.js"), "utf8").includes(`PLAY_STORE_URL = "${link}"`));
@@ -153,10 +153,10 @@ test("Sheliee's page /sheliee: her own links, photo and preview, same design as 
   const e = env();
   const doc = JSON.parse(await e.SALES.get(INSTRUCTORS_KV_KEY));
   doc.edits["sheliee-soni"] = { name: "Sheliee Soni", email: "s@example.com", years: "2 year +", learners: "0", languages: ["Hindi", "English"] };
-  doc.edits["tabrej-khan"] = { name: "Tabrej Khan", email: "t@example.com", years: "8+", learners: "0" };
+  doc.edits["atif-ansari"] = { name: "Atif Ansari", email: "t@example.com", years: "8+", learners: "0" };
   await e.SALES.put(INSTRUCTORS_KV_KEY, JSON.stringify(doc));
-  const tabrej = await (await call(e, "slug=tabrej-khan")).json();
-  assert.deepEqual(tabrej.stats, { years: "8+", learners: "0", languages: [] }, "other creators' pages stay as they were");
+  const atif = await (await call(e, "slug=atif-ansari")).json();
+  assert.deepEqual(atif.stats, { years: "8+", learners: "0", languages: [] }, "other creators' pages stay as they were");
   const body = await (await call(e, "slug=sheliee-soni")).json();
   assert.equal(body.name, "Sheliee Soni");
   assert.deepEqual(body.links, {
@@ -177,4 +177,28 @@ test("Sheliee's page /sheliee: her own links, photo and preview, same design as 
   for (const re of [/\/css\/creator-links\.css\?v=\w+/, /\/js\/creator-links\.js\?v=\w+/]) assert.equal(html.match(re)[0], rehan.match(re)[0]);
   const redirects = fs.readFileSync(path.join(ROOT, "_redirects"), "utf8");
   assert.ok(redirects.indexOf("/c/sheliee-soni /sheliee 302") >= 0 && redirects.indexOf("/c/sheliee-soni") < redirects.indexOf("/c/* "));
+});
+
+test("Tabrej's page /tabrej: his own links, photo and preview, same design as /rehan (desk426)", async () => {
+  const e = env();
+  const doc = JSON.parse(await e.SALES.get(INSTRUCTORS_KV_KEY));
+  doc.edits["tabrej-khan"] = { name: "Tabrej Khan", email: "t@example.com", years: "7+", learners: "0", languages: ["Hindi", "English"] };
+  await e.SALES.put(INSTRUCTORS_KV_KEY, JSON.stringify(doc));
+  const body = await (await call(e, "slug=tabrej-khan")).json();
+  assert.deepEqual(body.links, {
+    telegram: "https://t.me/officialoperatorkingkhan",
+    instagram: "https://www.instagram.com/marketwithking",
+    youtube: "https://www.youtube.com/@operatorkingkhan",
+    facebook: "https://www.facebook.com/share/1ETKNxYVfN/"
+  });
+  assert.deepEqual(body.stats, { years: "7+", learners: "", languages: ["Hindi", "English"] });
+  assert.deepEqual(body.courses, []);
+  assert.equal((await (await call(env(), "slug=tabrej-khan")).json()).name, "Tabrej Khan", "works without a Control row");
+
+  const html = fs.readFileSync(path.join(ROOT, "tabrej.html"), "utf8");
+  assert.match(html, /window\.__creatorSlug = "tabrej-khan"/);
+  assert.match(html, /property="og:image" content="https:\/\/www\.bizgarh\.com\/img\/instructors\/tabrej-khan\.jpg/);
+  assert.doesNotMatch(html, /Rehan|Sheliee|sheliee/);
+  const redirects = fs.readFileSync(path.join(ROOT, "_redirects"), "utf8");
+  assert.ok(redirects.indexOf("/c/tabrej-khan /tabrej 302") >= 0 && redirects.indexOf("/c/tabrej-khan") < redirects.indexOf("/c/* "));
 });
