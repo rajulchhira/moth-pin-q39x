@@ -22,6 +22,7 @@ export const AUTO_EDIT_SOURCE_PREFIX = "creator-studio/auto-edit/";
 export const AUTO_EDIT_OUTPUT_PREFIX = "creator-studio/final/auto/";
 export const AUTO_EDIT_PUBLIC_KEY = "GW43eKL83I9Y5/zAXvBa6T9ZeqQ89gYFuv0tLh8/vhY=";
 export const AUTO_EDIT_STATES = Object.freeze(["waiting", "editing", "ready", "sent", "failed"]);
+export const AUTO_EDIT_ID = /^ae_[a-z0-9_]+$/;
 const KEEP_JOBS = 400;
 
 const str = (v, max) => String(v == null ? "" : v).trim().slice(0, max);
@@ -77,8 +78,10 @@ export function normalizeJob(raw) {
   const id = str(raw.id, 60);
   const creatorEmail = normEmail(raw.creatorEmail);
   const sourceKey = safeKeyUnder(raw.sourceKey, AUTO_EDIT_SOURCE_PREFIX);
-  if (!/^ae_[a-z0-9_]+$/.test(id) || !creatorEmail.includes("@") || !sourceKey) return null;
   const rounds = (Array.isArray(raw.rounds) ? raw.rounds : []).map(normalizeRound).filter(Boolean).slice(-20);
+  // desk429: a video that arrived finished has no recording behind it, only its files.
+  const finished = !sourceKey && rounds.some((r) => r.outputs.length);
+  if (!AUTO_EDIT_ID.test(id) || !creatorEmail.includes("@") || (!sourceKey && !finished)) return null;
   return {
     id,
     creatorEmail,
@@ -236,6 +239,7 @@ export function undecidedOutputs(job) {
 export function addRound(job, note, by) {
   if (job.state !== "ready" && job.state !== "sent") return { error: "This video is not ready yet", status: 409, code: "bad_state" };
   if (!note) return { error: "Write what needs to change", status: 400, code: "bad_input" };
+  if (!job.sourceKey) return { error: "This video came in finished, so it can't be edited here", status: 409, code: "finished" }; // desk429
   const at = new Date().toISOString();
   job.rounds.push({ n: currentRound(job).n + 1, note, by, at, readyAt: "", summary: "", outputs: [] });
   Object.assign(job, { state: "waiting", stage: "", error: "", updatedAt: at });
@@ -251,7 +255,7 @@ export function publicJob(job, styles) {
     title: job.title,
     sourceName: job.sourceName,
     sourceSize: job.sourceSize,
-    sourceUrl: mediaUrl(job.sourceKey),
+    sourceUrl: mediaUrl(job.sourceKey || (job.rounds[0].outputs[0] || {}).key),
     state: job.state,
     held: job.state === "waiting" && !(style && style.ready),
     stage: job.stage,

@@ -92,8 +92,8 @@ async function desk(env, body, { signText } = {}) {
   return { status: res.status, ...(await res.json()) };
 }
 
-async function deskUpload(env, id, text) {
-  const start = await desk(env, { action: "upload-start", id, name: "final 1080.mp4" });
+async function deskUpload(env, id, text, extra = {}) {
+  const start = await desk(env, { action: "upload-start", id, name: "final 1080.mp4", ...extra });
   const bytes = Buffer.from(text);
   const hash = createHash("sha256").update(bytes).digest("hex");
   const q = `key=${encodeURIComponent(start.key)}&uploadId=${start.uploadId}&part=1`;
@@ -327,4 +327,30 @@ test("desk387: trial cuts stay with the Main Admin, also after approval and in L
   assert.match(row.versions[0].note, /Without music/);
   for (const o of outputs.slice(2)) assert.equal(JSON.stringify(await call(workflowApi, env, creator, "GET")).includes(o.key), false);
   assert.equal(row.versions[0].note.includes("Trial"), false);
+});
+
+test("desk429: a finished video goes straight to that creator's Content Library, once", async () => {
+  const env = await makeEnv();
+  const id = "ae_done_1";
+  assert.equal((await desk(env, { action: "upload-start", id, name: "x.mp4" })).code, "not_found");
+  assert.equal((await desk(env, { action: "upload-start", id: "../x", name: "x.mp4", fresh: true })).code, "not_found");
+  const key = await deskUpload(env, id, "finished cut", { fresh: true });
+  const body = { action: "add", id, creatorEmail: CREATOR, title: "trade", name: "BTC trade", caption: "My trade", outputs: [{ label: "With music", key, size: 1 }] };
+  assert.equal((await desk(env, body, { signText: "{}" })).status, 401);
+  assert.equal((await desk(env, { ...body, creatorEmail: "nobody@bizgarh.in" })).code, "no_creator");
+  assert.equal((await desk(env, { ...body, name: "" })).code, "bad_input");
+  assert.equal((await desk(env, { ...body, id: "ae_done_2" })).code, "bad_input"); // another video's file
+  assert.equal((await desk(env, { ...body, outputs: [{ label: "x", key: `creator-studio/final/auto/${id}/none/x.mp4` }] })).code, "bad_input");
+  assert.equal((await desk(env, body)).ok, true);
+  assert.equal((await desk(env, body)).code, "exists");
+
+  const mine = (await call(workflowApi, env, { email: CREATOR, role: "subadmin" }, "GET")).autoEdits;
+  assert.deepEqual(mine.map((v) => [v.title, v.caption, v.label, v.size]), [["BTC trade", "My trade", "With music", 12]]);
+  assert.deepEqual((await call(workflowApi, env, { email: OTHER, role: "subadmin" }, "GET")).autoEdits, []);
+
+  const s = await desk(env, { action: "sync" });
+  assert.deepEqual([s.jobs, s.review], [[], []]); // nothing to edit, nothing to approve
+  assert.equal((await desk(env, { action: "changes", id, round: 1, note: "again" })).ok, false);
+  assert.equal((await call(luckyApi, env, LUCKY, "PATCH", { id, action: "changes", note: "again" })).code, "finished");
+  assert.match((await call(luckyApi, env, LUCKY, "GET")).jobs[0].sourceUrl, /final\/auto\/ae_done_1/);
 });

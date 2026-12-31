@@ -10,6 +10,9 @@
  *      { action: "describe", id, name, captions }               → the video's name and captions (desk385)
  *      { action: "approve", id, round, name }                  → the whole round into the creator's Content Library (desk386)
  *      { action: "changes", id, round, note }                  → edit it again with this note (desk386)
+ *      { action: "add", id, creatorEmail, title, name, caption, outputs } → a finished video, straight into the
+ *                                                                creator's Content Library (desk429); upload its files
+ *                                                                first: upload-start with { fresh: true } and the new id
  *      { action: "upload-start", id, name }                    → { key, uploadId }
  *      { action: "upload-finish", key, uploadId, parts }
  * PUT  ?key=&uploadId=&part=                                   → one part of an edited video
@@ -19,12 +22,17 @@ import { injectEnv } from "../../_shared/adapt.js";
 import { mediaBucket } from "../../_shared/media.js";
 import { POSTED_ACTOR } from "../../_shared/creator-studio.js";
 import { verifyIntakeSignature } from "../../_shared/script-intake.js";
+import { readStaffDoc } from "../../_shared/catalog.js";
+import { normEmail } from "../../_shared/staff-auth.js";
+import { creatorDirectory } from "./workflow.js";
 import {
+  AUTO_EDIT_ID,
   AUTO_EDIT_OUTPUT_PREFIX,
   AUTO_EDIT_PUBLIC_KEY,
   addRound,
   currentRound,
   mediaUrl,
+  normalizeJob,
   readAutoEditDoc,
   safeKeyUnder,
   undecidedOutputs,
@@ -151,9 +159,42 @@ async function changes(env, body) {
   return stop ? fail(stop.status, stop.code, stop.error) : json({ ok: true });
 }
 
+/**
+ * desk429: a video that was edited elsewhere and is already approved by the Main Admin. It never waits
+ * in line, and the same id can't be added twice.
+ */
+async function add(env, body) {
+  const id = String(body.id || "");
+  const name = String(body.name || "").trim().slice(0, 150);
+  const mine = `${AUTO_EDIT_OUTPUT_PREFIX}${id}/`;
+  const files = (Array.isArray(body.outputs) ? body.outputs : []).filter((o) => o && safeKeyUnder(o.key, mine)).slice(0, 4);
+  if (!AUTO_EDIT_ID.test(id) || id.length > 60 || !name || !files.length) return fail(400, "bad_input", "id, name and outputs required");
+  const staff = await readStaffDoc(env).catch(() => null);
+  const creator = creatorDirectory(staff && staff.doc && staff.doc.staff).find((c) => c.email === normEmail(body.creatorEmail));
+  if (!creator) return fail(404, "no_creator", "Creator not found");
+  const now = new Date().toISOString();
+  const outputs = [];
+  for (const { label, key } of files) {
+    const object = await mediaBucket(env).head(key);
+    if (!object) return fail(400, "bad_input", "Edited video missing");
+    outputs.push({ label, key, size: object.size, name, caption: body.caption, approvedAt: now, approvedBy: POSTED_ACTOR });
+  }
+  const job = normalizeJob({
+    id, creatorEmail: creator.email, creatorName: creator.name, title: body.title || name, name, captions: [body.caption],
+    state: "sent", sentAt: now, createdAt: now, createdBy: POSTED_ACTOR, updatedAt: now,
+    rounds: [{ n: 1, by: POSTED_ACTOR, at: now, readyAt: now, outputs }]
+  });
+  const { stop } = await updateAutoEditDoc(env, (d) => {
+    if (d.jobs.some((j) => j.id === id)) return { error: "Already added", status: 409, code: "exists" };
+    d.jobs.unshift(job);
+  });
+  return stop ? fail(stop.status, stop.code, stop.error) : json({ ok: true, id });
+}
+
 async function uploadStart(env, body) {
   const { doc } = await readAutoEditDoc(env);
-  const job = doc.jobs.find((j) => j.id === body.id);
+  const fresh = body.fresh === true && AUTO_EDIT_ID.test(String(body.id || "")) && String(body.id).length <= 60;
+  const job = doc.jobs.find((j) => j.id === body.id) || (fresh ? { id: body.id } : null);
   if (!job) return fail(404, "not_found", "Job not found");
   const name = String(body.name || "video").replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 80);
   const key = `${AUTO_EDIT_OUTPUT_PREFIX}${job.id}/${crypto.randomUUID()}/${name}`;
@@ -200,7 +241,7 @@ export async function onRequest(context) {
     let body;
     try { body = JSON.parse(raw); } catch { body = null; }
     if (!body || typeof body !== "object") return fail(400, "bad_input", "Invalid JSON");
-    const run = { sync, update, describe, approve, changes, "upload-start": uploadStart, "upload-finish": uploadFinish }[body.action];
+    const run = { sync, update, describe, approve, changes, add, "upload-start": uploadStart, "upload-finish": uploadFinish }[body.action];
     return run ? await run(env, body) : fail(400, "bad_action", "Unknown action");
   } catch (err) {
     console.error("auto-edit-desk", (err && err.message) || err);
